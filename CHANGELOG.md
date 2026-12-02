@@ -7,6 +7,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.17] - 2026-12-03
+
+0.1.16 was tagged but never reached PyPI: every test leg of its release run
+failed with `mkdir: cannot create directory '/data': Permission denied`. The
+vendored `.github/ci/exec-in-sif.sh` put its scratch under `/data/gpfs`, which
+exists only on Spartan, and the jobs ran on a compute node. 0.1.17 ships the
+0.1.16 changes listed below, plus the fix.
+
+### Fixed
+- Release CI: test, build and publish run through the shared
+  `scitex-ai/.github` sif-exec action. Job scratch goes under `RUNNER_TEMP`, and
+  the CI SIF is pinned by path and SHA256 (#35).
+
 ## [0.1.16] - 2026-11-27
 
 ### Fixed
