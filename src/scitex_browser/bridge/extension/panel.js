@@ -127,7 +127,7 @@ async function render() {
 
   $("log").replaceChildren(...st.log.slice().reverse().map((r) => {
     const li = el("li", r.ok ? "" : "bad");
-    li.textContent = [String(r.ts).slice(11, 19), r.agent || "", r.cmd, r.ok ? (r.auto ? "ok(自動)" : "ok") : "refused/failed", r.url || r.target || "", r.error || ""].join("  ");
+    li.textContent = [new Date(r.ts).toTimeString().slice(0, 8), r.agent || "", r.cmd, r.ok ? (r.auto ? "ok(自動)" : "ok") : "refused/failed", r.url || r.target || "", r.error || ""].join("  ");
     return li;
   }));
 }
