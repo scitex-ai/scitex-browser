@@ -42,6 +42,11 @@ import time
 
 from websockets.asyncio.server import serve
 
+try:
+    from . import _pin
+except ImportError:  # run as a script on the browser host, _pin.py beside it
+    import _pin
+
 MAX_SIZE = 8 * 1024 * 1024
 CHAT_MAX = 2000
 INBOX_KEEP = 200
@@ -49,6 +54,8 @@ PROVENANCE = "operator via browser chat"
 ROUTE = re.compile(
     r"^\s*(?:\[([A-Za-z0-9_-]{1,40})\]|@([A-Za-z0-9_-]{1,40}))[\s:：,、]*"
 )
+VERSION = re.compile(r"^\d+(\.\d+){1,3}$")
+RELOAD = _pin.RELOAD
 HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 UNLOCKS_KEEP = 8
 CLOSE_DENIED = 4001
@@ -185,10 +192,22 @@ def active_unlocks(unlocks, now=None):
     return [u for u in unlocks if u["until"] > now_ms]
 
 
-def make_handler(state_dir, agent_token, state=None):
+def reload_audit(state_dir, stage, agent, version, check):
+    """One audit line for a reload decision made here, on the browser host."""
+    rec = _pin.reload_record(stage, agent, version, check)
+    _append_private(state_dir / "audit.jsonl", json.dumps(rec, ensure_ascii=False))
+
+
+def make_handler(
+    state_dir, agent_token, state=None, pin="", locate=_pin.staged_dir
+):
+    """The relay. ``pin``: the extension hash `reload-extension` requires
+    (the relay's own, see _pin.py); ``locate``: finds the staged folder."""
     state = state if state is not None else {}
     state.setdefault("ext", None)
     state.setdefault("unlocks", [])
+    state.setdefault("version", "")
+    state.setdefault("reloads", {})
     state.setdefault("pending", {})
     state.setdefault("ids", itertools.count(1))
 
@@ -213,6 +232,8 @@ def make_handler(state_dir, agent_token, state=None):
                 await ws.close(CLOSE_DENIED, "denied")
                 return
             state["ext"] = ws
+            told = hello.get("version")
+            state["version"] = told if isinstance(told, str) and VERSION.match(told) else ""
             try:
                 await ws.send(json.dumps({"type": "welcome"}))
                 async for raw in ws:
@@ -233,6 +254,8 @@ def make_handler(state_dir, agent_token, state=None):
                     # no agent command can reach it. It is not sent on.
                     rec = msg.pop("audit", None)
                     if isinstance(rec, dict):
+                        # The owner's answer to a reload: with what he was shown.
+                        rec.update(state["reloads"].get(msg.get("id"), {}))
                         _append_private(
                             state_dir / "audit.jsonl",
                             json.dumps(rec, ensure_ascii=False)[:2000],
@@ -244,6 +267,7 @@ def make_handler(state_dir, agent_token, state=None):
                 if state["ext"] is ws:
                     state["ext"] = None
                     state["unlocks"] = []
+                    state["version"] = ""
             return
 
         if role == "agent":
@@ -265,6 +289,7 @@ def make_handler(state_dir, agent_token, state=None):
                         {
                             "ok": True,
                             "extension_connected": ext is not None,
+                            "extension_version": state["version"],
                             "paired": (state_dir / "ext.token.sha256").exists(),
                             "pairing_window_open": pairing_open(state_dir),
                             "unlocked": active_unlocks(state["unlocks"]),
@@ -309,16 +334,36 @@ def make_handler(state_dir, agent_token, state=None):
                     )
                 )
                 return
+            args = req.get("args") or {}
+            reloading = req.get("cmd") == RELOAD
+            if reloading:
+                # Whatever the agent sent as args is dropped: the hash is ours.
+                agent = str(req.get("agent", "unknown"))[:60]
+                check = await asyncio.to_thread(_pin.reload_check, locate, pin)
+                if check["error"]:
+                    reload_audit(state_dir, "refused", agent, state["version"], check)
+                    await ws.send(json.dumps({"ok": False, "error": check["error"]}))
+                    return
+                args = {
+                    "staged": check["staged"],
+                    "stagedVersion": check["staged_version"],
+                }
             rid = next(state["ids"])
             fut = asyncio.get_running_loop().create_future()
             state["pending"][rid] = fut
+            if reloading:
+                state["reloads"][rid] = {
+                    "version": state["version"],
+                    "staged_version": check["staged_version"],
+                    "staged_sha256": check["staged"],
+                }
             try:
                 await ext.send(
                     json.dumps(
                         {
                             "id": rid,
                             "cmd": req.get("cmd"),
-                            "args": req.get("args") or {},
+                            "args": args,
                             "agent": str(req.get("agent", "unknown"))[:60],
                             "allowWrite": req.get("allowWrite") is True,
                         }
@@ -334,6 +379,28 @@ def make_handler(state_dir, agent_token, state=None):
                 reply = {"ok": False, "error": "bridge: %s" % type(e).__name__}
             finally:
                 state["pending"].pop(rid, None)
+                state["reloads"].pop(rid, None)
+            if reloading and reply.get("ok") and reply.get("reloading"):
+                # He said yes. The folder is hashed once more; only if it is
+                # still what he approved is the extension told to go.
+                again = await asyncio.to_thread(_pin.reload_check, locate, pin)
+                if again["error"] or again["staged"] != check["staged"]:
+                    again["error"] = again["error"] or (
+                        "denied: the staged extension changed while the owner was "
+                        "deciding; nothing was reloaded"
+                    )
+                    reload_audit(state_dir, "refused", agent, state["version"], again)
+                    reply = {"ok": False, "error": again["error"]}
+                else:
+                    reload_audit(state_dir, "go", agent, state["version"], check)
+                    reply["staged_sha256"] = check["staged"]
+                    reply["staged_version"] = check["staged_version"]
+                    try:
+                        await ext.send(
+                            json.dumps({"type": "reload-go", "staged": check["staged"]})
+                        )
+                    except Exception as e:
+                        reply = {"ok": False, "error": "bridge: %s" % type(e).__name__}
             await ws.send(json.dumps(reply))
             return
 
@@ -353,7 +420,10 @@ async def main():
     agent_token = read_or_create_token(d / "agent.token")
     # Loopback only, by construction: never 0.0.0.0, never a LAN address.
     async with serve(
-        make_handler(d, agent_token), "127.0.0.1", a.port, max_size=MAX_SIZE
+        make_handler(d, agent_token, pin=_pin.read_pin(_pin.HERE / _pin.PIN_FILE)),
+        "127.0.0.1",
+        a.port,
+        max_size=MAX_SIZE,
     ):
         _write_private(d / "bridge.pid", str(os.getpid()))
         await asyncio.Future()

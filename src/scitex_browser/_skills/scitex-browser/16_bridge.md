@@ -51,6 +51,7 @@ scitex-browser-bridge list
 scitex-browser-bridge snapshot
 scitex-browser-bridge open https://example.org/page
 scitex-browser-bridge --allow-write click 'text=Next'
+scitex-browser-bridge --allow-write reload-extension   # after staging a new version; the owner must say yes
 scitex-browser-bridge inbox          # operator messages typed in the panel
 scitex-browser-bridge reply 'done'   # shown in the panel chat
 ```

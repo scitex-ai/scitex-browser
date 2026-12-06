@@ -24,7 +24,7 @@ const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://navi.onamae.com/domain", ...extra });
 
@@ -137,8 +137,10 @@ test("AGENTS CANNOT ADD TABS: no source creates, moves or groups a tab, a group 
       "chrome.debugger", "chrome.cookies", "chrome.history", "chrome.downloads", "chrome.webRequest",
       "chrome.management", "connectNative", "sendNativeMessage", "captureVisibleTab", "active: true",
       "eval(", "chrome.sidePanel.open", "chrome.notifications"]) {
-      // attention.js alone raises the button-less notification for a pending question (attention.test.mjs)
-      if (name === "attention.js" && (api === "chrome.sidePanel.open" || api === "chrome.notifications")) continue;
+      // attention.js alone raises the button-less notification for a pending question, and alone answers
+      // the owner's own click (toolbar icon, notification) by showing him the agent group tab with the
+      // panel. What it may do with these four is pinned in attention.test.mjs.
+      if (name === "attention.js" && ["chrome.sidePanel.open", "chrome.notifications", "chrome.windows", "active: true"].includes(api)) continue;
       assert.equal(text.includes(api), false, name + ": " + api);
     }
     // tabGroups.update is used for the colour indicator only: never title, never collapsed
@@ -147,7 +149,7 @@ test("AGENTS CANNOT ADD TABS: no source creates, moves or groups a tab, a group 
     }
     // tabs.update only navigates the already-authorized tab
     for (const m of text.matchAll(/chrome\.tabs\.update\(([^)]*)\)/g)) {
-      assert.equal(m[1].trim(), "tab.id, { url: args.url }", m[0]);
+      assert.equal(m[1].trim(), name === "attention.js" ? "f.target.id, { active: true }" : "tab.id, { url: args.url }", m[0]);
     }
   }
 });
@@ -258,7 +260,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.1");
+  assert.equal(m.version, "0.4.2");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -614,7 +616,7 @@ test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no 
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(ids, ["askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
-    "menu", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "title", "toggle", "unlock"]);
+    "menu", "micSetup", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "title", "toggle", "unlock", "voice"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
   }
@@ -684,7 +686,9 @@ test("panel: the header shows the loaded extension's version, read from its mani
   const html = await src("panel.html");
   assert.match(html, /<span class="title" id="title">SciTeX Agents<\/span>/);
   for (const text of [panel, html, await code("guard.js")]) assert.equal(/\d+\.\d+\.\d+/.test(text), false);
-  // one line at the panel's narrow width: the title does not wrap or shrink; the status gives way
-  assert.match(html, /header \.title \{ font-weight: 600; white-space: nowrap; flex: none; \}/);
-  assert.match(html, /#status \{ flex: 1; min-width: 0;[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
+  // the title does not wrap or shrink; the status has the row under it and is shown in full
+  assert.match(html, /header \{ display: flex; flex-wrap: wrap;/);
+  assert.match(html, /header \.title \{ font-weight: 600; white-space: nowrap; flex: none; margin-right: auto; \}/);
+  assert.match(html, /#status \{ order: 9; flex: 1 0 100%;[^}]*overflow-wrap: anywhere; \}/);
+  assert.equal(/#status \{[^}]*(ellipsis|overflow: hidden|nowrap)/.test(html), false);
 });

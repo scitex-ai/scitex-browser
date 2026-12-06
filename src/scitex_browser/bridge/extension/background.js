@@ -5,8 +5,10 @@
 // agent commands on the tabs the operator has placed in the agent tab group.
 // Every command passes authorize() in guard.js, against tab and group data
 // read fresh from the browser, when it arrives and again immediately before it
-// acts. This worker never creates, moves, groups, activates or closes tabs and
-// never opens a window: the operator places tabs in the group by hand.
+// acts. This worker never creates, moves, groups or closes tabs and never
+// opens a window: the operator places tabs in the group by hand. A tab is
+// activated only by his own click on the toolbar icon or on a notification,
+// to show him the agent group (attention.js); never for an agent command.
 //
 // Operator-only controls (pairing, pause, timer, chat, yes/no answers, and the
 // 30-minute unlock of a mail or console site) arrive from the side panel page
@@ -23,11 +25,13 @@ import {
   GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, resolvePinnedGroup, authorize,
   accessGranted, actDeadline, actExpired, confirmReason, skipApplies, sensitiveField,
   isLoginUrl, auditRecord, isPanelSender, cleanChatText, unlockCovers, denialReason, UNLOCK_MS,
+  RELOAD_COMMAND, reloadDecision, reloadQuestion, reloadGo, RELOAD_GO_MS,
 } from "./guard.js";
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
 import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
 import { liveUnlocks, addUnlock, dropUnlock, auditKeep, auditTake } from "./unlockstore.js";
 import { raise, lower, listen } from "./attention.js";
+import { watchPanels, syncPanels, scopeNow } from "./panelscope.js";
 import { pageSnapshot, pageAct } from "./page.js";
 import { BRIDGE_PORT } from "./config.js";
 import {
@@ -37,6 +41,8 @@ import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js
 
 const KEEPALIVE_MS = 20000;
 const CONFIRM_MS = 120000;
+const RELOAD_AFTER_MS = 800; // the answer and its audit line leave first
+const VERSION = chrome.runtime.getManifest().version;
 const PANEL_URL = chrome.runtime.getURL("panel.html");
 let lastLink = "never connected";
 
@@ -46,11 +52,14 @@ let connected = false;
 let busy = 0;
 let killGen = 0; // bumped when the operator pauses: in-flight actions stop
 let skip = null; // { conversationId }: memory only, see guard.js
+let reloadArmed = null; // { staged, until }: his yes to a reload, waiting for the relay's go
 const panels = new Set(); // open side panel ports
 const confirms = new Map(); // id -> { deadline, resolve }
 
-// Clicking the toolbar icon opens the side panel (the operator's gesture).
-if (chrome.sidePanel) chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+// The toolbar icon is handled here, not by Chrome: on a group tab it opens the
+// side panel; on any other tab it takes him to the group and opens it there
+// (listen() in attention.js). The panel is shown on group tabs only (panelscope.js).
+if (chrome.sidePanel) chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
 
 async function isPaused() {
   const s = await chrome.storage.local.get({ paused: false });
@@ -254,6 +263,21 @@ async function handle(msg, stopped) {
   const args = msg.args || {};
   const agent = String(msg.agent || "unknown").slice(0, 60);
 
+  // Loading new extension code is his decision, every time: this never passes
+  // authorize(), is never skipped, and no timer or unlock answers it for him.
+  if (cmd === RELOAD_COMMAND) {
+    const d = reloadDecision({
+      allowWrite: msg.allowWrite === true, paused: await isPaused(), expired: (await timerState()).expired, staged: args.staged,
+    });
+    if (!d.ok) return { ok: false, error: "denied: " + d.reason };
+    const yes = await askOperator(reloadQuestion(agent, VERSION, args.staged, args.stagedVersion), agent, true);
+    if (stopped()) throw new Stopped();
+    if (!yes) return { ok: false, error: "denied: the operator did not say yes to this action" };
+    // Not reloaded here: the relay checks the folder once more and says go (below).
+    reloadArmed = { staged: args.staged, until: Date.now() + RELOAD_GO_MS };
+    return { ok: true, reloading: true, version: VERSION, confirmed: "asked" };
+  }
+
   let t = await check(msg, args);
   if (!t.decision.ok) return { ok: false, error: "denied: " + t.decision.reason };
 
@@ -402,7 +426,7 @@ async function connect(pairing) {
   ws = sock;
   sock.onopen = () => {
     sock.send(JSON.stringify({
-      role: "extension", token: cfg.token, pair: pairing === true, version: chrome.runtime.getManifest().version,
+      role: "extension", token: cfg.token, pair: pairing === true, version: VERSION,
     }));
     paint().catch(() => {});
     clearInterval(keepalive);
@@ -424,6 +448,17 @@ async function connect(pairing) {
       // Unlock and relock lines written while the bridge was away, then the current state.
       for (const rec of await auditTake()) sock.send(JSON.stringify({ type: "audit", audit: rec }));
       pushUnlocks(await unlocksNow());
+      return;
+    }
+    // The relay hashed the staged folder again after his yes and it is unchanged.
+    // Used once; void after a few seconds, after a pause, or for another hash.
+    if (msg.type === "reload-go") {
+      const armed = reloadArmed;
+      reloadArmed = null;
+      if (!reloadGo(armed, msg, Date.now(), await isPaused())) return;
+      // Every 30-minute unlock ends with the reload (session storage is cleared); say so in the audit log.
+      await relock("extension reloaded");
+      setTimeout(() => chrome.runtime.reload(), RELOAD_AFTER_MS);
       return;
     }
     if (msg.type === "chat-reply") {
@@ -471,6 +506,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.paused.newValue !== false) {
       killGen++;
       skip = null;
+      reloadArmed = null;
       denyAllConfirms();
       relock("paused");
     }
@@ -558,9 +594,6 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "relock-host") return send(relockHost(m));
   return false;
 });
-listen(async () => {
-  const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
-  const tabs = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
-  return tabs.length ? tabs[0].windowId : null;
-});
+watchPanels();
+listen(scopeNow, syncPanels);
 connect(false);

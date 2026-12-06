@@ -376,7 +376,7 @@ def test_setup_ships_extension_whose_owner_unlock_suite_passes():
 
 
 # ------------------------------------------------ "waiting for the owner" line
-@pytest.mark.parametrize("action", ["click", "fill", "open"])
+@pytest.mark.parametrize("action", ["click", "fill", "open", "reload-extension"])
 def test_waiting_notice_tells_the_agent_when_an_action_sits_on_the_question(action):
     # Arrange
     said = []
@@ -422,3 +422,119 @@ def test_setup_ships_extension_whose_attention_suite_passes():
     )
     # Assert
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+# ---------------------------------------------------------- reload-extension
+def test_main_refuses_reload_extension_without_the_flag(tmp_path):
+    # Arrange
+    argv = ["reload-extension"]
+    # Act
+    proc, audit = _run(tmp_path, argv)
+    # Assert
+    assert proc.returncode == 1 and "needs --allow-write" in proc.stderr
+
+
+def test_reload_is_a_write_action_that_is_sent_once():
+    # Arrange
+    action = cli.RELOAD
+    # Act
+    kinds = (action in cli.WRITE_ACTIONS, action in cli.RETRY_SAFE)
+    # Assert
+    assert (action, kinds) == ("reload-extension", (True, False))
+
+
+def test_version_after_reload_returns_the_version_once_it_is_back():
+    # Arrange
+    answers = [
+        {"ok": False, "error": "no extension connected"},
+        {"ok": True, "extension_connected": False, "extension_version": ""},
+        {"ok": True, "extension_connected": True, "extension_version": "0.4.3"},
+        {"ok": True, "extension_connected": True, "extension_version": "9.9.9"},
+    ]
+    asked = []
+
+    def ask(cfg, action, req, timeout):
+        asked.append(req)
+        return answers[len(asked) - 1]
+
+    # Act
+    got = cli.version_after_reload({}, 5, ask, lambda _s: None)
+    # Assert
+    assert (got, asked) == ("0.4.3", [{"cmd": "bridge-status"}] * 3)
+
+
+def test_version_after_reload_gives_up_when_it_does_not_come_back():
+    # Arrange
+    asked = []
+    waits = []
+
+    def ask(cfg, action, req, timeout):
+        asked.append(req)
+        return {"ok": True, "extension_connected": False, "extension_version": ""}
+
+    # Act
+    got = cli.version_after_reload({}, 5, ask, waits.append)
+    # Assert
+    assert (got, len(asked), waits) == (
+        "",
+        cli.RELOAD_TRIES,
+        [cli.RELOAD_WAIT] * cli.RELOAD_TRIES,
+    )
+
+
+async def test_call_status_carries_the_extension_version(tmp_path):
+    # Arrange: a real relay; the extension connects again and says its version.
+    server, first, cfg = await _relay_with_extension(tmp_path)
+    await first.close()
+    await asyncio.sleep(0.2)
+    ext = await connect(
+        "ws://127.0.0.1:%d/" % cfg["port"],
+        origin="chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+        proxy=None,
+    )
+    hello = {"role": "extension", "token": "a" * 64, "version": "0.4.2"}
+    await ext.send(json.dumps(hello))
+    await ext.recv()  # welcome: the pairing was kept
+    transport = _LocalTransport(drop_first=False)
+    # Act
+    reply = await asyncio.to_thread(
+        cli.call, cfg, "status", {"cmd": "bridge-status"}, 5, transport, lambda _s: None
+    )
+    await ext.close()
+    server.close()
+    # Assert
+    assert (reply["extension_connected"], reply["extension_version"]) == (True, "0.4.2")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_composer_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "composer.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_panelscope_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "panelscope.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+def test_setup_ships_the_relay_with_its_pin_module_and_pin_file():
+    # Arrange
+    source = pathlib.Path(cli.__file__).read_text()
+    start = source.index("def setup(cfg, stage):")
+    # Act
+    shipped = source[start : source.index("capture_output=True", start)]
+    # Assert: test__pin.py keeps that pin file equal to the extension sources
+    assert all(name in shipped for name in ('"_server.py"', '"_pin.py"', '"extension.sha256"', '"extension"'))

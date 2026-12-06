@@ -16,10 +16,11 @@
   body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.55 Arial, "Liberation Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans CJK JP", sans-serif; }
   button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
   button:disabled { opacity: 0.5; cursor: default; }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); position: relative; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); position: relative; }
   header img { width: 20px; height: 20px; }
-  header .title { font-weight: 600; white-space: nowrap; flex: none; }
-  #status { flex: 1; min-width: 0; color: var(--mute); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .title { font-weight: 600; white-space: nowrap; flex: none; margin-right: auto; }
+  /* The status has a row of its own under the title, so it is shown in full. */
+  #status { order: 9; flex: 1 0 100%; color: var(--mute); font-size: 12px; overflow-wrap: anywhere; }
   #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mute); margin-right: 4px; }
   #dot.on { background: var(--ok); }
   #dot.hold { background: var(--warn); }
@@ -55,7 +56,10 @@
   #empty { color: var(--mute); text-align: center; margin-top: 30vh; }
   footer { padding: 8px 10px 10px; }
   #composer { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--line); border-radius: 18px; padding: 6px 6px 6px 12px; }
-  #chatText { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; background: transparent; color: inherit; font: inherit; max-height: 120px; }
+  #chatText { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; background: transparent; color: inherit; font: inherit; line-height: 1.55; min-height: 6.2em; max-height: 40vh; overflow-y: auto; }
+  #voice { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--line); font-size: 12px; line-height: 1; white-space: nowrap; }
+  #voice.on { background: #d93025; color: #ffffff; border-color: #d93025; }
+  #micSetup { display: block; font-size: 12px; padding: 2px 8px 0; color: inherit; }
   #chatSend { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on); font-size: 15px; line-height: 1; }
   #chatMsg { font-size: 11px; color: var(--warn); min-height: 14px; padding: 2px 8px 0; }
   [hidden] { display: none !important; }
@@ -88,10 +92,12 @@
   <div id="chat"><div id="empty">グループ「SciTeX Agents」に入れたタブを、エージェントが操作します。</div></div>
   <footer>
     <div id="composer">
-      <textarea id="chatText" rows="1" maxlength="2000" placeholder="エージェントに指示する（@kkj で宛先）"></textarea>
+      <textarea id="chatText" rows="4" maxlength="2000" placeholder="エージェントに指示する（@kkj で宛先）"></textarea>
+      <button id="voice" type="button" aria-pressed="false" aria-label="音声入力">音声</button>
       <button id="chatSend" title="送信" aria-label="送信">↑</button>
     </div>
     <div id="chatMsg"></div>
+    <a id="micSetup" href="mic.html" target="_blank" rel="noopener" hidden>マイクの許可を設定する</a>
   </footer>
   <script type="module" src="panel.js"></script>
 </body>

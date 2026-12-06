@@ -144,6 +144,168 @@ What that means:
 The header reads `SciTeX Agents (vN.N.N)`: the version of the extension that
 is loaded, read from its manifest.
 
+The input box is about four lines high, grows with the text up to 40% of the
+panel and then scrolls. Enter sends, Shift+Enter breaks the line, and an Enter
+that confirms a Japanese conversion never sends.
+
+### Where the panel shows
+
+The side panel belongs to the tabs in the agent group. On a tab outside the
+group there is no panel: `panelscope.js` switches it on, tab by tab, for the
+group's tabs and off for every other tab (`chrome.sidePanel.setOptions` with
+`tabId`), each time a tab is activated, created, attached or closed, changes
+group, a group is created, renamed or removed, and when the worker starts.
+While no agent group exists the panel is available on every tab, so setup and
+pairing stay reachable. This decides display only; what agents may touch is
+still decided by `authorize()`, unchanged.
+
+What Chrome does and does not allow here:
+
+- Switching to a tab where the panel is switched off hides it. Switching back
+  to a group tab where it was open shows it again by itself (Chrome's
+  documented behaviour for a per-tab panel).
+- An extension cannot open the side panel on its own; Chrome requires his
+  click. So on a group tab where it was not opened yet, and after the
+  extension is reloaded, he clicks the toolbar icon once.
+- The toolbar icon works from any tab. On a group tab it opens the panel. On
+  any other tab it takes him to the group tab he used last and opens the
+  panel there. With no agent group it opens the setup panel where he is.
+- A pending yes/no question still reaches him on an outside tab: the red
+  badge 「確認」 and the desktop notification are unchanged, and clicking the
+  notification or the toolbar icon takes him to the group tab with the panel.
+
+Only his click on the toolbar icon or on that notification activates a tab or
+focuses a window (`bring()` in `attention.js`). No agent command, relay
+message or page reaches it; the test ban on tab activation and
+`chrome.windows` is lifted for that one function only.
+
+### Reloading the extension (`reload-extension`)
+
+`scitex-browser-bridge --allow-write reload-extension` asks the extension to
+load itself again from its folder (`chrome.runtime.reload()`), so a version
+staged with `setup --stage-windows` starts running. Chrome does not let an
+extension script a `chrome://extensions` tab, so putting that tab in the agent
+group does not help; this command is the supported way.
+
+Loading new extension code is the owner's decision, every time:
+
+- It ALWAYS raises the yes/no question in the panel, with the badge and the
+  notification: 「アドインを再読み込みして更新しますか？（現在 v0.4.1 → フォルダーの版 v0.4.2）」.
+- Nothing answers it for him: not "この会話では確認しない", not the timer,
+  not an unlock window. It is not a page command and never passes
+  `authorize()`. No answer in 120 s, or いいえ, means nothing happens.
+- It needs `--allow-write`, is refused while paused, and is written to the
+  audit log like every command.
+
+**What his yes approves is pinned.** The staged folder can be written by
+whoever can stage, and its manifest version is only what the folder says of
+itself. So:
+
+1. The relay hashes the staged folder when the command arrives: SHA-256 over
+   every file in it, sorted by path, path and content (`_pin.py`,
+   `tree_sha256`). The relay is the process that can read that folder: it is
+   `_server.py`, running in WSL on the browser host (the laptop) as his Linux
+   user, and the folder is `%USERPROFILE%\scitex-browser-bridge\extension`,
+   which it finds itself (`staged_dir`), not from a file.
+2. It refuses, without asking him, unless the hash equals its pin. The pin is
+   `extension.sha256`, committed beside the extension sources
+   (`python _pin.py write`; a test fails when it does not match the sources,
+   so every reviewed merge carries its own pin) and copied by `setup` beside
+   the relay's `_server.py`. The relay reads it once, when it starts. It is
+   never read from the staged folder: a pin file placed there is just one
+   more file, which changes the hash (tested).
+3. The question shows both versions and a short form of the hash:
+   「現在 v0.4.1 → フォルダーの版 v0.4.2」「照合コード: f7ef-1a00-3419」.
+   The extension asks nothing without a well-formed hash from the relay; an
+   agent cannot supply one (the relay drops the agent's arguments).
+4. After his はい the extension does not reload by itself. The relay hashes
+   the folder once more and only if it is unchanged sends `reload-go`; the
+   extension reloads on that message, for that hash, within 15 seconds, once.
+5. Audit (`audit.jsonl` on the browser host): his answer, with the running
+   version, the staged version and the full staged hash, the agent and the
+   time; then a line `stage: go` or `stage: refused` with the staged and
+   pinned hashes.
+
+**What this does not protect against.** Both the relay and its pin are put on
+the laptop by `scitex-browser-bridge setup`, over the same SSH login that
+stages the folder, from the `scitex-browser` package installed on the agent
+host:
+
+- (a) the installed package on the agent host
+  (`~/.venv-3.12/lib/python3.12/site-packages/scitex_browser/`) can be
+  modified by anything running as that Unix user there, which includes every
+  fleet agent on that host;
+- (b) the relay's files and pin on the laptop
+  (`~/.scitex/browser/bridge/src/`: `_server.py`, `_pin.py`,
+  `extension.sha256`) can be modified by anything that can log in to the
+  laptop's WSL account over that SSH, which is the same set of agents.
+
+So an agent that deliberately replaces the relay, the pin and the staged
+folder together is not stopped by the pin. What the pin does stop: a staged
+folder that is not the reviewed tree of the deployed relay (a stale, partial
+or edited staging, or a stager that only writes the Windows folder), and a
+swap while he is deciding. The independent check that remains is his own
+eyes: the 照合コード in the question is the first 12 hex digits of the value in
+`extension.sha256` of the merged commit. If the "two values, two senders"
+practice used for the keeper VPS is wanted here, it needs no further code:
+after a merge the security owner and the coordinator each run
+`python src/scitex_browser/bridge/_pin.py print` on the merged commit and
+each send him the first 12 digits; he presses はい only when both match the
+code in the question.
+
+After his はい the extension restarts and connects again by itself. Pairing is
+kept (the pairing secret is in `chrome.storage.local`, which a reload does not
+clear); he does not pair again. What is in `chrome.storage.session` is cleared
+by the reload: the chat shown in the panel and every 30-minute unlock end
+(each unlock is ended with its own audit line before the reload). The
+side panel closes on the restart and Chrome will not reopen it by itself; he
+clicks the toolbar icon. The CLI prints `version_before` and, once the
+extension is connected again, `version_now`; `status` prints
+`extension_version`.
+
+Not verified in a real Chrome; to check on the owner's machine: (1) on a tab
+outside the group the panel disappears, and it comes back on a group tab
+where it was open; (2) the toolbar icon on an outside tab moves him to the
+group tab and the panel is open there (Chrome may refuse to open a panel for
+a tab that is not in front; then one more click on the icon is needed);
+(3) clicking the notification does the same; (4) the panel on several group
+tabs shows the same chat; (5) after `reload-extension` and はい the worker
+reconnects without pairing and `status` shows the new version; (6) the
+status line under the title is shown in full at his panel width.
+
+### Voice input
+
+The 「音声」 button beside the input dictates Japanese into the box.
+
+- **Where the audio goes.** It uses Chrome's built-in speech recognition
+  (`webkitSpeechRecognition`). Chrome sends the microphone audio to Google's
+  speech service and returns text. The extension never holds the audio; no
+  audio goes through the bridge or reaches an agent. The first press of a
+  panel session says this and does nothing else; the second press starts.
+- **It never sends.** The recognized text is put at the cursor for him to
+  read and correct. Sending is still Enter or the send button. `voice.js` has
+  no access to the service worker.
+- **When the microphone is on.** From his press until the next press, a sent
+  message, or the panel being hidden.
+- **Permission.** Nothing is added to the manifest. Chrome asks for the
+  microphone for this extension the first time. A side panel cannot always
+  show that question; if the button answers 「マイクが許可されていません」, the
+  link 「マイクの許可を設定する」 under the input opens `mic.html` in a tab,
+  where one press on 「マイクを許可する」 lets Chrome ask (the stream is stopped
+  at once; nothing is recorded there). The tab is opened by his click on an
+  ordinary link, not by extension code.
+- **If it cannot start**, the line under the input says why (no recognizer in
+  this browser, no microphone, not allowed, the Google service unreachable,
+  nothing heard).
+
+Not verified in a real Chrome (no browser where this was written); to check
+on the owner's machine: (1) the button starts recognition in the side panel
+and Japanese text appears in the box; (2) whether Chrome shows the microphone
+question in the side panel, or the `mic.html` link is needed; (3) that the
+link opens a tab and the permission then holds for the side panel; (4) that
+recognition stops when the panel is closed; (5) that the box grows to about
+40% of the panel and then scrolls.
+
 Chat only: his messages on the right, agent replies on the left with the
 agent's name, a text box and a send button. One status line and a pause
 button in the header. The 「…」 menu holds: new conversation, the optional
@@ -245,6 +407,7 @@ scitex-browser-bridge status | list | snapshot | wait SELECTOR
 scitex-browser-bridge open URL
 scitex-browser-bridge --allow-write click SELECTOR
 scitex-browser-bridge --allow-write fill SELECTOR VALUE
+scitex-browser-bridge --allow-write reload-extension
 scitex-browser-bridge inbox
 scitex-browser-bridge reply TEXT
 ```

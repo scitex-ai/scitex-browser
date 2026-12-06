@@ -3,16 +3,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { attentionNotice, NOTICE_BODY, raise, lower, listen } from "../../../src/scitex_browser/bridge/extension/attention.js";
+import { attentionNotice, NOTICE_BODY, raise, lower, listen, bring } from "../../../src/scitex_browser/bridge/extension/attention.js";
 import { unlockedQuestion } from "../../../src/scitex_browser/bridge/extension/unlock.js";
 
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 
-// A hand-written stand-in for the two chrome areas attention.js calls.
+// A hand-written stand-in for the chrome areas attention.js calls.
+const tick = () => new Promise((r) => setTimeout(r, 10));
 function fakeChrome() {
-  const c = { created: [], cleared: [], opened: [], clicked: null };
+  const c = { created: [], cleared: [], opened: [], activated: [], focused: [], clicked: null, iconClicked: null };
+  c.action = { onClicked: { addListener: (fn) => { c.iconClicked = fn; } } };
+  c.tabs = { update: async (id, o) => { c.activated.push([id, o]); } };
+  c.windows = { update: async (id, o) => { c.focused.push([id, o]); } };
   c.runtime = { lastError: undefined, getURL: (p) => "chrome-extension://abcdefghijklmnopabcdefghijklmnop/" + p };
   c.notifications = {
     create: (id, options, cb) => { c.created.push({ id, options }); if (cb) cb(id); },
@@ -65,25 +69,86 @@ test("notification: raised for the question, stays until answered, and has NO bu
   assert.deepEqual(c.cleared, ["ask-42"]);
 });
 
-test("notification: his click opens the side panel in the group's window and does nothing else", async () => {
+test("click: on a tab outside the group, the toolbar icon takes him to the group tab he used last, with the panel", async () => {
   const c = fakeChrome();
   globalThis.chrome = c;
-  listen(async () => 7);
-  await c.clicked("ask-42");
-  assert.deepEqual(c.opened, [{ windowId: 7 }]);
-  await c.clicked("something-else");
-  assert.equal(c.opened.length, 1);
-  // no agent group: nothing is opened
+  const scope = { pinned: 5, ids: [11, 12], target: { id: 12, windowId: 1 } };
+  let resyncs = 0;
+  listen(() => scope, async () => { resyncs++; return scope; });
+  c.iconClicked({ id: 13, groupId: -1 }); // he is on chatgpt.com, outside the group
+  // inside the gesture, before anything is awaited: the panel is opened
+  assert.deepEqual(c.opened, [{ tabId: 13 }, { tabId: 11 }, { tabId: 12 }]);
+  await tick();
+  assert.deepEqual(c.activated, [[12, { active: true }]]);
+  assert.deepEqual(c.focused, [[1, { focused: true }]]);
+  assert.equal(resyncs, 0);
+});
+
+test("click: on a group tab the toolbar icon opens the panel there and moves nothing", async () => {
+  const c = fakeChrome();
+  globalThis.chrome = c;
+  const scope = { pinned: 5, ids: [11, 12], target: { id: 12, windowId: 1 } };
+  assert.equal(await bring(() => scope, async () => scope, { id: 11, groupId: 5 }), false);
+  assert.deepEqual(c.opened, [{ tabId: 11 }, { tabId: 12 }]);
+  assert.deepEqual([c.activated, c.focused], [[], []]);
+});
+
+test("click: with no agent group the toolbar icon opens the setup panel where he is, as before", async () => {
+  const c = fakeChrome();
+  globalThis.chrome = c;
+  const none = { pinned: null, ids: [], target: null };
+  assert.equal(await bring(() => none, async () => none, { id: 13, groupId: -1 }), false);
+  assert.deepEqual(c.opened, [{ tabId: 13 }]);
+  assert.deepEqual([c.activated, c.focused], [[], []]);
+});
+
+test("click: a worker that has just started reads the group fresh before it moves him", async () => {
+  const stale = { pinned: null, ids: [], target: null };
+  const fresh = { pinned: 5, ids: [11, 12], target: { id: 12, windowId: 1 } };
+  // from a tab outside the group: taken to the group tab
+  const c = fakeChrome();
+  globalThis.chrome = c;
+  assert.equal(await bring(() => stale, async () => fresh, { id: 13 }), true);
+  assert.deepEqual(c.activated, [[12, { active: true }]]);
+  assert.deepEqual(c.opened, [{ tabId: 13 }, { tabId: 12 }]);
+  // from a group tab: nothing moves
   const d = fakeChrome();
   globalThis.chrome = d;
-  listen(async () => null);
-  await d.clicked("ask-1");
-  assert.deepEqual(d.opened, []);
+  assert.equal(await bring(() => stale, async () => fresh, { id: 11 }), false);
+  assert.deepEqual([d.opened, d.activated], [[{ tabId: 11 }], []]);
+  // the fresh read fails: nothing moves, nothing throws
+  const e = fakeChrome();
+  globalThis.chrome = e;
+  assert.equal(await bring(() => stale, async () => { throw new Error("gone"); }, { id: 13 }), false);
+  assert.deepEqual(e.activated, []);
+});
+
+test("notification: his click takes him to the agent group tab with the panel, and does nothing else", async () => {
+  const c = fakeChrome();
+  globalThis.chrome = c;
+  const scope = { pinned: 5, ids: [11, 12], target: { id: 12, windowId: 1 } };
+  listen(() => scope, async () => scope);
+  c.clicked("ask-42");
+  assert.deepEqual(c.opened, [{ tabId: 11 }, { tabId: 12 }]);
+  await tick();
+  assert.deepEqual([c.activated, c.focused], [[[12, { active: true }]], [[1, { focused: true }]]]);
+  c.clicked("something-else"); // not ours
+  await tick();
+  assert.equal(c.opened.length, 2);
+  assert.equal(c.activated.length, 1);
+  // no agent group: nothing is opened, nothing is activated
+  const d = fakeChrome();
+  globalThis.chrome = d;
+  const none = { pinned: null, ids: [], target: null };
+  listen(() => none, async () => none);
+  d.clicked("ask-1");
+  await tick();
+  assert.deepEqual([d.opened, d.activated, d.focused], [[], [], []]);
   // without the notifications API nothing throws and the question still stands in the panel
-  globalThis.chrome = { runtime: c.runtime };
+  globalThis.chrome = { runtime: c.runtime, action: c.action };
   raise(1, "x");
   lower(1);
-  listen(async () => 1);
+  listen(() => none, async () => none);
 });
 
 test("SAFETY: the notification cannot answer; the answer still comes from the panel page only", async () => {
@@ -91,19 +156,26 @@ test("SAFETY: the notification cannot answer; the answer still comes from the pa
   for (const bad of ["buttons", "onButtonClicked", "confirm-answer", "resolve(", "confirms", "sendMessage", "storage", "approve"]) {
     assert.equal(att.includes(bad), false, bad);
   }
-  // the panel is opened from his click on the notification, nowhere else
+  // the panel is opened, a tab shown and a window focused inside bring() only, and bring() runs
+  // from his click on the toolbar icon or on the notification, nowhere else
+  const body = att.slice(att.indexOf("export async function bring("), att.indexOf("export function listen("));
+  const rest = att.replace(body, "");
+  for (const api of ["chrome.sidePanel.open", "chrome.tabs", "chrome.windows"]) assert.equal(rest.includes(api), false, api);
   assert.equal([...att.matchAll(/chrome\.sidePanel\.open\(/g)].length, 1);
-  const click = att.slice(att.indexOf("chrome.notifications.onClicked.addListener("));
-  assert.ok(click.includes("chrome.sidePanel.open({ windowId })"));
-  assert.equal(att.slice(0, att.indexOf("chrome.notifications.onClicked.addListener(")).includes("chrome.sidePanel.open("), false);
-  // no other file touches either API, and none creates or focuses a window
-  for (const name of ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "unlock.js", "unlockstore.js"]) {
+  assert.deepEqual([...att.matchAll(/chrome\.tabs\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1], m[2]]), [["update", "f.target.id, { active: true }"]]);
+  assert.deepEqual([...att.matchAll(/chrome\.windows\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1], m[2]]), [["update", "f.target.windowId, { focused: true }"]]);
+  assert.equal([...att.matchAll(/chrome\.(tabs|windows)\b/g)].length, 2); // no create, remove, move, group, query
+  assert.deepEqual([...att.matchAll(/\bbring\(/g)].map((m) => att.slice(m.index - 40, m.index).includes("export async function") ? "def" : "call"), ["def", "call", "call"]);
+  assert.match(att, /chrome\.action\.onClicked\.addListener\(\(tab\) => \{ bring\(scope, resync, tab\); \}\);/);
+  assert.match(att, /chrome\.notifications\.onClicked\.addListener\(\(nid\) => \{\s*if \(String\(nid\)\.startsWith\(PREFIX\)\) bring\(scope, resync, undefined\);\s*\}\);/);
+  // no other file touches these APIs, activates a tab, or can call bring()
+  for (const name of ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "unlock.js", "unlockstore.js",
+    "panelscope.js", "composer.js", "voice.js", "mic.js"]) {
     const text = await code(name);
-    for (const api of ["chrome.notifications", "chrome.sidePanel.open", "chrome.windows", "onButtonClicked"]) {
+    for (const api of ["chrome.notifications", "chrome.sidePanel.open", "chrome.windows", "onButtonClicked", "active: true", "bring", "chrome.action.onClicked"]) {
       assert.equal(text.includes(api), false, name + ": " + api);
     }
   }
-  assert.equal(att.includes("chrome.windows"), false);
   // the one place a question is answered is unchanged: the panel-only listener
   const bg = await code("background.js");
   assert.equal([...bg.matchAll(/entry\.resolve\(m\.approve === true \? "yes" : "no"\)/g)].length, 1);
@@ -133,4 +205,43 @@ test("panel: a pending question is pinned at the top with the time left and the 
   assert.match(fn, /send\(\{ type: "confirm-answer", id: m\.id, approve, skip \}\)/);
   assert.equal(/innerHTML|insertAdjacentHTML/.test(fn), false);
   assert.match(panel, /renderUnlock\(st\);\s*renderPending\(st\);/);
+});
+
+test("a question raised while he is on a tab outside the group stays open, reaches him, and is answerable", async () => {
+  // 1. Asking does not look at where he is or whether a panel is open: the question is
+  //    registered, the notification raised and the badge painted every time.
+  const bg = await code("background.js");
+  const ask = bg.slice(bg.indexOf("async function askOperator("), bg.indexOf("function denyAllConfirms()"));
+  assert.match(ask, /confirms\.set\(id, \{ deadline, resolve: done, noSkip: noSkip === true \}\);\s*paint\(\)\.catch\(\(\) => \{\}\);\s*raise\(id, text\);\s*setTimeout\(\(\) => done\("timeout"\), CONFIRM_MS\);/);
+  for (const bad of ["panels", "tabs", "scopeNow", "syncPanels", "active", "sidePanel", "if ("]) {
+    assert.equal(ask.replace("if (!confirms.has(id)) return;", "").includes(bad), false, bad);
+  }
+  // 2. Hiding the panel on outside tabs ends no question: panelscope.js knows nothing of them,
+  //    and a closing panel only clears the "not in this conversation" memory.
+  const scope = await code("panelscope.js");
+  for (const bad of ["confirms", "denyAllConfirms", "lower", "notifications", "sendMessage"]) assert.equal(scope.includes(bad), false, bad);
+  assert.match(bg, /panels\.delete\(port\);\s*if \(panels\.size === 0\) skip = null;/);
+  assert.equal([...bg.matchAll(/denyAllConfirms\(\)/g)].length, 3); // its definition, the pause and "new conversation": his own acts only
+  // 3. The answer is taken by question id from the panel page, whichever tab that panel sits on.
+  const answer = bg.slice(bg.indexOf("async function answer(m)"), bg.indexOf("chrome.runtime.onMessage.addListener("));
+  assert.match(answer, /const entry = confirms\.get\(Number\(m\.id\)\);/);
+  for (const bad of ["tabs", "groupId", "scopeNow", "active", "windowId"]) assert.equal(answer.includes(bad), false, bad);
+  // 4. On the outside tab: the notification is raised; his click on it, or on the toolbar icon,
+  //    shows the group tab he used last with the panel open, where the question is pinned.
+  const c = fakeChrome();
+  globalThis.chrome = c;
+  const scope13 = { pinned: 5, ids: [11, 12], target: { id: 12, windowId: 1 } };
+  listen(() => scope13, async () => scope13);
+  raise(77, "kkj: ボタン「確定」を押してよいですか？");
+  assert.equal(c.created[0].id, "ask-77");
+  assert.equal(c.created[0].options.requireInteraction, true);
+  c.clicked("ask-77");
+  await tick();
+  assert.deepEqual([c.opened, c.activated], [[{ tabId: 11 }, { tabId: 12 }], [[12, { active: true }]]]);
+  c.iconClicked({ id: 13, groupId: -1 });
+  await tick();
+  assert.deepEqual(c.activated, [[12, { active: true }], [12, { active: true }]]);
+  assert.deepEqual(c.cleared, []); // bringing him there answers nothing: the notification stays until he answers
+  const panel = await code("panel.js");
+  assert.match(panel, /function renderPending\(st\)/);
 });

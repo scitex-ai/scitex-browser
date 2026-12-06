@@ -574,3 +574,47 @@ def test_active_unlocks_leaves_out_the_ended_ones():
     active = bridge.active_unlocks(unlocks, now=1000)
     # Assert
     assert active == [{"host": "cp.onamae.ne.jp", "until": 1_001_000}]
+
+
+# ------------------------------------------------- the version that is running
+async def test_make_handler_reports_the_version_the_extension_said(live):
+    # Arrange
+    d, port = live
+    _open_window(d)
+    hello = {**EXT_HELLO, "pair": True, "version": "0.4.2"}
+    ext, _, _ = await _hello(port, hello, EXT_ORIGIN)
+    # Act
+    res, _ = await _agent(port, {"cmd": "bridge-status"})
+    await ext.close()
+    # Assert
+    assert res["extension_version"] == "0.4.2"
+
+
+@pytest.mark.parametrize(
+    "said", ["<b>1.2</b>", "1", 42, None, "1.2.3; rm -rf", "1.2.3.4.5", ["1.2"]]
+)
+async def test_make_handler_drops_a_version_that_is_not_a_version(live, said):
+    # Arrange
+    d, port = live
+    _open_window(d)
+    hello = {**EXT_HELLO, "pair": True, "version": said}
+    ext, _, _ = await _hello(port, hello, EXT_ORIGIN)
+    # Act
+    res, _ = await _agent(port, {"cmd": "bridge-status"})
+    await ext.close()
+    # Assert
+    assert res["extension_version"] == ""
+
+
+async def test_make_handler_forgets_the_version_when_the_extension_disconnects(live):
+    # Arrange
+    d, port = live
+    _open_window(d)
+    hello = {**EXT_HELLO, "pair": True, "version": "0.4.2"}
+    ext, _, _ = await _hello(port, hello, EXT_ORIGIN)
+    # Act
+    await ext.close()
+    await asyncio.sleep(0.2)
+    res, _ = await _agent(port, {"cmd": "bridge-status"})
+    # Assert
+    assert (res["extension_connected"], res["extension_version"]) == (False, "")

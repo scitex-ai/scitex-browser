@@ -346,3 +346,72 @@ export function auditRecord(cmd, args, result, url, agent) {
   if (result && !result.ok) rec.error = String(result.error || "").slice(0, 200);
   return rec;
 }
+
+// ------------------------------------------------------- where the panel shows
+// The side panel is shown on tabs in the agent group only (panelscope.js).
+// While no agent group exists it is shown everywhere, so setup stays reachable.
+// This decides display only; authorize() above decides what agents may touch.
+export function panelBelongs(tab, pinnedGroupId) {
+  if (!tab || !Number.isInteger(tab.id)) return false;
+  if (!Number.isInteger(pinnedGroupId) || pinnedGroupId < 0) return true;
+  return Number.isInteger(tab.groupId) && tab.groupId === pinnedGroupId;
+}
+
+// The group tab the owner is taken to when he clicks the toolbar icon, or a
+// pending-question notification, from a tab outside the group: the one he
+// used last. null when there is no agent group or it is empty.
+export function groupTarget(tabs, pinnedGroupId) {
+  if (!Number.isInteger(pinnedGroupId) || pinnedGroupId < 0) return null;
+  let best = null;
+  for (const t of Array.isArray(tabs) ? tabs : []) {
+    if (!t || !Number.isInteger(t.id) || t.groupId !== pinnedGroupId) continue;
+    if (!best || (Number(t.lastAccessed) || 0) > (Number(best.lastAccessed) || 0)) best = t;
+  }
+  return best;
+}
+
+// --------------------------------------------------- reloading the extension
+// An agent may ASK for the unpacked extension to be loaded again from its
+// folder (after `setup --stage-windows` put a new version there). Loading new
+// extension code is the owner's decision: the command always raises the
+// yes/no question, every time. No "not in this conversation", no timer and no
+// unlock answers it for him; it is not in READ_COMMANDS or WRITE_COMMANDS and
+// never passes authorize().
+//
+// What he approves is named: the relay (the one process that can read the
+// staged folder) hashes that folder, refuses unless the hash equals the one
+// pinned in the relay, and sends the hash here. The question shows a short
+// form of it; without a well-formed hash there is no question and no reload.
+export const RELOAD_COMMAND = "reload-extension";
+const SHA256 = /^[0-9a-f]{64}$/;
+const VERSION_TEXT = /^\d+(\.\d+){1,3}$/;
+
+export function reloadDecision({ allowWrite, paused, expired, staged }) {
+  if (paused !== false) return deny("paused by the operator");
+  if (expired !== false) return deny("the operator's timer has run out");
+  if (allowWrite !== true) return deny(RELOAD_COMMAND + " needs the per-run write permission (--allow-write)");
+  if (typeof staged !== "string" || !SHA256.test(staged)) return deny("the bridge sent no hash of the staged extension folder");
+  return { ok: true, ask: true };
+}
+
+// The first 12 hex digits of the hash, in groups of four: what he can compare.
+export function reloadCode(staged) {
+  if (typeof staged !== "string" || !SHA256.test(staged)) return "";
+  return staged.slice(0, 4) + "-" + staged.slice(4, 8) + "-" + staged.slice(8, 12);
+}
+
+export function reloadQuestion(agent, version, staged, stagedVersion) {
+  const v = (x) => (typeof x === "string" && VERSION_TEXT.test(x) ? "v" + x : "不明");
+  return String(agent || "agent").slice(0, 60) + ": アドインを再読み込みして更新しますか？（現在 " + v(version) + " → フォルダーの版 " + v(stagedVersion) + "）\n" +
+    "照合コード: " + (reloadCode(staged) || "なし") + "（フォルダーの中身の SHA-256 の先頭。ブリッジが、レビュー済みの版の値と一致することを確認しました）\n" +
+    "「はい」を押すまで何も変わりません。押すとこのパネルは一度閉じ、サイトの一時許可はすべて終わります。";
+}
+
+// After his yes the worker does not reload by itself: it waits, for a few
+// seconds, for the relay to say the folder still has the hash he approved.
+export const RELOAD_GO_MS = 15000;
+export function reloadGo(armed, msg, now, paused) {
+  if (!armed || !msg || paused !== false) return false;
+  if (typeof armed.staged !== "string" || !SHA256.test(armed.staged)) return false;
+  return msg.staged === armed.staged && Number.isFinite(armed.until) && now < armed.until;
+}
