@@ -68,7 +68,7 @@ async def paired(live):
     d, port = live
     _open_window(d)
     ext, first, _ = await _hello(port, {**EXT_HELLO, "pair": True}, EXT_ORIGIN)
-    assert first == {"type": "welcome"}
+    assert first["type"] == "welcome"
     yield d, port, ext
     await ext.close()
 
@@ -175,7 +175,7 @@ async def test_make_handler_reconnects_paired_secret_and_refuses_another(paired)
     ws, first, _ = await _hello(port, EXT_HELLO, EXT_ORIGIN)
     await ws.close()
     # Assert
-    assert (wrong, first) == (bridge.CLOSE_DENIED, {"type": "welcome"})
+    assert (wrong, first) == (bridge.CLOSE_DENIED, {"type": "welcome", "staged": bridge.staged_version()})
 
 
 async def test_make_handler_refuses_unknown_role(live):
@@ -195,6 +195,63 @@ async def test_make_handler_answers_agent_status(paired):
     res, _ = await _agent(port, {"cmd": "bridge-status"})
     # Assert
     assert res["ok"] and res["extension_connected"] and res["paired"]
+
+
+async def test_make_handler_status_names_loaded_and_staged_version(live):
+    # Arrange
+    d, port = live
+    _open_window(d)
+    hello = {**EXT_HELLO, "pair": True, "version": "0.2.0"}
+    ext, _, _ = await _hello(port, hello, EXT_ORIGIN)
+    # Act
+    res, _ = await _agent(port, {"cmd": "bridge-status"})
+    await ext.close()
+    # Assert
+    staged = bridge.staged_version()
+    assert (res["extension_version"], res["staged_version"], staged in res["note"]) == (
+        "0.2.0",
+        staged,
+        True,
+    )
+
+
+async def test_make_handler_answers_keepalive_with_staged_version(paired):
+    # Arrange
+    _, _, ext = paired
+    # Act
+    await ext.send(json.dumps({"type": "ping"}))
+    reply = json.loads(await asyncio.wait_for(ext.recv(), timeout=5))
+    # Assert
+    assert reply == {"type": "staged", "version": bridge.staged_version()}
+
+
+def test_versions_gives_no_note_when_loaded_equals_staged():
+    # Arrange
+    staged = bridge.staged_version()
+    # Act
+    out = bridge.versions(staged, True)
+    # Assert
+    assert out == {"extension_version": staged, "staged_version": staged}
+
+
+def test_versions_says_not_connected_without_an_extension():
+    # Arrange
+    staged = bridge.staged_version()
+    # Act
+    out = bridge.versions("", False)
+    # Assert
+    assert out == {"extension_version": "not connected", "staged_version": staged}
+
+
+@pytest.mark.parametrize(
+    "value", [None, "", "1.x", "0.3.1; rm -rf", "v0.3.1", "1.2.3.4.5", "<b>1</b>", "9" * 9]
+)
+def test_clean_version_drops_anything_that_is_not_a_plain_version(value):
+    # Arrange
+    # Act
+    out = bridge.clean_version(value)
+    # Assert
+    assert out == ""
 
 
 @pytest.mark.parametrize(

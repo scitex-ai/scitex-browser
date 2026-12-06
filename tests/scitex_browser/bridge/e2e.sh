@@ -190,6 +190,25 @@ echo "-- an agent not named in the configuration:"; SCITEX_CARDS_AGENT_ID=strang
 SCITEX_CARDS_AGENT_ID=kkj bb reply '確認しました。3件あります。'
 h "{\"do\":\"panel\",\"path\":\"$SHOTS/${P}45_panel_chat.png\"}" | cut -c1-60
 chat
+echo "-- a real conversation: his line, an agent reply with a list, code and a link, one yes/no line"
+h '{"do":"menu","item":"newChat"}' > /dev/null
+h '{"do":"chat","text":"example.jp と example.com について、自動更新の状態と次回の更新日を確認して、まとめてください。変更は何もしないでください。"}' > /dev/null
+SCITEX_CARDS_AGENT_ID=kkj bb reply $'確認しました。**変更は行っていません。**\n\n- example.jp: 自動更新 **オン**、次回 `2027-03-31`\n- example.com: 自動更新 **オフ**、期限 `2027-01-15`\n\n手順は次のとおりです。\n\n1. ドメイン一覧を開く\n2. 契約情報を読む\n\n```\nwhois example.com | grep Expiry\n```\n\n詳しくは https://www.onamae.com/domain/ を見てください。<img src=x onerror=alert(1)>' | tail -2
+h '{"do":"chat","text":"ありがとう。example.com の更新ページを開いて。"}' > /dev/null
+asked no -- open https://www.onamae.com/domain/renew/
+bb reply '更新ページは開いていません（「いいえ」と答えられたため）。必要なときにもう一度言ってください。' > /dev/null
+echo "-- the Enter that confirms a Japanese conversion does not send; Shift+Enter adds a line; Enter sends"
+h '{"do":"ime-enter","text":"かくにんしました"}'
+DRAFT='ありがとう。\n追加で、example.org は更新しない予定なので、\n自動更新が切れているかも見てください。\nよろしくお願いします。'
+echo "-- 360 px (default side panel width) and 480 px, light and dark; the header must not be cut"
+h "{\"do\":\"panel\",\"width\":360,\"scheme\":\"light\",\"draft\":\"$DRAFT\",\"path\":\"$SHOTS/${P}48_panel_360.png\"}" | cut -c1-110
+h "{\"do\":\"panel\",\"width\":480,\"path\":\"$SHOTS/${P}49_panel_480.png\"}" | cut -c1-110
+h "{\"do\":\"panel\",\"width\":360,\"scheme\":\"dark\",\"path\":\"$SHOTS/${P}50_panel_360_dark.png\"}" | cut -c1-110
+h "{\"do\":\"panel\",\"width\":480,\"path\":\"$SHOTS/${P}51_panel_480_dark.png\"}" | cut -c1-110
+h "{\"do\":\"panel\",\"width\":360,\"scheme\":\"light\",\"draft\":\"\",\"menu\":true,\"path\":\"$SHOTS/${P}52_panel_menu.png\"}" | cut -c1-110
+h "{\"do\":\"panel\",\"width\":320,\"path\":\"$SHOTS/${P}53_panel_320.png\"}" | cut -c1-110
+h '{"do":"panel","width":400}' > /dev/null
+h "{\"do\":\"hint\",\"path\":\"$SHOTS/${P}54_hint_outside_group.png\"}"
 ssh -o BatchMode=yes "$HOST" "stat -c '%a %n' $R/inbox.jsonl; cat $R/inbox.jsonl"
 
 echo; echo "=== 10. PAUSE: refuses, stops an in-flight action, answers a waiting question with no"
@@ -206,6 +225,33 @@ h '{"do":"dup-group"}'; bb list; bb snapshot
 h "{\"do\":\"ungroup\",\"tabId\":$OUT}"; bb list | head -2
 h "{\"do\":\"ungroup\",\"tabId\":$AG}"; bb snapshot; bb --tab "$AG" snapshot
 h "{\"do\":\"panel\",\"path\":\"$SHOTS/${P}47_panel_no_tabs.png\"}" | cut -c1-120
+
+echo; echo "=== 11b. PANEL SCOPE: the side panel exists on group tabs only"
+h "{\"do\":\"regroup\",\"tabId\":$AG}" > /dev/null; sleep 2
+echo "-- tab 2 in the group:"; h '{"do":"panel-scope"}'
+h "{\"do\":\"ungroup\",\"tabId\":$AG}" > /dev/null; sleep 2
+echo "-- he takes it out of the group:"; h '{"do":"panel-scope"}'
+h "{\"do\":\"regroup\",\"tabId\":$AG}" > /dev/null; sleep 2
+echo "-- and puts it back:"; h '{"do":"panel-scope"}'
+h "{\"do\":\"ungroup\",\"tabId\":$AG}" > /dev/null
+
+echo; echo "=== 11c. UPDATE: a newer copy on disk -> one line in the panel -> he presses it -> that version runs, pairing kept"
+h "{\"do\":\"regroup\",\"tabId\":$AG}" > /dev/null
+HASH0=$(ssh -o BatchMode=yes "$HOST" "cut -c1-12 $R/ext.token.sha256")
+bb status | /usr/bin/grep -i 'version\|note\|exit'
+echo "-- same version on disk: no line, but the menu item still reloads"
+h '{"do":"update","via":"menu"}'
+echo "-- a newer copy is staged"
+h '{"do":"stage","version":"99.0.1"}'
+sleep 22; bb status | /usr/bin/grep -i 'version\|note\|exit'
+h "{\"do\":\"update\",\"path\":\"$SHOTS/${P}55_panel_update_line.png\",\"after\":\"$SHOTS/${P}56_panel_after_update.png\"}"
+bb status | /usr/bin/grep -i 'version\|note\|paired\|exit'
+HASH1=$(ssh -o BatchMode=yes "$HOST" "cut -c1-12 $R/ext.token.sha256")
+echo "pairing hash before/after: $HASH0 $HASH1 $([ "$HASH0" = "$HASH1" ] && echo UNCHANGED || echo CHANGED)"
+bb snapshot | head -2
+echo "-- what the update can reach: the extension's own files only"
+h '{"do":"state"}'
+h "{\"do\":\"ungroup\",\"tabId\":$AG}" > /dev/null
 
 echo; echo "=== 12. RULING 5: audit on disk only (browser host and agent host), nothing in the panel"
 h '{"do":"state"}'

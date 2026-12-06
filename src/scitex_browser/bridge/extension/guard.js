@@ -71,6 +71,30 @@ export function tabInAgentGroup(tab, group, pinnedGroupId) {
   return group.title === GROUP_TITLE;
 }
 
+// The side panel is offered on a tab only while the browser reports that tab
+// as a member of the pinned group.
+export function panelBelongs(tab, pinnedGroupId) {
+  if (!Number.isInteger(pinnedGroupId) || pinnedGroupId < 0) return false;
+  return !!tab && Number.isInteger(tab.id) && tab.groupId === pinnedGroupId;
+}
+
+// A version is digits and dots and nothing else; anything else is "".
+export function cleanVersion(value) {
+  const text = typeof value === "string" ? value : "";
+  return /^[0-9]{1,5}(\.[0-9]{1,5}){0,3}$/.test(text) ? text : "";
+}
+
+// True only when both are plain versions and the staged one is higher.
+export function newerVersion(staged, running) {
+  const a = cleanVersion(staged), b = cleanVersion(running);
+  if (!a || !b) return false;
+  const x = a.split(".").map(Number), y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  }
+  return false;
+}
+
 // Without an explicit tab id the only acceptable default is "the one tab in
 // the group". Never the active tab, never the most recent one.
 export function soleTab(tabsInGroup) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scitex-browser-bridge - operate the "SciTeX Agents" tab group in the operator's Chrome.
 
-The SciTeX Browser Bridge extension lives in the operator's everyday Chrome.
+The SciTeX Agents extension lives in the operator's everyday Chrome.
 Agents can touch ONLY tabs he has placed, by hand, in the tab group named
 "SciTeX Agents" (https pages). A fixed denylist (banking, payments, password
 managers, webmail, cloud and developer consoles, sign-in providers) is

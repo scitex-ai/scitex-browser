@@ -4,56 +4,109 @@
 <meta charset="utf-8">
 <title>SciTeX Agents</title>
 <style>
-  /* SciTeX brand colours, from the scitex-ui design tokens (--stx-navy-*, --stx-gold-*):
-     navy 50 #f3f6fa, 100 #e1e8f1, 200 #c3d0e0, 800 #22354d, 900 #1a2a40, 950 #0f1826;
-     gold 300 #d4a87a (dark theme), 600 #8c6c44 (gold text on light).
-     Secondary text #5d6b82 and the green #1d7351 are from the company document palette. */
-  :root { --bg: #ffffff; --fg: #1a2a40; --mute: #5d6b82; --line: #e1e8f1; --bubble: #f3f6fa; --accent: #1a2a40; --on: #ffffff; --warn: #8c6c44; --ok: #1d7351; }
+  /* Same look as the SciTeX Hub chat / dock agent panel. Colour values are the
+     scitex-ui design tokens (css/primitives/colors/_light.css and _dark.css):
+       --bg-primary  #faf9f7 / #0d1117     --bg-secondary #f8f7f5 / #161b22
+       --text-primary #333333 / #e6edf3    --text-muted   #777777 / #8b949e
+       --border-default (hub chat, dark) #30363d; light uses --stx-navy-200 #c3d0e0
+       --color-primary #1a2a40 (navy) / #d4a87a (gold)   --text-link #2c5d8f / #58a6ff
+     Sizes follow the hub chat: 14px messages, 15px composer, 18px bubbles,
+     20px composer radius, navy 44px header with a 14px/600 title. */
+  :root {
+    --bg: #faf9f7; --surface: #ffffff; --fg: #333333; --mute: #777777; --line: #c3d0e0; --soft: #f3f6fa;
+    --primary: #1a2a40; --on-primary: #ffffff; --link: #2c5d8f; --head: #1a2a40; --on-head: #ffffff;
+    --ok: #1d7351; --warn: #8c6c44; --code: rgba(110, 118, 129, 0.15);
+  }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #0f1826; --fg: #f3f6fa; --mute: #c3d0e0; --line: #22354d; --bubble: #1a2a40; --accent: #d4a87a; --on: #0f1826; --warn: #d4a87a; --ok: #d4a87a; }
+    :root {
+      --bg: #0d1117; --surface: #161b22; --fg: #e6edf3; --mute: #8b949e; --line: #30363d; --soft: #1c2128;
+      --primary: #d4a87a; --on-primary: #0d1117; --link: #58a6ff; --head: #161b22; --on-head: #e6edf3;
+      --ok: #d4a87a; --warn: #d4a87a; --code: rgba(110, 118, 129, 0.25);
+    }
   }
   html, body { height: 100%; }
-  body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.55 Arial, "Liberation Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans CJK JP", sans-serif; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
+         font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Yu Gothic UI", "Yu Gothic", "Noto Sans CJK JP", sans-serif; }
   button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
   button:disabled { opacity: 0.5; cursor: default; }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); position: relative; }
-  header img { width: 20px; height: 20px; }
-  header .title { font-weight: 600; }
-  #status { flex: 1; min-width: 0; color: var(--mute); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mute); margin-right: 4px; }
-  #dot.on { background: var(--ok); }
-  #dot.hold { background: var(--warn); }
-  header button { padding: 4px 8px; font-size: 12px; border: 1px solid var(--line); }
-  #more { border: 0; font-size: 16px; line-height: 1; padding: 4px 6px; }
-  #menu { position: absolute; right: 8px; top: 40px; z-index: 2; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 4px; min-width: 190px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
-  #menu button { display: block; width: 100%; text-align: left; padding: 7px 10px; font-size: 13px; }
-  #menu button:hover { background: var(--bubble); }
-  #menu .sep { border-top: 1px solid var(--line); margin: 4px 0; }
-  #setup { padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--mute); }
-  #setup button { background: var(--accent); color: var(--on); padding: 6px 12px; margin-right: 6px; }
-  #chat { flex: 1; overflow-y: auto; padding: 12px 12px 4px; }
-  .msg { margin: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .msg.out { display: flex; justify-content: flex-end; }
-  .msg.out span { background: var(--bubble); border-radius: 16px; padding: 7px 12px; max-width: 85%; }
-  .msg.in .who { display: block; font-size: 11px; color: var(--mute); }
-  .msg.sys, .msg.ask { font-size: 12px; color: var(--mute); }
-  .msg.ask { color: var(--fg); }
-  .msg.ask button { border: 1px solid var(--line); padding: 2px 10px; margin: 2px 4px 0 0; font-size: 12px; }
-  .msg.ask button.yes { background: var(--accent); color: var(--on); border-color: var(--accent); }
-  #empty { color: var(--mute); text-align: center; margin-top: 30vh; }
-  footer { padding: 8px 10px 10px; }
-  #composer { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--line); border-radius: 18px; padding: 6px 6px 6px 12px; }
-  #chatText { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; background: transparent; color: inherit; font: inherit; max-height: 120px; }
-  #chatSend { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on); font-size: 15px; line-height: 1; }
-  #chatMsg { font-size: 11px; color: var(--warn); min-height: 14px; padding: 2px 8px 0; }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+  header { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 6px 6px 14px;
+           background: var(--head); color: var(--on-head); position: relative; border-bottom: 1px solid var(--line); }
+  header img { width: 24px; height: 24px; flex: none; }
+  header .names { flex: 1; min-width: 0; line-height: 1.25; }
+  header .title { font-size: 14px; font-weight: 600; white-space: nowrap; }
+  #status { font-size: 11px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #8b949e; margin-right: 5px; vertical-align: 1px; }
+  #dot.on { background: #3fb950; }
+  #dot.hold { background: #d4a87a; }
+  #toggle { flex: none; padding: 5px 10px; font-size: 12px; border: 1px solid rgba(255, 255, 255, 0.35); color: var(--on-head); white-space: nowrap; }
+  #more { flex: none; width: 36px; height: 36px; font-size: 18px; line-height: 1; color: var(--on-head); }
+  #toggle:hover, #more:hover { background: rgba(255, 255, 255, 0.12); }
+  #menu { position: absolute; right: 8px; top: 46px; z-index: 2; background: var(--surface); color: var(--fg); border: 1px solid var(--line);
+          border-radius: 12px; padding: 6px; min-width: 220px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28); }
+  #menu button { display: block; width: 100%; text-align: left; padding: 8px 12px; font-size: 13px; }
+  #menu button:hover { background: var(--soft); }
+  #menu .sep { border-top: 1px solid var(--line); margin: 6px 0; }
+  #menu .about { padding: 6px 12px 2px; font-size: 11px; color: var(--mute); }
+
+  .strip { padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--soft); font-size: 13px; display: flex; align-items: center; gap: 10px; }
+  .strip .grow { flex: 1; min-width: 0; }
+  .strip button { flex: none; background: var(--primary); color: var(--on-primary); padding: 6px 14px; font-size: 13px; font-weight: 600; }
+
+  #chat { flex: 1; overflow-y: auto; padding: 16px 14px 8px; display: flex; flex-direction: column; gap: 16px; }
+  .msg { overflow-wrap: anywhere; line-break: strict; }
+  .msg time { font-size: 11px; color: var(--mute); }
+  /* his messages: right, solid brand colour */
+  .msg.out { align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+  .msg.out .bubble { background: var(--primary); color: var(--on-primary); border-radius: 18px 18px 4px 18px; padding: 10px 16px; white-space: pre-wrap; }
+  /* agent replies: left, SciTeX mark, name, time, rendered markdown, no bubble */
+  .msg.in { align-self: stretch; display: grid; grid-template-columns: 28px 1fr; column-gap: 10px; }
+  .msg.in .avatar { width: 28px; height: 28px; border-radius: 50%; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+  .msg.in .meta { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+  .msg.in .who { font-size: 13px; font-weight: 600; }
+  .md > :first-child { margin-top: 0; }
+  .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 0.5em 0; white-space: pre-wrap; }
+  .md ul, .md ol { margin: 0.5em 0; padding-left: 1.5em; }
+  .md li { margin: 0.2em 0; }
+  .md h3, .md h4, .md h5, .md h6 { font-size: 14px; font-weight: 700; margin: 0.9em 0 0.3em; }
+  .md code { font: 13px/1.5 ui-monospace, Consolas, "Cascadia Mono", monospace; padding: 2px 6px; border-radius: 4px; background: var(--code); }
+  .md pre { margin: 0.7em 0; padding: 12px 14px; border-radius: 8px; background: var(--code); overflow-x: auto; }
+  .md pre code { padding: 0; background: none; white-space: pre; }
+  .md a { color: var(--link); }
+  /* system lines: a third, quiet style */
+  .msg.sys { align-self: center; max-width: 92%; text-align: center; font-size: 12px; color: var(--mute); padding: 4px 12px; border-radius: 12px; background: var(--soft); }
+  .msg.ask { align-self: stretch; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 10px; background: var(--surface); padding: 10px 12px; font-size: 13px; }
+  .msg.ask .label { font-size: 11px; color: var(--mute); margin-bottom: 2px; }
+  .msg.ask .buttons { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .msg.ask button { border: 1px solid var(--line); padding: 6px 16px; font-size: 13px; }
+  .msg.ask button.yes { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600; }
+  .msg.ask .result { margin-top: 4px; color: var(--mute); font-size: 12px; }
+  #empty { margin: auto; text-align: center; color: var(--mute); padding: 0 24px; }
+  #empty img { width: 56px; height: 56px; border-radius: 50%; display: block; margin: 0 auto 14px; }
+  #empty b { display: block; color: var(--fg); font-size: 15px; margin-bottom: 6px; }
+
+  footer { padding: 8px 14px 12px; }
+  #composer { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 20px; padding: 14px 12px 8px 16px; background: var(--surface); cursor: text; }
+  #composer:focus-within { border-color: var(--primary); }
+  #chatText { display: block; width: 100%; box-sizing: border-box; min-height: 4.5em; max-height: 192px; border: 0; outline: 0; resize: none; padding: 0;
+              background: transparent; color: inherit; font: inherit; font-size: 15px; line-height: 1.5; }
+  #chatText::placeholder { color: var(--mute); }
+  #composer .row { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+  #composer .hint { font-size: 11px; color: var(--mute); }
+  #chatSend { width: 32px; height: 32px; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: 16px; line-height: 1; }
+  #chatMsg { font-size: 12px; color: var(--warn); min-height: 16px; padding: 4px 8px 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
   <header>
-    <img src="icons/icon-32.png" alt="">
-    <span class="title">SciTeX Agents</span>
-    <span id="status"><span id="dot"></span><span id="statusText"></span></span>
+    <img src="icons/icon-48.png" alt="">
+    <div class="names">
+      <div class="title">SciTeX Agents <span id="version"></span></div>
+      <div id="status"><span id="dot"></span><span id="statusText"></span></div>
+    </div>
     <button id="toggle"></button>
     <button id="more" title="メニュー" aria-label="メニュー">…</button>
     <div id="menu" hidden>
@@ -64,18 +117,28 @@
       <button data-timer="off" id="timerOff">タイマーなし（グループ内は常に）</button>
       <div id="askSep" class="sep" hidden></div>
       <button id="askAlways" hidden>確認を毎回きくに戻す</button>
+      <div class="sep"></div>
+      <button id="reload">更新（再読み込み）</button>
+      <div class="about" id="about"></div>
     </div>
   </header>
-  <div id="setup" hidden>
+  <div id="update" class="strip" hidden>
+    <span class="grow" id="updateText"></span>
+    <button id="updateNow">更新</button>
+  </div>
+  <div id="setup" class="strip" hidden>
+    <span class="grow" id="setupText"></span>
     <button id="enable" hidden>有効にする</button>
     <button id="pair" hidden>ペアリング</button>
-    <span id="setupText"></span>
   </div>
-  <div id="chat"><div id="empty">グループ「SciTeX Agents」に入れたタブを、エージェントが操作します。</div></div>
+  <div id="chat"></div>
   <footer>
     <div id="composer">
-      <textarea id="chatText" rows="1" maxlength="2000" placeholder="エージェントに指示する（@kkj で宛先）"></textarea>
-      <button id="chatSend" title="送信" aria-label="送信">↑</button>
+      <textarea id="chatText" rows="3" maxlength="2000" placeholder="エージェントに指示する（@kkj で宛先）"></textarea>
+      <div class="row">
+        <span class="hint">Enter で送信 ／ Shift+Enter で改行</span>
+        <button id="chatSend" title="送信" aria-label="送信">↑</button>
+      </div>
     </div>
     <div id="chatMsg"></div>
   </footer>

@@ -16,7 +16,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   for banking, payment, password-manager, webmail, cloud-console and sign-in
   sites; password, one-time-code and card fields never read or filled; one
   yes/no line in the chat before money and irreversible actions. MV3
-  extension (0.3.0) with a chat-only side panel, a loopback-only relay that
+  extension "SciTeX Agents" (0.3.1) with a chat-only side panel that exists on
+  group tabs only and reloads itself from its own folder on 「更新」, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
 - New dependency `websockets` (the bridge relay).

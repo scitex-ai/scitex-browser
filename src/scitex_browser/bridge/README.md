@@ -6,7 +6,7 @@ Lets named agents on another machine operate web pages in the operator's
 
 ```
 agent host                         browser host (loopback only)            Chrome
-scitex-browser-bridge  --ssh-->    _server.py  127.0.0.1:9344  <--ws--     extension (side panel)
+scitex-browser-bridge  --ssh-->    _server.py  127.0.0.1:9344  <--ws--     extension "SciTeX Agents" (side panel)
 ```
 
 | Part | File | Runs on |
@@ -70,12 +70,53 @@ What that means:
 
 ## The panel
 
-Chat only: his messages on the right, agent replies on the left with the
-agent's name, a text box and a send button. One status line and a pause
-button in the header. The 「…」 menu holds: new conversation, the optional
-timer, and (only while it is on) the way back to "ask every time".
+The extension is named `SciTeX Agents`, the same words as the tab group; the
+panel header reads `SciTeX Agents (v0.3.1)`, the version taken from the
+manifest.
+
+The panel belongs to the tabs in the group and to no other tab. It is switched
+on tab by tab (`chrome.sidePanel.setOptions({tabId, enabled})`) for tabs the
+browser reports as members of the pinned group, and off again when a tab
+leaves; there is no global panel. On any other tab the toolbar icon shows one
+line, 「このタブはグループ外です」.
+
+Chat only, laid out like the SciTeX Hub chat (same sizes, colour values from
+the scitex-ui tokens, light and dark by the system setting):
+
+- his messages on the right in a solid brand-colour bubble, with the time;
+- agent replies on the left with the SciTeX mark, the agent's name and the
+  time, rendered from markdown (paragraphs, headings, lists, code, bold,
+  https links). The renderer builds DOM nodes with `createElement` and
+  `textContent`; no HTML string is built or inserted (`markdown.js`);
+- system lines (a refused site, a sign-in notice) and the yes/no line in a
+  third, quiet style.
+
+The text box starts three lines high and grows. Enter sends, Shift+Enter
+breaks the line, and an Enter that confirms a Japanese conversion never sends.
+A message that could not be sent stays in the box.
+
+One status line and a pause button in the header. The 「…」 menu holds: new
+conversation, the optional timer, (only while it is on) the way back to "ask
+every time", and 「更新」.
 
 There is no log, approval queue, site list or grant button in the panel.
+
+### Version and update
+
+`scitex-browser-bridge status` prints `extension_version` (what Chrome has
+loaded) next to `staged_version` (the copy on the browser host), with a note
+when they differ.
+
+The relay tells the extension the staged version (in its welcome and in the
+answer to each keep-alive). When it is higher than the running one, the panel
+shows 「新しい版 vX.Y.Z があります」 with a 「更新」 button; the menu item does
+the same at any time. Both call `chrome.runtime.reload()`: Chrome loads the
+already-installed unpacked extension again from its own folder. Nothing is
+downloaded, there is no update URL, and the value from the relay is used only
+as a version number (digits and dots). The pairing and the https access are
+kept; the conversation is not (it lives in session storage), so "don't ask in
+this conversation" ends too. Chrome closes the panel on reload; he opens it
+again with the toolbar icon.
 
 ### Optional timer
 
@@ -159,8 +200,9 @@ scitex-browser-bridge setup --stage-windows  # also copy the extension and launc
 
 The operator loads `extension/` as an unpacked extension, opens the panel,
 presses 「有効にする」 once, and pairs once inside a 3-minute window that only
-he opens (`laptop/pair.sh`). Upgrading from an earlier version: reload the
-extension, then press 「有効にする」 once. The pairing is kept.
+he opens (`laptop/pair.sh`). Upgrading from 0.2.0 or 0.3.0: reload the
+extension once in `chrome://extensions`, then press 「有効にする」 once. From
+0.3.1 on, the 「更新」 button in the panel does the reload. The pairing is kept.
 
 ## Commands
 

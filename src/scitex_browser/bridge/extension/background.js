@@ -21,7 +21,7 @@
 import {
   GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, resolvePinnedGroup, authorize,
   accessGranted, actDeadline, actExpired, confirmReason, skipApplies, sensitiveField,
-  isLoginUrl, auditRecord, isPanelSender, cleanChatText,
+  isLoginUrl, auditRecord, isPanelSender, cleanChatText, cleanVersion, newerVersion,
 } from "./guard.js";
 import { deniedCategory } from "./denylist.js";
 import { pageSnapshot, pageAct } from "./page.js";
@@ -30,8 +30,11 @@ import {
   pageOf, conversationId, chatAppend, chatPatch, loginNotice, scanGroup, resetConversation,
 } from "./chat.js";
 import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js";
+import { watchPanels } from "./panelscope.js";
 
 const KEEPALIVE_MS = 20000;
+const VERSION = chrome.runtime.getManifest().version;
+let staged = ""; // version of the copy on disk, as the bridge reports it
 const CONFIRM_MS = 120000;
 const PANEL_URL = chrome.runtime.getURL("panel.html");
 let lastLink = "never connected";
@@ -45,7 +48,8 @@ let skip = null; // { conversationId }: memory only, see guard.js
 const panels = new Set(); // open side panel ports
 const confirms = new Map(); // id -> { deadline, resolve }
 
-// Clicking the toolbar icon opens the side panel (the operator's gesture).
+// Clicking the toolbar icon opens the side panel (the operator's gesture) on a
+// tab in the agent group; on any other tab there is no panel (panelscope.js).
 if (chrome.sidePanel) chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 async function isPaused() {
@@ -319,7 +323,7 @@ async function connect(pairing) {
   ws = sock;
   sock.onopen = () => {
     sock.send(JSON.stringify({
-      role: "extension", token: cfg.token, pair: pairing === true, version: chrome.runtime.getManifest().version,
+      role: "extension", token: cfg.token, pair: pairing === true, version: VERSION,
     }));
     paint().catch(() => {});
     clearInterval(keepalive);
@@ -334,7 +338,12 @@ async function connect(pairing) {
     } catch {
       return;
     }
+    if (msg.type === "staged") {
+      staged = cleanVersion(msg.version);
+      return;
+    }
     if (msg.type === "welcome") {
+      staged = cleanVersion(msg.staged);
       connected = true;
       lastLink = "paired and connected";
       paint().catch(() => {});
@@ -415,6 +424,7 @@ async function panelState() {
     connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
     paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
     skipping: await skipNow(), now: Date.now(), open: [...confirms.keys()], chat,
+    staged, update: newerVersion(staged, VERSION),
   };
 }
 
@@ -451,6 +461,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "ask-always") { skip = null; reply(done()); return false; }
   if (m.type === "chat-send") return send(chatSend(m.text));
   if (m.type === "confirm-answer") return send(answer(m));
+  // Update: load this extension again from its own folder. Nothing is fetched.
+  if (m.type === "update") { setTimeout(() => chrome.runtime.reload(), 200); reply(done()); return false; }
   return false;
 });
+watchPanels();
 connect(false);
