@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import {
   GROUP_TITLE, READ_COMMANDS, WRITE_COMMANDS, BROAD_ORIGIN, FIELD_RULES, ACT_CHOICES,
   accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, actDeadline, actExpired,
-  isLoginUrl, siteName, isMoneyUrl, confirmReason, skipApplies, sensitiveField, authorize,
+  isLoginUrl, siteHost, signedOutLine, isMoneyUrl, confirmReason, skipApplies, sensitiveField, authorize,
   isPanelSender, cleanChatText, CHAT_MAX, auditRecord, panelTitle, LINK, linkAdvice,
   UNLOCK_MS, PANEL_GESTURE_TIERS, OWNER_HINT, denialReason, unlockCovers,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
@@ -260,7 +260,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.5");
+  assert.equal(m.version, "0.4.7");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -439,15 +439,48 @@ test("SIGN-IN: a sign-in address is recognised; ordinary pages are not", () => {
     "https://example.com/catalog", "not a url", ""]) {
     assert.equal(isLoginUrl(u), false, u);
   }
-  assert.equal(siteName("https://navi.onamae.com/login"), "お名前");
-  assert.equal(siteName("https://www.onamae.com/"), "お名前");
-  assert.equal(siteName("https://www.example.co.jp/login"), "www.example.co.jp");
-  assert.equal(siteName("junk"), "");
+  // a site is named by its host name only
+  assert.equal(siteHost("https://navi.onamae.com/login"), "navi.onamae.com");
+  assert.equal(siteHost("https://WWW.Example.co.jp/login"), "www.example.co.jp");
+  assert.equal(siteHost("junk"), "");
+  assert.equal(signedOutLine("navi.onamae.com"), "このサイト（navi.onamae.com）のログインが切れています");
+});
+
+test("NO BRANDS: no extension source names a site or a vendor; host names live only in the denylist data", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const dir = new URL(ALL + "extension/", import.meta.url);
+  const files = (await readdir(dir)).filter((f) => /\.(js|html|json)$/.test(f)).sort();
+  assert.ok(files.includes("guard.js") && files.includes("panel.html") && files.includes("denylist.js"));
+  const HOST = /\b[a-z0-9-]+\.(com|net|org|io|me|ai|dev|app|jp|co\.jp|ne\.jp|or\.jp|go\.jp|com\.au|eu|ca)\b/i;
+  const BRAND = new RegExp([
+    "お名前|アマゾン|グーグル|マイクロソフト|アップル|ヤフー|楽天|メルカリ|ペイペイ",
+    "\\b(onamae|amazon|google|gmail|microsoft|outlook|apple|icloud|yahoo|rakuten|paypal|paypay|stripe|github|gitlab|aws|azure|okta|mercari)\\b",
+  ].join("|"), "i");
+  // The data files: host names, grouped by category. denylist.js for every tier;
+  // a merchant list, if one exists, is data of the same kind.
+  const DATA = ["denylist.js", "purchase.js"];
+  // The one vendor named on purpose: voice input says where the audio goes.
+  const DISCLOSURE = { "voice.js": /Google/g, "mic.html": /Google/g };
+  for (const name of files) {
+    if (DATA.includes(name)) continue;
+    let text = await src(name);
+    if (DISCLOSURE[name]) text = text.replace(DISCLOSURE[name], "");
+    assert.equal(HOST.exec(text), null, name + ": host name " + HOST.exec(text));
+    assert.equal(BRAND.exec(text), null, name + ": brand " + BRAND.exec(text));
+  }
+  // what the UI says about a denied site is its category, never a brand
+  for (const label of Object.values(CATEGORY_JA)) assert.equal(BRAND.test(label) || HOST.test(label), false, label);
+  const deny = await src("denylist.js");
+  assert.equal(/お名前|アマゾン|グーグル|マイクロソフト|ヤフー|楽天/.test(deny), false);
+  // the sign-in line is built from the host of the tab
+  const chat = await code("chat.js");
+  assert.equal([...chat.matchAll(/signedOutLine\(/g)].length, 2);
+  assert.equal(/にログインし直して/.test(chat), false);
 });
 
 test("SIGN-IN: one chat line asks him to sign in again, and nothing on that page is clicked or filled", async () => {
   const chat = await code("chat.js");
-  assert.match(chat, /notice\("login:" \+ tab\.id, name \+ "にログインし直してください"/);
+  assert.match(chat, /notice\("login:" \+ tab\.id, signedOutLine\(host\), pageOf\(tab\.url\)\)/);
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   // refused by address and by a visible password box, before any question and before the action

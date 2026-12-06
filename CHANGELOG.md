@@ -29,7 +29,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
-- Bridge (extension 0.4.5): owner-confirmed purchases on a merchant site
+- Bridge (extension 0.4.7): owner-confirmed purchases on a merchant site
   (`www.amazon.co.jp`, a reviewed list in `purchase.js`). The final order
   button is asked every time with items, quantities, total and address
   read from the page; per-order and 24-hour caps are set by the owner in
@@ -38,6 +38,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   `amazon.co.jp` becomes denied-by-default (owner unlock, 30 min). Order
   buttons on any other site are refused. Page selectors are unverified:
   an unreadable order refuses.
+- Bridge (extension 0.4.5), fix: the extension no longer names any site by a
+  brand. The signed-out line is 「このサイト（<host>）のログインが切れています」;
+  a test refuses brand or host names in extension sources outside the
+  denylist data.
+- Bridge, docs: the 0.4.4 sign-in press was measured in real Chrome and does
+  not sign in: Chrome did not release the autofilled ID and password to the
+  scripted click (the form submitted empty). README says so; the feature is
+  kept as is and not extended.
 - Bridge (extension 0.4.4): on a sign-in page an agent may press the page's
   own sign-in button (or passkey button), and nothing else. The owner is
   asked in the side panel every time; no skip, timer or unlock answers it;

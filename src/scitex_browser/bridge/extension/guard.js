@@ -124,19 +124,16 @@ export function isLoginUrl(url) {
   return /(^|\/)(log[-_]?in|sign[-_]?in|logon|sso|authenticate|reauth)(\.[a-z0-9]+)?(\/|$)/i.test(u.pathname);
 }
 
-const SITE_NAMES = { "onamae.com": "お名前" };
-export function siteName(url) {
-  let host;
+// How a site is named to the owner: by the host name its page has, and by
+// nothing else. No brand names, no per-site wording, anywhere in the UI.
+export function siteHost(url) {
   try {
-    host = new URL(url).hostname.toLowerCase();
+    return new URL(url).hostname.toLowerCase();
   } catch {
     return "";
   }
-  for (const [site, name] of Object.entries(SITE_NAMES)) {
-    if (host === site || host.endsWith("." + site)) return name;
-  }
-  return host;
 }
+export const signedOutLine = (host) => "このサイト（" + host + "）のログインが切れています";
 
 // ------------------------------------------- money and irreversible actions
 // MONEY: applies to everything, including a plain link and a navigation URL.
