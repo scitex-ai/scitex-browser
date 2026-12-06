@@ -48,7 +48,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   It asks the extension to load itself again from its folder
   (`chrome.runtime.reload()`). It always raises the owner's yes/no question
   in the side panel and nothing answers it for him (no skip, timer or unlock
-  window); it is audited. Pairing is kept. `status` now prints
+  window); it is audited. The relay hashes the staged folder (SHA-256) and
+  refuses unless it equals its pinned `extension.sha256`; the question shows
+  both versions and a short form of the hash, and the extension reloads only
+  after the relay has hashed the folder again. Every unlock ends with the
+  reload. Pairing is kept. `status` now prints
   `extension_version`, and the command prints the version before and after.
 - Bridge (extension 0.4.1): the side panel's header shows the version of the
   loaded extension, `SciTeX Agents (v0.4.1)`, read from its manifest. The

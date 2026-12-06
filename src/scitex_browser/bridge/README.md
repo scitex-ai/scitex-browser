@@ -190,17 +190,74 @@ group does not help; this command is the supported way.
 Loading new extension code is the owner's decision, every time:
 
 - It ALWAYS raises the yes/no question in the panel, with the badge and the
-  notification: 「アドインを再読み込みして更新しますか？（現在 v0.4.2）」.
+  notification: 「アドインを再読み込みして更新しますか？（現在 v0.4.1 → フォルダーの版 v0.4.2）」.
 - Nothing answers it for him: not "この会話では確認しない", not the timer,
   not an unlock window. It is not a page command and never passes
   `authorize()`. No answer in 120 s, or いいえ, means nothing happens.
 - It needs `--allow-write`, is refused while paused, and is written to the
   audit log like every command.
 
+**What his yes approves is pinned.** The staged folder can be written by
+whoever can stage, and its manifest version is only what the folder says of
+itself. So:
+
+1. The relay hashes the staged folder when the command arrives: SHA-256 over
+   every file in it, sorted by path, path and content (`_pin.py`,
+   `tree_sha256`). The relay is the process that can read that folder: it is
+   `_server.py`, running in WSL on the browser host (the laptop) as his Linux
+   user, and the folder is `%USERPROFILE%\scitex-browser-bridge\extension`,
+   which it finds itself (`staged_dir`), not from a file.
+2. It refuses, without asking him, unless the hash equals its pin. The pin is
+   `extension.sha256`, committed beside the extension sources
+   (`python _pin.py write`; a test fails when it does not match the sources,
+   so every reviewed merge carries its own pin) and copied by `setup` beside
+   the relay's `_server.py`. The relay reads it once, when it starts. It is
+   never read from the staged folder: a pin file placed there is just one
+   more file, which changes the hash (tested).
+3. The question shows both versions and a short form of the hash:
+   「現在 v0.4.1 → フォルダーの版 v0.4.2」「照合コード: f7ef-1a00-3419」.
+   The extension asks nothing without a well-formed hash from the relay; an
+   agent cannot supply one (the relay drops the agent's arguments).
+4. After his はい the extension does not reload by itself. The relay hashes
+   the folder once more and only if it is unchanged sends `reload-go`; the
+   extension reloads on that message, for that hash, within 15 seconds, once.
+5. Audit (`audit.jsonl` on the browser host): his answer, with the running
+   version, the staged version and the full staged hash, the agent and the
+   time; then a line `stage: go` or `stage: refused` with the staged and
+   pinned hashes.
+
+**What this does not protect against.** Both the relay and its pin are put on
+the laptop by `scitex-browser-bridge setup`, over the same SSH login that
+stages the folder, from the `scitex-browser` package installed on the agent
+host:
+
+- (a) the installed package on the agent host
+  (`~/.venv-3.12/lib/python3.12/site-packages/scitex_browser/`) can be
+  modified by anything running as that Unix user there, which includes every
+  fleet agent on that host;
+- (b) the relay's files and pin on the laptop
+  (`~/.scitex/browser/bridge/src/`: `_server.py`, `_pin.py`,
+  `extension.sha256`) can be modified by anything that can log in to the
+  laptop's WSL account over that SSH, which is the same set of agents.
+
+So an agent that deliberately replaces the relay, the pin and the staged
+folder together is not stopped by the pin. What the pin does stop: a staged
+folder that is not the reviewed tree of the deployed relay (a stale, partial
+or edited staging, or a stager that only writes the Windows folder), and a
+swap while he is deciding. The independent check that remains is his own
+eyes: the 照合コード in the question is the first 12 hex digits of the value in
+`extension.sha256` of the merged commit. If the "two values, two senders"
+practice used for the keeper VPS is wanted here, it needs no further code:
+after a merge the security owner and the coordinator each run
+`python src/scitex_browser/bridge/_pin.py print` on the merged commit and
+each send him the first 12 digits; he presses はい only when both match the
+code in the question.
+
 After his はい the extension restarts and connects again by itself. Pairing is
 kept (the pairing secret is in `chrome.storage.local`, which a reload does not
 clear); he does not pair again. What is in `chrome.storage.session` is cleared
-by the reload: the chat shown in the panel and any 30-minute unlock end. The
+by the reload: the chat shown in the panel and every 30-minute unlock end
+(each unlock is ended with its own audit line before the reload). The
 side panel closes on the restart and Chrome will not reopen it by itself; he
 clicks the toolbar icon. The CLI prints `version_before` and, once the
 extension is connected again, `version_now`; `status` prints

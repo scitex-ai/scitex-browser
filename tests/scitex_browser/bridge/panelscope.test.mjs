@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
   GROUP_TITLE, READ_COMMANDS, WRITE_COMMANDS, panelBelongs, groupTarget,
-  RELOAD_COMMAND, reloadDecision, reloadQuestion,
+  RELOAD_COMMAND, reloadDecision, reloadQuestion, reloadCode, reloadGo, RELOAD_GO_MS,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
+import { RELOCK_JA } from "../../../src/scitex_browser/bridge/extension/unlock.js";
 import { syncPanels, watchPanels, scopeNow } from "../../../src/scitex_browser/bridge/extension/panelscope.js";
 
 const ALL = "../../../src/scitex_browser/bridge/";
@@ -163,8 +164,10 @@ test("panelscope: it decides display only; it reads no page and changes no tab",
 });
 
 // ========================================================== reload-extension
+const H = "ab12cd34ef56" + "0".repeat(52); // a staged-folder hash, as the relay sends it
+
 test("RELOAD: it is always asked - no flag, timer, unlock or earlier answer says yes for him", () => {
-  const ok = { allowWrite: true, paused: false, expired: false };
+  const ok = { allowWrite: true, paused: false, expired: false, staged: H };
   assert.deepEqual(reloadDecision(ok), { ok: true, ask: true });
   // nothing the caller adds can take the question away
   for (const extra of [{ skip: true }, { unlocked: true }, { confirmed: true }, { ask: false }, { noAsk: true }, { skipping: true }]) {
@@ -181,28 +184,68 @@ test("RELOAD: it is always asked - no flag, timer, unlock or earlier answer says
   assert.equal(READ_COMMANDS.includes(RELOAD_COMMAND) || WRITE_COMMANDS.includes(RELOAD_COMMAND), false);
 });
 
-test("RELOAD: the question says who asks, what happens, and the version now running", () => {
-  const q = reloadQuestion("kkj", "0.4.2");
-  assert.ok(q.startsWith("kkj: アドインを再読み込みして更新しますか？（現在 v0.4.2）"));
-  assert.ok(q.includes("「はい」を押すまで何も変わりません"));
-  for (const v of [undefined, null, "", "abc", "1", "<b>", "1.2.3-rc", 5]) assert.ok(reloadQuestion("kkj", v).includes("（現在 不明）"), String(v));
-  assert.ok(reloadQuestion(undefined, "1.2").startsWith("agent: "));
-  assert.ok(reloadQuestion("x".repeat(500), "1.2").length < 220);
+test("RELOAD: without the relay's hash of the staged folder there is no question at all", () => {
+  const ok = { allowWrite: true, paused: false, expired: false };
+  for (const staged of [undefined, null, "", "abc", H.slice(1), H + "0", H.toUpperCase(), "g".repeat(64), 5, [H], { H }]) {
+    const d = reloadDecision({ ...ok, staged });
+    assert.equal(d.ok, false, String(staged));
+    assert.equal(d.reason, "the bridge sent no hash of the staged extension folder");
+  }
 });
 
-test("RELOAD: the worker asks every time, reloads only on yes, and nothing else can reload", async () => {
+test("RELOAD: the question names what he approves - both versions and the code of the staged folder", () => {
+  const q = reloadQuestion("kkj", "0.4.2", H, "0.4.3");
+  assert.ok(q.startsWith("kkj: アドインを再読み込みして更新しますか？（現在 v0.4.2 → フォルダーの版 v0.4.3）"));
+  assert.equal(reloadCode(H), "ab12-cd34-ef56");
+  assert.ok(q.includes("照合コード: ab12-cd34-ef56"));
+  assert.ok(q.includes("「はい」を押すまで何も変わりません"));
+  assert.ok(q.includes("サイトの一時許可はすべて終わります"));
+  // a different folder gives a different code
+  assert.notEqual(reloadCode("ab12cd34ef57" + "0".repeat(52)), reloadCode(H));
+  for (const bad of [undefined, "", "abc", H.toUpperCase(), 5]) assert.equal(reloadCode(bad), "", String(bad));
+  for (const v of [undefined, null, "", "abc", "1", "<b>", "1.2.3-rc", 5]) {
+    assert.ok(reloadQuestion("kkj", v, H, "1.2").includes("（現在 不明 →"), String(v));
+    assert.ok(reloadQuestion("kkj", "1.2", H, v).includes("フォルダーの版 不明）"), String(v));
+  }
+  assert.ok(reloadQuestion(undefined, "1.2", H, "1.3").startsWith("agent: "));
+  assert.ok(reloadQuestion("x".repeat(500), "1.2", H, "1.3").length < 330);
+});
+
+test("RELOAD: after his yes the worker reloads only on the relay's go for the same hash, once, soon", () => {
+  const armed = { staged: H, until: 10000 };
+  assert.equal(RELOAD_GO_MS, 15000);
+  assert.equal(reloadGo(armed, { type: "reload-go", staged: H }, 9999, false), true);
+  assert.equal(reloadGo(armed, { type: "reload-go", staged: H }, 10000, false), false); // too late
+  assert.equal(reloadGo(armed, { type: "reload-go", staged: "0".repeat(64) }, 1, false), false); // another folder
+  assert.equal(reloadGo(armed, { type: "reload-go" }, 1, false), false);
+  for (const paused of [true, undefined, null]) assert.equal(reloadGo(armed, { staged: H }, 1, paused), false, String(paused));
+  // no yes was given: a go does nothing
+  for (const none of [null, undefined, {}, { staged: H }, { staged: "x", until: 10000 }, { staged: undefined, until: 10000 }]) {
+    assert.equal(reloadGo(none, { staged: none && none.staged }, 1, false), false, JSON.stringify(none));
+  }
+  assert.equal(reloadGo(armed, null, 1, false), false);
+});
+
+test("RELOAD: the worker asks every time, arms on yes, and reloads in one place only", async () => {
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   const block = handle.slice(handle.indexOf("if (cmd === RELOAD_COMMAND) {"), handle.indexOf("let t = await check(msg, args);"));
   assert.ok(block.length > 300);
   // decided before any page rule, and never through the skip, the timer window or an unlock
-  for (const bad of ["skipApplies", "skip", "unlocks", "unlockCovers", "authorize", "confirmReason", "check("]) assert.equal(block.includes(bad), false, bad);
-  assert.match(block, /const d = reloadDecision\(\{ allowWrite: msg\.allowWrite === true, paused: await isPaused\(\), expired: \(await timerState\(\)\)\.expired \}\);\s*if \(!d\.ok\) return \{ ok: false, error: "denied: " \+ d\.reason \};/);
+  for (const bad of ["skipApplies", "skip", "unlocks", "unlockCovers", "authorize", "confirmReason", "check(", "runtime.reload"]) {
+    assert.equal(block.includes(bad), false, bad);
+  }
+  assert.match(block, /const d = reloadDecision\(\{\s*allowWrite: msg\.allowWrite === true, paused: await isPaused\(\), expired: \(await timerState\(\)\)\.expired, staged: args\.staged,\s*\}\);\s*if \(!d\.ok\) return \{ ok: false, error: "denied: " \+ d\.reason \};/);
   // noSkip = true: this answer can never become "do not ask in this conversation"
-  assert.match(block, /const yes = await askOperator\(reloadQuestion\(agent, VERSION\), agent, true\);/);
-  assert.match(block, /if \(!yes\) return \{ ok: false, error: "denied: the operator did not say yes to this action" \};\s*setTimeout\(\(\) => \{\s*if \(!stopped\(\)\) chrome\.runtime\.reload\(\);\s*\}, RELOAD_AFTER_MS\);/);
-  assert.ok(block.indexOf("askOperator(") < block.indexOf("chrome.runtime.reload()"));
-  assert.ok(block.indexOf("if (!yes) return") < block.indexOf("chrome.runtime.reload()"));
+  assert.match(block, /const yes = await askOperator\(reloadQuestion\(agent, VERSION, args\.staged, args\.stagedVersion\), agent, true\);/);
+  assert.match(block, /if \(!yes\) return \{ ok: false, error: "denied: the operator did not say yes to this action" \};\s*reloadArmed = \{ staged: args\.staged, until: Date\.now\(\) \+ RELOAD_GO_MS \};/);
+  assert.ok(block.indexOf("askOperator(") < block.indexOf("reloadArmed = {"));
+  // armed in that one place; disarmed by the go itself and by a pause
+  assert.deepEqual([...bg.matchAll(/\breloadArmed = ([^;]+);/g)].map((m) => m[1]).sort(),
+    ["null", "null", "null", "{ staged: args.staged, until: Date.now() + RELOAD_GO_MS }"]);
+  assert.match(bg, /killGen\+\+;\s*skip = null;\s*reloadArmed = null;/);
+  // the go: used once, checked by reloadGo(), then every unlock is ended and the extension reloads
+  assert.match(bg, /if \(msg\.type === "reload-go"\) \{\s*const armed = reloadArmed;\s*reloadArmed = null;\s*if \(!reloadGo\(armed, msg, Date\.now\(\), await isPaused\(\)\)\) return;\s*await relock\("extension reloaded"\);\s*setTimeout\(\(\) => chrome\.runtime\.reload\(\), RELOAD_AFTER_MS\);\s*return;\s*\}/);
   // one reload in the whole extension, and it is that one
   for (const name of ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js",
     "unlockstore.js", "attention.js", "panelscope.js", "composer.js", "voice.js", "mic.js"]) {
@@ -210,7 +253,8 @@ test("RELOAD: the worker asks every time, reloads only on yes, and nothing else 
     assert.equal([...text.matchAll(/runtime\.reload|location\.reload|chrome\.management|runtime\.restart|requestUpdateCheck/g)].length,
       name === "background.js" ? 1 : 0, name);
   }
-  // the answer is the panel's, as for every question; the result is audited like any command
+  // the panel cannot say go, and the answer is the panel's, as for every question
+  assert.equal((await code("panel.js")).includes("reload"), false);
   assert.equal([...bg.matchAll(/entry\.resolve\(m\.approve === true \? "yes" : "no"\)/g)].length, 1);
   assert.match(bg, /result\.audit = auditRecord\(msg\.cmd, msg\.args, result, result && result\.url, msg\.agent\);/);
   // the running version comes from the manifest and is what the relay is told
@@ -218,7 +262,20 @@ test("RELOAD: the worker asks every time, reloads only on yes, and nothing else 
   assert.match(bg, /pair: pairing === true, version: VERSION,/);
 });
 
-test("RELOAD: the CLI needs --allow-write for it and has no way to answer", async () => {
+test("RELOAD: every 30-minute unlock ends with the reload", async () => {
+  // unlocks live in session storage only, which Chrome clears when an extension is reloaded
+  const store = await code("unlockstore.js");
+  assert.deepEqual([...new Set([...store.matchAll(/chrome\.storage\.(\w+)\.(set|remove)\(/g)].map((m) => m[1]))], ["session"]);
+  // and they are ended, with an audit line each, before the reload is issued
+  const bg = await code("background.js");
+  assert.ok(bg.indexOf('relock("extension reloaded")') < bg.indexOf("chrome.runtime.reload()"));
+  assert.equal(RELOCK_JA["extension reloaded"], "アドインを再読み込み");
+  // the relay forgets them when the extension's connection ends
+  const server = await pkg("_server.py");
+  assert.match(server, /if state\["ext"\] is ws:\s*state\["ext"\] = None\s*state\["unlocks"\] = \[\]/);
+});
+
+test("RELOAD: the CLI needs --allow-write for it and has no way to answer or to name the hash", async () => {
   const cli = await pkg("_cli.py");
   assert.match(cli, /RELOAD = "reload-extension"/);
   assert.match(cli, /WRITE_ACTIONS = \{"click", "fill", RELOAD\}/);
@@ -227,4 +284,5 @@ test("RELOAD: the CLI needs --allow-write for it and has no way to answer", asyn
     const text = await pkg(name);
     for (const bad of ["confirm-answer", "--yes", "--force", "auto_confirm", "noSkip"]) assert.equal(text.includes(bad), false, name + ": " + bad);
   }
+  for (const bad of ["reload-go", "stagedVersion", "\"staged\"", "sha256", "tree_sha256", "read_pin"]) assert.equal(cli.replace('"extension.sha256",', "").includes(bad), false, bad);
 });

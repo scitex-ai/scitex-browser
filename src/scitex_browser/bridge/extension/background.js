@@ -25,7 +25,7 @@ import {
   GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, resolvePinnedGroup, authorize,
   accessGranted, actDeadline, actExpired, confirmReason, skipApplies, sensitiveField,
   isLoginUrl, auditRecord, isPanelSender, cleanChatText, unlockCovers, denialReason, UNLOCK_MS,
-  RELOAD_COMMAND, reloadDecision, reloadQuestion,
+  RELOAD_COMMAND, reloadDecision, reloadQuestion, reloadGo, RELOAD_GO_MS,
 } from "./guard.js";
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
 import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
@@ -52,6 +52,7 @@ let connected = false;
 let busy = 0;
 let killGen = 0; // bumped when the operator pauses: in-flight actions stop
 let skip = null; // { conversationId }: memory only, see guard.js
+let reloadArmed = null; // { staged, until }: his yes to a reload, waiting for the relay's go
 const panels = new Set(); // open side panel ports
 const confirms = new Map(); // id -> { deadline, resolve }
 
@@ -265,14 +266,15 @@ async function handle(msg, stopped) {
   // Loading new extension code is his decision, every time: this never passes
   // authorize(), is never skipped, and no timer or unlock answers it for him.
   if (cmd === RELOAD_COMMAND) {
-    const d = reloadDecision({ allowWrite: msg.allowWrite === true, paused: await isPaused(), expired: (await timerState()).expired });
+    const d = reloadDecision({
+      allowWrite: msg.allowWrite === true, paused: await isPaused(), expired: (await timerState()).expired, staged: args.staged,
+    });
     if (!d.ok) return { ok: false, error: "denied: " + d.reason };
-    const yes = await askOperator(reloadQuestion(agent, VERSION), agent, true);
+    const yes = await askOperator(reloadQuestion(agent, VERSION, args.staged, args.stagedVersion), agent, true);
     if (stopped()) throw new Stopped();
     if (!yes) return { ok: false, error: "denied: the operator did not say yes to this action" };
-    setTimeout(() => {
-      if (!stopped()) chrome.runtime.reload();
-    }, RELOAD_AFTER_MS);
+    // Not reloaded here: the relay checks the folder once more and says go (below).
+    reloadArmed = { staged: args.staged, until: Date.now() + RELOAD_GO_MS };
     return { ok: true, reloading: true, version: VERSION, confirmed: "asked" };
   }
 
@@ -448,6 +450,17 @@ async function connect(pairing) {
       pushUnlocks(await unlocksNow());
       return;
     }
+    // The relay hashed the staged folder again after his yes and it is unchanged.
+    // Used once; void after a few seconds, after a pause, or for another hash.
+    if (msg.type === "reload-go") {
+      const armed = reloadArmed;
+      reloadArmed = null;
+      if (!reloadGo(armed, msg, Date.now(), await isPaused())) return;
+      // Every 30-minute unlock ends with the reload (session storage is cleared); say so in the audit log.
+      await relock("extension reloaded");
+      setTimeout(() => chrome.runtime.reload(), RELOAD_AFTER_MS);
+      return;
+    }
     if (msg.type === "chat-reply") {
       const text = cleanChatText(msg.text);
       if (text) await chatAppend({ kind: "in", agent: String(msg.agent || "agent").slice(0, 60), text });
@@ -493,6 +506,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.paused.newValue !== false) {
       killGen++;
       skip = null;
+      reloadArmed = null;
       denyAllConfirms();
       relock("paused");
     }

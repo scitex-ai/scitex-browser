@@ -528,3 +528,13 @@ def test_setup_ships_extension_whose_panelscope_suite_passes():
     )
     # Assert
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+def test_setup_ships_the_relay_with_its_pin_module_and_pin_file():
+    # Arrange
+    source = pathlib.Path(cli.__file__).read_text()
+    start = source.index("def setup(cfg, stage):")
+    # Act
+    shipped = source[start : source.index("capture_output=True", start)]
+    # Assert: test__pin.py keeps that pin file equal to the extension sources
+    assert all(name in shipped for name in ('"_server.py"', '"_pin.py"', '"extension.sha256"', '"extension"'))

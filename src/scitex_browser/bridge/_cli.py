@@ -38,7 +38,9 @@ screenshot command.
 `reload-extension` asks the extension to load itself again from its folder
 (after `setup --stage-windows` staged a new version). It ALWAYS puts a yes/no
 line in the owner's side panel; nothing answers it for him, and with no answer
-in 120 s nothing happens. On yes the extension restarts, connects again with
+in 120 s nothing happens. The bridge first hashes the staged folder and
+refuses unless it is the reviewed version pinned in the bridge; no flag names
+or overrides that hash. On yes the extension restarts, connects again with
 the same pairing, and the command prints the version before and the version
 now running. `status` prints `extension_version`. His side panel closes on
 the restart; he opens it again with the toolbar icon.
@@ -371,6 +373,8 @@ def setup(cfg, stage):
             str(HERE),
             "--exclude=__pycache__",
             "_server.py",
+            "_pin.py",
+            "extension.sha256",
             "extension",
             "laptop",
         ],

@@ -206,3 +206,42 @@ test("panel: a pending question is pinned at the top with the time left and the 
   assert.equal(/innerHTML|insertAdjacentHTML/.test(fn), false);
   assert.match(panel, /renderUnlock\(st\);\s*renderPending\(st\);/);
 });
+
+test("a question raised while he is on a tab outside the group stays open, reaches him, and is answerable", async () => {
+  // 1. Asking does not look at where he is or whether a panel is open: the question is
+  //    registered, the notification raised and the badge painted every time.
+  const bg = await code("background.js");
+  const ask = bg.slice(bg.indexOf("async function askOperator("), bg.indexOf("function denyAllConfirms()"));
+  assert.match(ask, /confirms\.set\(id, \{ deadline, resolve: done, noSkip: noSkip === true \}\);\s*paint\(\)\.catch\(\(\) => \{\}\);\s*raise\(id, text\);\s*setTimeout\(\(\) => done\("timeout"\), CONFIRM_MS\);/);
+  for (const bad of ["panels", "tabs", "scopeNow", "syncPanels", "active", "sidePanel", "if ("]) {
+    assert.equal(ask.replace("if (!confirms.has(id)) return;", "").includes(bad), false, bad);
+  }
+  // 2. Hiding the panel on outside tabs ends no question: panelscope.js knows nothing of them,
+  //    and a closing panel only clears the "not in this conversation" memory.
+  const scope = await code("panelscope.js");
+  for (const bad of ["confirms", "denyAllConfirms", "lower", "notifications", "sendMessage"]) assert.equal(scope.includes(bad), false, bad);
+  assert.match(bg, /panels\.delete\(port\);\s*if \(panels\.size === 0\) skip = null;/);
+  assert.equal([...bg.matchAll(/denyAllConfirms\(\)/g)].length, 3); // its definition, the pause and "new conversation": his own acts only
+  // 3. The answer is taken by question id from the panel page, whichever tab that panel sits on.
+  const answer = bg.slice(bg.indexOf("async function answer(m)"), bg.indexOf("chrome.runtime.onMessage.addListener("));
+  assert.match(answer, /const entry = confirms\.get\(Number\(m\.id\)\);/);
+  for (const bad of ["tabs", "groupId", "scopeNow", "active", "windowId"]) assert.equal(answer.includes(bad), false, bad);
+  // 4. On the outside tab: the notification is raised; his click on it, or on the toolbar icon,
+  //    shows the group tab he used last with the panel open, where the question is pinned.
+  const c = fakeChrome();
+  globalThis.chrome = c;
+  const scope13 = { pinned: 5, ids: [11, 12], target: { id: 12, windowId: 1 } };
+  listen(() => scope13, async () => scope13);
+  raise(77, "kkj: ボタン「確定」を押してよいですか？");
+  assert.equal(c.created[0].id, "ask-77");
+  assert.equal(c.created[0].options.requireInteraction, true);
+  c.clicked("ask-77");
+  await tick();
+  assert.deepEqual([c.opened, c.activated], [[{ tabId: 11 }, { tabId: 12 }], [[12, { active: true }]]]);
+  c.iconClicked({ id: 13, groupId: -1 });
+  await tick();
+  assert.deepEqual(c.activated, [[12, { active: true }], [12, { active: true }]]);
+  assert.deepEqual(c.cleared, []); // bringing him there answers nothing: the notification stays until he answers
+  const panel = await code("panel.js");
+  assert.match(panel, /function renderPending\(st\)/);
+});

@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "../../../src/scitex_browser/bridge/extension/composer.js";
+import { cleanChatText } from "../../../src/scitex_browser/bridge/extension/guard.js";
 import {
   VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation,
 } from "../../../src/scitex_browser/bridge/extension/voice.js";
@@ -244,4 +245,47 @@ test("SAFETY: the permission page only asks for the microphone; no new manifest 
   assert.equal(m.host_permissions, undefined);
   assert.equal(m.web_accessible_resources, undefined);
   assert.equal(m.content_security_policy, undefined);
+});
+
+test("SAFETY: dictated or typed words are chat text only - they can NEVER answer a pending yes/no", async () => {
+  // 1. A transcript is a string put into the box. Saying はい is the same as typing it: text.
+  for (const word of ["はい", "いいえ", "yes", "Yes", "YES", "no", "ok", "OK", "承認", "許可します", "y"]) {
+    assert.deepEqual(insertAt("", 0, 0, word), { value: word, caret: word.length });
+    assert.equal(cleanChatText(word), word);
+  }
+  // 2. From the box there is one way out: the chat-send message, with the text and nothing else.
+  const panel = await code("panel.js");
+  const sendChat = panel.slice(panel.indexOf("async function sendChat()"), panel.indexOf('$("chatText").addEventListener("input", fit);'));
+  assert.match(sendChat, /const text = \$\("chatText"\)\.value;\s*if \(!text\.trim\(\)\) return;\s*const r = await send\(\{ type: "chat-send", text \}\);/);
+  assert.deepEqual([...sendChat.matchAll(/type: "([a-z-]+)"/g)].map((m) => m[1]), ["chat-send"]);
+  for (const bad of ["confirm-answer", "approve", "skip", "unlock"]) assert.equal(sendChat.includes(bad), false, bad);
+  // 3. A yes/no is sent by the question's own buttons only: fixed booleans, the question's id,
+  //    never the box, the transcript or any text.
+  const answers = [...panel.matchAll(/^.*type: "confirm-answer".*$/gm)].map((m) => m[0].trim());
+  assert.equal(answers.length, 2); // in the chat and pinned at the top
+  for (const line of answers) {
+    assert.equal(line, 'b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve, skip }).then(render));');
+  }
+  assert.equal([...panel.matchAll(/const choices = \[\["はい", "yes", true, false\], \["いいえ", "", false, false\], \["この会話中は聞かない", "", true, true\]\];/g)].length, 2);
+  assert.equal(/approve\s*[:=]\s*[^,=\s]*(text|value|heard|chatText|transcript)/.test(panel), false);
+  for (const name of ["voice.js", "composer.js", "mic.js"]) {
+    const text = await code(name);
+    for (const bad of ["confirm", "approve", "はい", "yes", "chat-send", "sendMessage"]) assert.equal(text.includes(bad), false, name + ": " + bad);
+  }
+  // 4. In the worker, chat text goes through cleanChatText to the relay's inbox and touches no question.
+  const bg = await code("background.js");
+  const chatSend = bg.slice(bg.indexOf("async function chatSend(raw)"), bg.indexOf("function linkOpen()"));
+  assert.match(chatSend, /async function chatSend\(raw\) \{\s*const text = cleanChatText\(raw\);\s*if \(!text\) return/);
+  assert.match(chatSend, /ws\.send\(JSON\.stringify\(\{ type: "chat", text \}\)\);/);
+  for (const bad of ["confirms", "resolve", "answer", "approve", "skip", "askOperator", "unlock"]) assert.equal(chatSend.includes(bad), false, bad);
+  assert.match(bg, /if \(m\.type === "chat-send"\) return send\(chatSend\(m\.text\)\);/);
+  // 5. A question is answered in one place, by the boolean of the button; it reads no text.
+  const answer = bg.slice(bg.indexOf("async function answer(m)"), bg.indexOf("chrome.runtime.onMessage.addListener("));
+  assert.match(answer, /entry\.resolve\(m\.approve === true \? "yes" : "no"\);/);
+  for (const bad of ["text", "cleanChatText", "chat", "includes(", "match(", "test("]) assert.equal(answer.includes(bad), false, bad);
+  assert.equal([...bg.matchAll(/confirms\.get\(/g)].length, 1);
+  assert.match(bg, /if \(m\.type === "confirm-answer"\) return send\(answer\(m\)\);/);
+  // nothing that arrives from the relay (an agent's reply, a chat line) can answer either
+  const onmessage = bg.slice(bg.indexOf("sock.onmessage = async (ev) => {"), bg.indexOf("sock.onclose = "));
+  for (const bad of ["confirms", "answer(", "approve", "entry.resolve"]) assert.equal(onmessage.includes(bad), false, bad);
 });

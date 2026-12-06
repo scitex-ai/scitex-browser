@@ -115,7 +115,7 @@ export function unlockAudit(event, rec, reason, now) {
 export const RELOCK_JA = {
   owner: "やめるを押しました", "time is up": "30分たちました", paused: "一時停止", "pairing changed": "ペアリングし直し",
   "tab closed": "タブを閉じました", "tab left the group": "タブがグループを出ました",
-  "Chrome restarted": "Chrome を再起動", unreadable: "記録を読めません",
+  "Chrome restarted": "Chrome を再起動", "extension reloaded": "アドインを再読み込み", unreadable: "記録を読めません",
 };
 
 // ---------------------------------------------- the question on an unlocked host

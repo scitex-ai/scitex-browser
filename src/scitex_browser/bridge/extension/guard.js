@@ -376,18 +376,42 @@ export function groupTarget(tabs, pinnedGroupId) {
 // extension code is the owner's decision: the command always raises the
 // yes/no question, every time. No "not in this conversation", no timer and no
 // unlock answers it for him; it is not in READ_COMMANDS or WRITE_COMMANDS and
-// never passes through authorize().
+// never passes authorize().
+//
+// What he approves is named: the relay (the one process that can read the
+// staged folder) hashes that folder, refuses unless the hash equals the one
+// pinned in the relay, and sends the hash here. The question shows a short
+// form of it; without a well-formed hash there is no question and no reload.
 export const RELOAD_COMMAND = "reload-extension";
+const SHA256 = /^[0-9a-f]{64}$/;
+const VERSION_TEXT = /^\d+(\.\d+){1,3}$/;
 
-export function reloadDecision({ allowWrite, paused, expired }) {
+export function reloadDecision({ allowWrite, paused, expired, staged }) {
   if (paused !== false) return deny("paused by the operator");
   if (expired !== false) return deny("the operator's timer has run out");
   if (allowWrite !== true) return deny(RELOAD_COMMAND + " needs the per-run write permission (--allow-write)");
+  if (typeof staged !== "string" || !SHA256.test(staged)) return deny("the bridge sent no hash of the staged extension folder");
   return { ok: true, ask: true };
 }
 
-export function reloadQuestion(agent, version) {
-  const v = typeof version === "string" && /^\d+(\.\d+){1,3}$/.test(version) ? "v" + version : "不明";
-  return String(agent || "agent").slice(0, 60) + ": アドインを再読み込みして更新しますか？（現在 " + v + "）\n" +
-    "フォルダーにある新しいプログラムに入れ替わります。「はい」を押すまで何も変わりません。押すとこのパネルは一度閉じます。";
+// The first 12 hex digits of the hash, in groups of four: what he can compare.
+export function reloadCode(staged) {
+  if (typeof staged !== "string" || !SHA256.test(staged)) return "";
+  return staged.slice(0, 4) + "-" + staged.slice(4, 8) + "-" + staged.slice(8, 12);
+}
+
+export function reloadQuestion(agent, version, staged, stagedVersion) {
+  const v = (x) => (typeof x === "string" && VERSION_TEXT.test(x) ? "v" + x : "不明");
+  return String(agent || "agent").slice(0, 60) + ": アドインを再読み込みして更新しますか？（現在 " + v(version) + " → フォルダーの版 " + v(stagedVersion) + "）\n" +
+    "照合コード: " + (reloadCode(staged) || "なし") + "（フォルダーの中身の SHA-256 の先頭。ブリッジが、レビュー済みの版の値と一致することを確認しました）\n" +
+    "「はい」を押すまで何も変わりません。押すとこのパネルは一度閉じ、サイトの一時許可はすべて終わります。";
+}
+
+// After his yes the worker does not reload by itself: it waits, for a few
+// seconds, for the relay to say the folder still has the hash he approved.
+export const RELOAD_GO_MS = 15000;
+export function reloadGo(armed, msg, now, paused) {
+  if (!armed || !msg || paused !== false) return false;
+  if (typeof armed.staged !== "string" || !SHA256.test(armed.staged)) return false;
+  return msg.staged === armed.staged && Number.isFinite(armed.until) && now < armed.until;
 }
