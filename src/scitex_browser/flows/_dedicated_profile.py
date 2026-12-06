@@ -31,7 +31,7 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import AsyncIterator, Callable, Optional
+from typing import AsyncIterator, Callable, Optional, Sequence
 
 __all__ = [
     "DedicatedProfileError",
@@ -189,6 +189,7 @@ def _launch_argv(
     headless: bool,
     port: int,
     window_size: tuple[int, int],
+    extra_args: Sequence[str] = (),
 ) -> list[str]:
     args = [
         f"--user-data-dir={user_data_dir}",
@@ -197,6 +198,7 @@ def _launch_argv(
         f"--window-size={window_size[0]},{window_size[1]}",
         "--no-first-run",
         "--no-default-browser-check",
+        *extra_args,
     ]
     if headless:
         args.insert(1, "--headless=new")
@@ -240,6 +242,7 @@ def launch_dedicated_chrome(
     reuse: bool = True,
     probe: Optional[Callable[[int], Optional[dict]]] = None,
     start_process: Optional[Callable[[list], None]] = None,
+    extra_args: Sequence[str] = (),
 ) -> DedicatedChrome:
     """Launch (or, with ``reuse``, attach to) the dedicated profile.
 
@@ -274,7 +277,9 @@ def launch_dedicated_chrome(
         before = 0.0
 
     start_process(
-        _launch_argv(chrome_path, user_data_dir, headless, port, window_size)
+        _launch_argv(
+            chrome_path, user_data_dir, headless, port, window_size, extra_args
+        )
     )
 
     deadline = time.monotonic() + timeout

@@ -19,6 +19,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `scitex_browser.agent_browser` and the `scitex-browser-agent` command: a
+  dedicated research profile (`scitex-browser/agent-research-profile`) that
+  named agents drive over DevTools bound to 127.0.0.1, per job, closed after.
+  Isolation, not concealment: whatever the profile is signed in to is
+  readable by an agent, so nothing that must hold lives there. Every
+  navigation (first address, redirect hops, new tabs and popups, a top-level
+  change from a frame) is checked before it loads against the bridge's
+  denylist, read in place from `bridge/extension/denylist.js`, both tiers,
+  plus domain/DNS management, merchant checkout, literal addresses and
+  non-http(s) addresses; a refused top address is blocked, the job stops and
+  the browser is closed. One-time-code and 2FA fields are never read or
+  filled; passkey and order buttons are not pressed. Audit line per
+  navigation, click and fill with origin only. Commands: `job start|stop|status`,
+  `page open|list|snapshot|click|fill`. `launch_dedicated_chrome` gained an
+  `extra_args` parameter.
 - `scitex_browser.bridge` and the `scitex-browser-bridge` command: named
   agents operate pages in the tab group "SciTeX Agents" of the operator's own
   Chrome. The group is the grant: a tab he places in it is read, navigated,
