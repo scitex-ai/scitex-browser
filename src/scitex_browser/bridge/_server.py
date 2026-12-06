@@ -212,6 +212,28 @@ def reload_audit(state_dir, stage, agent, version, check):
     _append_private(state_dir / "audit.jsonl", json.dumps(rec, ensure_ascii=False))
 
 
+def reload_approved(state_dir, state, msg, locate, pin):
+    """The owner's yes to a queued reload has arrived: decide go or not, now.
+
+    ``msg``: {"staged": the hash his question showed, "agent"} from the
+    extension. Returns the message for the extension: `reload-go` with the
+    hash, or `reload-refused` with the reason. One audit line either way.
+    """
+    agent = str(msg.get("agent", "unknown"))[:60]
+    check = _pin.reload_check(locate, pin)
+    shown = str(msg.get("staged", ""))
+    if not check["error"] and not hmac.compare_digest(check["staged"], shown):
+        check["error"] = (
+            "denied: the staged extension changed after the owner was asked; "
+            "nothing was reloaded"
+        )
+    if check["error"]:
+        reload_audit(state_dir, "refused", agent, state["version"], check)
+        return {"type": "reload-refused", "error": check["error"]}
+    reload_audit(state_dir, "go", agent, state["version"], check)
+    return {"type": "reload-go", "staged": check["staged"]}
+
+
 def make_handler(
     state_dir, agent_token, state=None, pin="", locate=_pin.staged_dir
 ):
@@ -298,6 +320,19 @@ def make_handler(
                                     }
                                 )
                             )
+                        continue
+                    if msg.get("type") == "reload-approved":
+                        # He said yes in the panel, perhaps hours after the
+                        # request. The staged folder is hashed NOW, here; the
+                        # extension is told to go only if that is the pin and
+                        # is the hash his question showed.
+                        await ws.send(
+                            json.dumps(
+                                await asyncio.to_thread(
+                                    reload_approved, state_dir, state, msg, locate, pin
+                                )
+                            )
+                        )
                         continue
                     if msg.get("type") == "unlocks":
                         # Shown by `status`. Nothing is decided with it here.
@@ -433,27 +468,6 @@ def make_handler(
             finally:
                 state["pending"].pop(rid, None)
                 state["reloads"].pop(rid, None)
-            if reloading and reply.get("ok") and reply.get("reloading"):
-                # He said yes. The folder is hashed once more; only if it is
-                # still what he approved is the extension told to go.
-                again = await asyncio.to_thread(_pin.reload_check, locate, pin)
-                if again["error"] or again["staged"] != check["staged"]:
-                    again["error"] = again["error"] or (
-                        "denied: the staged extension changed while the owner was "
-                        "deciding; nothing was reloaded"
-                    )
-                    reload_audit(state_dir, "refused", agent, state["version"], again)
-                    reply = {"ok": False, "error": again["error"]}
-                else:
-                    reload_audit(state_dir, "go", agent, state["version"], check)
-                    reply["staged_sha256"] = check["staged"]
-                    reply["staged_version"] = check["staged_version"]
-                    try:
-                        await ext.send(
-                            json.dumps({"type": "reload-go", "staged": check["staged"]})
-                        )
-                    except Exception as e:
-                        reply = {"ok": False, "error": "bridge: %s" % type(e).__name__}
             await ws.send(json.dumps(reply))
             return
 

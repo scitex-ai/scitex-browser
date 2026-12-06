@@ -136,6 +136,9 @@ export function pageAct(action, selector, value, rules) {
     const href = link ? link.href : "";
     const isLink = !!link && /^https:/i.test(href) && !link.getAttribute("onclick") && !el.getAttribute("onclick");
     const form = el.closest("form");
+    // Inside a dialog (ARIA dialog, aria-modal, or an open <dialog>): where a page
+    // puts the last step of something that cannot be undone. Read by confirmReason().
+    const inDialog = !!el.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
     const submits = !!form && !isField && !link &&
       ((tag === "BUTTON" && type !== "button" && type !== "reset") || (tag === "INPUT" && ["submit", "image"].includes(type)));
     // What pressing this control would send: the visible fields of its form
@@ -177,7 +180,7 @@ export function pageAct(action, selector, value, rules) {
       formMethod: submits ? (el.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() : "",
       formAction: submits ? (el.formAction || form.action || "") : "",
       field: isField ? fieldInfo(el) : null, secret: isField ? secretWhy(el) : "", formFields,
-      signIn: onSignIn,
+      signIn: onSignIn, inDialog,
       control: tag === "BUTTON" ? "button" : tag === "INPUT" ? "input:" + (type || "text") : "other",
       hasForm: !!form, inPasswordForm: !!form && passwords.some((p) => p.form === form),
       formPasswords: form ? passwords.filter((p) => p.form === form).length : 0,

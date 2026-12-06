@@ -23,7 +23,7 @@
 
 import {
   GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, resolvePinnedGroup, authorize,
-  accessGranted, actDeadline, actExpired, confirmReason, skipApplies, sensitiveField,
+  accessGranted, actDeadline, actExpired, confirmReason, sensitiveField,
   isLoginUrl, auditRecord, isPanelSender, cleanChatText, unlockCovers, denialReason, UNLOCK_MS,
   RELOAD_COMMAND, reloadDecision, reloadQuestion, reloadGo, RELOAD_GO_MS, LINK,
   signInPress, signInQuestion, withoutValues, STILL_SIGN_IN,
@@ -36,7 +36,7 @@ import { purchaseGate, writeCaps, ledgerAdd, capsState } from "./purchasestore.j
 import { raise, lower, listen } from "./attention.js";
 import {
   APPROVALS_COMMAND, PENDING, RUNNING, DENIED, cancelled, fingerprint, controlPrint, newItem, sameRequest,
-  agentView, ownItem, panelView, batchIds, pendingOf,
+  agentView, ownItem, panelView, pendingOf,
 } from "./approvals.js";
 import { liveApprovals, addApproval, claimApproval, finishApproval, cancelApprovals, pendingCount } from "./approvalstore.js";
 import { cleanImages } from "./images.js";
@@ -44,7 +44,7 @@ import { watchPanels, syncPanels, scopeNow } from "./panelscope.js";
 import { pageSnapshot, pageAct } from "./page.js";
 import { BRIDGE_PORT } from "./config.js";
 import {
-  pageOf, conversationId, chatAppend, chatPatch, loginNotice, scanGroup, resetConversation,
+  pageOf, chatAppend, chatPatch, loginNotice, scanGroup, resetConversation,
 } from "./chat.js";
 import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js";
 
@@ -61,7 +61,6 @@ let keepalive = null;
 let connected = false;
 let busy = 0;
 let killGen = 0; // bumped when the operator pauses: in-flight actions stop
-let skip = null; // { conversationId }: memory only, see guard.js
 let reloadArmed = null; // { staged, until }: his yes to a reload, waiting for the relay's go
 const panels = new Set(); // open side panel ports
 
@@ -105,7 +104,6 @@ async function startPairing() {
 }
 
 async function newConversation() {
-  skip = null;
   denyAllConfirms("new conversation");
   await resetConversation();
   await scanGroup().catch(() => {});
@@ -215,13 +213,6 @@ async function paint() {
 // the count, one desktop notification is raised when the queue stops being
 // empty (attention.js; it has no buttons), and the items are pinned at the
 // top of the panel.
-async function skipNow(unlocked) {
-  return skipApplies({
-    skip, conversationId: await conversationId(), panelOpen: panels.size > 0, paused: await isPaused(),
-    unlocked: unlocked === true,
-  });
-}
-
 const CHANGED = { ok: false, error: "denied: what was asked has changed since the request was queued; nothing was done" };
 
 // The question, reached while a command is handled.
@@ -229,17 +220,18 @@ const CHANGED = { ok: false, error: "denied: what was asked has changed since th
 //   after his yes (approved = the item): returns null when this is the question he
 //   answered, by its fingerprint; otherwise the refusal.
 // parts: what the question was built from (see fingerprint() in approvals.js).
-async function queued(msg, approved, tab, text, noSkip, kind, parts) {
+async function queued(msg, approved, tab, text, kind, parts) {
   const print = fingerprint(kind, parts);
   if (approved) return sameRequest(approved, kind, print) ? null : { ...CHANGED };
   const id = Date.now() * 100 + Math.floor(Math.random() * 100);
   // The hash he sees for an item: for a reload, the hash of the staged folder as the relay computed it.
   const hash = kind === "reload" ? String(parts[0]) : await sha256Hex(print);
-  const item = newItem({ id, now: Date.now(), msg, text, noSkip, kind, print, hash, tab });
+  const item = newItem({ id, now: Date.now(), msg, text, kind, print, hash, tab });
   const before = await pendingCount();
   await addApproval(item);
-  await chatAppend({ kind: "ask", id, agent: item.agent, text, answer: "", noSkip: item.noSkip });
-  if (before === 0) raise(QUEUE_NOTICE, text); // one notification for a batch, not one per item
+  await chatAppend({ kind: "ask", id, agent: item.agent, text, answer: "" });
+  // one notification for the whole queue, not one per item
+  if (before === 0) raise(QUEUE_NOTICE, text);
   paint().catch(() => {});
   return { ok: true, pending: id, kind: item.kind, expires: item.expires, note: "waiting for the owner; ask with `approvals wait " + id + "`" };
 }
@@ -329,7 +321,7 @@ async function handle(msg, stopped, approved) {
       allowWrite: msg.allowWrite === true, paused: await isPaused(), expired: (await timerState()).expired, staged: args.staged,
     });
     if (!d.ok) return { ok: false, error: "denied: " + d.reason };
-    const wait = await queued(msg, approved, null, reloadQuestion(agent, VERSION, args.staged, args.stagedVersion), true, "reload",
+    const wait = await queued(msg, approved, null, reloadQuestion(agent, VERSION, args.staged, args.stagedVersion), "reload",
       [String(args.staged), String(args.stagedVersion)]);
     if (wait) return wait;
     if (stopped()) throw new Stopped();
@@ -379,41 +371,37 @@ async function handle(msg, stopped, approved) {
     buy = g.buy || null;
   }
 
-  // Money and irreversible actions: one yes/no line, unless he said "not in
-  // this conversation" and that still holds at this moment. On a host he
-  // unlocked, every fill and every click that is not a plain link is asked,
-  // with what is about to be sent, and that memory does not apply.
+  // Money and irreversible actions: one yes/no item each, every time. On a
+  // host he unlocked, every fill and every click that is not a plain link is
+  // asked, with what is about to be sent.
   const unlocked = t.decision.unlocked || "";
   let confirmed = "";
   if (press) {
     // Never skipped, never answered by a timer or an unlock: his yes, this time.
-    const wait = await queued(msg, approved, t.tab, signInQuestion(agent, new URL(t.tab.url).hostname, press.kind, element.label), true, "signin",
+    const wait = await queued(msg, approved, t.tab, signInQuestion(agent, new URL(t.tab.url).hostname, press.kind, element.label), "signin",
       [press.kind, pageOf(t.tab.url), controlPrint(element)]);
     if (wait) return wait;
     if (stopped()) throw new Stopped();
     confirmed = "asked";
   } else if (buy) {
     // Never skipped, never answered by a timer or a site permission: his yes, for this order.
-    const wait = await queued(msg, approved, t.tab, purchaseQuestion(agent, buy.merchant, buy.order, buy.caps, buy.spent), true, "purchase",
+    const wait = await queued(msg, approved, t.tab, purchaseQuestion(agent, buy.merchant, buy.order, buy.caps, buy.spent), "purchase",
       [buy.merchant, orderKey(buy.order)]);
     if (wait) return wait;
     if (stopped()) throw new Stopped();
     confirmed = "asked";
   } else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked })) {
-    if (!approved && await skipNow(!!unlocked)) {
-      confirmed = "not asked this conversation";
-    } else {
-      const text = unlocked && cmd !== "open"
-        ? unlockedQuestion({ cmd, agent, host: unlocked, element, value: args.value, selector: args.selector })
-        : question(cmd, agent, args, element);
-      const wait = await queued(msg, approved, t.tab, text, !!unlocked, unlocked ? "unlocked" : "plain", [
-        cmd, pageOf(t.tab.url), unlocked, cmd === "open" ? String(args.url) : controlPrint(element),
-        unlocked && element ? element.formFields : null, cmd === "fill" ? String(args.value ?? "") : null,
-      ]);
-      if (wait) return wait;
-      if (stopped()) throw new Stopped();
-      confirmed = "asked";
-    }
+    // Asked every time, each by itself: nothing remembers an earlier yes.
+    const text = unlocked && cmd !== "open"
+      ? unlockedQuestion({ cmd, agent, host: unlocked, element, value: args.value, selector: args.selector })
+      : question(cmd, agent, args, element);
+    const wait = await queued(msg, approved, t.tab, text, unlocked ? "unlocked" : "plain", [
+      cmd, pageOf(t.tab.url), unlocked, cmd === "open" ? String(args.url) : controlPrint(element),
+      unlocked && element ? element.formFields : null, cmd === "fill" ? String(args.value ?? "") : null,
+    ]);
+    if (wait) return wait;
+    if (stopped()) throw new Stopped();
+    confirmed = "asked";
   }
   // After his yes the command must have arrived at the question he answered
   // (queued() above). If the page now leads to no question, or to another one, nothing is done.
@@ -642,17 +630,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.paused) {
     if (changes.paused.newValue !== false) {
       killGen++;
-      skip = null;
       reloadArmed = null;
       denyAllConfirms();
       relock("paused");
     }
     paint().catch(() => {});
   }
-  if (area === "local" && (changes.pairSecret || changes.pairedAt)) {
-    relock("pairing changed");
-    denyAllConfirms("pairing changed");
-  }
+  if (area === "local" && (changes.pairSecret || changes.pairedAt)) relock("pairing changed");
+  if (area === "local" && (changes.pairSecret || changes.pairedAt)) denyAllConfirms("pairing changed");
 });
 chrome.tabs.onUpdated.addListener((id, info) => {
   if (info.groupId != null) relock(); // a tab that left the group loses its unlock
@@ -675,7 +660,6 @@ chrome.runtime.onConnect.addListener((port) => {
   panels.add(port);
   port.onDisconnect.addListener(() => {
     panels.delete(port);
-    if (panels.size === 0) skip = null;
   });
 });
 
@@ -694,7 +678,7 @@ async function panelState() {
     unlocked: unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })), unlockable: unlockableTabs,
     connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
     paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
-    skipping: await skipNow(), now: Date.now(), open: waiting.map((it) => it.id), approvals: waiting.map(panelView), chat, purchase: await capsState(Date.now()),
+    now: Date.now(), open: waiting.map((it) => it.id), approvals: waiting.map(panelView), chat, purchase: await capsState(Date.now()),
   };
 }
 
@@ -740,9 +724,6 @@ async function answer(m) {
   }
   const entry = await claimApproval(id);
   if (!entry) return { ok: false, error: "no longer open" };
-  // "Not in this conversation" is taken only together with a yes, from the open panel.
-  // Never for a question on a host he unlocked.
-  if (m.approve === true && m.skip === true && panels.size > 0 && entry.noSkip !== true) skip = { conversationId: await conversationId() };
   const result = await run(entry.msg, entry);
   const audit = result.audit;
   delete result.audit;
@@ -756,16 +737,6 @@ async function answer(m) {
   return result.ok ? { ok: true, ran: true } : { ok: true, ran: false, error: result.error };
 }
 
-// Several at once: only items of the class that can be silenced for a
-// conversation, and only the ids the panel listed when he clicked.
-async function answerBatch(m) {
-  const ids = batchIds(await sweepApprovals(), m.ids);
-  if (!ids) return { ok: false, error: "these cannot be approved together" };
-  const out = [];
-  for (const id of ids) out.push({ id, ...(await answer({ id, approve: true })) });
-  return { ok: true, answers: out };
-}
-
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   // Operator controls: only the side panel page of this extension.
   if (!m || !isPanelSender(sender, chrome.runtime.id, PANEL_URL)) return false;
@@ -776,10 +747,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "pause") return send(chrome.storage.local.set({ paused: m.value !== false }).then(done));
   if (m.type === "timer") return send(setTimer(String(m.choice)));
   if (m.type === "new-conversation") return send(newConversation().then(done));
-  if (m.type === "ask-always") { skip = null; reply(done()); return false; }
   if (m.type === "chat-send") return send(chatSend(m.text, m.images));
   if (m.type === "confirm-answer") return send(answer(m));
-  if (m.type === "confirm-batch") return send(answerBatch(m));
   // The owner's unlock: this listener is its only caller (see the gate above).
   if (m.type === "unlock-host") return send(unlockHost(m, sender));
   if (m.type === "relock-host") return send(relockHost(m));

@@ -3,7 +3,7 @@
 // as HTML. The input box is the only source of operator -> agent messages.
 import { BROAD_ORIGIN, panelTitle, linkAdvice } from "./guard.js";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
-import { shortHash } from "./approvals.js";
+import { shortHash, KIND_JA } from "./approvals.js";
 import { createAttachments } from "./attach.js";
 import { VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation } from "./voice.js";
 
@@ -68,12 +68,11 @@ function line(m, open) {
     d.dataset.ask = String(m.id);
     d.append(el("div", "", m.text));
     if (!m.answer && open.includes(m.id)) {
-      // A question on a site he unlocked is asked every time: no third button.
-      const choices = [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]];
-      for (const [label, cls, approve, skip] of m.noSkip ? choices.slice(0, 2) : choices) {
+      // Two answers, for this item only. Nothing here says "do not ask".
+      for (const [label, cls, approve] of [["はい", "yes", true], ["いいえ", "", false]]) {
         const b = el("button", cls, label);
-        b.dataset.answer = skip ? "skip" : approve ? "yes" : "no";
-        b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve, skip }).then(render));
+        b.dataset.answer = approve ? "yes" : "no";
+        b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve }).then(render));
         d.append(b);
       }
     } else {
@@ -87,10 +86,8 @@ function line(m, open) {
 
 // Everything waiting for his yes, pinned at the top in one list: who asks, on
 // which site, what, since when, and the item's own hash. Each item has its own
-// はい / いいえ. One button approves several at once, and only the items the
-// worker marked as `batchable` (never a purchase, a sign-in, a reload or
-// anything on a site he unlocked); it sends exactly the ids listed here.
-const KIND_JA = { purchase: "注文", signin: "ログイン", reload: "拡張機能の再読み込み", unlocked: "許可したサイトでの操作", plain: "操作" };
+// はい / いいえ, and that is the only way to answer: there is no button that
+// answers several, and none that stops the asking.
 function renderPending(st) {
   const open = st.approvals;
   const since = (m) => "確認待ち・" + Math.max(0, Math.floor((st.now - m.created) / 60000)) + " 分前から（答えるまで実行しません）";
@@ -112,21 +109,13 @@ function renderPending(st) {
     clock.dataset.left = String(m.id);
     const hash = shortHash(m.hash);
     q.append(clock, el("div", "meta", [m.agent, m.origin, KIND_JA[m.kind] || KIND_JA.unlocked, hash ? "#" + hash : ""].filter(Boolean).join(" ・ ")), el("div", "t", m.text));
-    const choices = [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]];
-    for (const [label, cls, approve, skip] of m.noSkip ? choices.slice(0, 2) : choices) {
+    for (const [label, cls, approve] of [["はい", "yes", true], ["いいえ", "", false]]) {
       const b = el("button", cls, label);
-      b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve, skip }).then(render));
+      b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve }).then(render));
       q.append(b);
     }
     return q;
   });
-  const ids = open.filter((m) => m.batchable).map((m) => m.id);
-  if (ids.length > 1) {
-    const all = el("button", "yes", "すべて確認して承認（" + ids.length + " 件・注文／ログイン／再読み込みは含みません）");
-    all.id = "approveAll";
-    all.addEventListener("click", () => send({ type: "confirm-batch", ids }).then(render));
-    rows.push(all);
-  }
   box.replaceChildren(...rows);
 }
 
@@ -203,7 +192,6 @@ async function render() {
     ? "最初に1回だけ押してください（Chrome の確認が出ます）。"
     : needPair ? linkAdvice(st.link, st.configured) : "";
   $("timerOff").textContent = (st.actUntil ? "" : "✓ ") + "タイマーなし（グループ内は常に）";
-  $("askSep").hidden = $("askAlways").hidden = !st.skipping;
   renderUnlock(st);
   renderPending(st);
   renderCaps(st);
@@ -247,7 +235,6 @@ $("more").addEventListener("click", (e) => {
 });
 document.addEventListener("click", () => { $("menu").hidden = true; });
 $("newChat").addEventListener("click", () => send({ type: "new-conversation" }).then(render));
-$("askAlways").addEventListener("click", () => send({ type: "ask-always" }).then(render));
 for (const b of document.querySelectorAll("[data-timer]")) {
   b.addEventListener("click", () => send({ type: "timer", choice: b.dataset.timer }).then(render));
 }

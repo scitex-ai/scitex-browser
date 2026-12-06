@@ -5,7 +5,8 @@
 // on every command (authorize() in guard.js).
 //
 // Two tiers:
-//   tier 1  webmail, mail/account consoles, cloud and developer consoles,
+//   tier 1  webmail, mail/account consoles, domain management (holder, name
+//           servers, DNS), cloud and developer consoles,
 //           and merchants (shops where an order can be placed; purchase.js).
 //           Denied by default. The owner, and only the owner, can lift it for
 //           one exact host for 30 minutes with a button in the side panel
@@ -54,6 +55,10 @@ export const DENY_SUFFIXES = {
   "mail/account console": [
     "onamae.ne.jp",
   ],
+  // Where a domain's holder, name servers and DNS records are changed.
+  "domain management": [
+    "navi.onamae.com",
+  ],
   "cloud or developer console": [
     "aws.amazon.com", "amazonaws.com", "awsapps.com", "cloud.google.com",
     "console.firebase.google.com", "azure.com", "portal.azure.com", "dev.azure.com",
@@ -88,7 +93,7 @@ export const DENY_LABELS = {
 
 // The categories the owner can unlock from the side panel. Every other
 // category, known or not, is tier 2.
-export const TIER1_CATEGORIES = Object.freeze(["webmail", "mail/account console", "cloud or developer console", "merchant"]);
+export const TIER1_CATEGORIES = Object.freeze(["webmail", "mail/account console", "domain management", "cloud or developer console", "merchant"]);
 
 // { host, category, tier }: tier 0 = not denied (category ""), 1 or 2 as above.
 // Anything that is not a plain host name is tier 2 ("unparseable").
@@ -137,5 +142,5 @@ export function deniedCategory(url) {
 export const CATEGORY_JA = {
   banking: "銀行・証券", payments: "決済・カード", "password manager": "パスワード管理",
   webmail: "Webメール", "mail/account console": "メール・アカウント管理", "cloud or developer console": "クラウド・開発コンソール",
-  merchant: "通販サイト", "sign-in provider": "ログイン提供元", unparseable: "判別できないアドレス",
+  "domain management": "ドメイン・DNS管理", merchant: "通販サイト", "sign-in provider": "ログイン提供元", unparseable: "判別できないアドレス",
 };

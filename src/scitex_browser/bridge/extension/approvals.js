@@ -4,11 +4,12 @@
 //
 // Before: a command that needed his yes blocked for 120 seconds and then
 // counted as "no". Now it is put in a queue and the agent is told at once
-// (`pending: <id>`); he answers when he has time, one by one or several at
-// once, and the agent asks for the outcome (`approvals wait <id>`).
+// (`pending: <id>`); he answers when he has time, item by item, and the
+// agent asks for the outcome (`approvals wait <id>`).
 //
 // What does not change: nothing runs without his yes, and a yes comes only
-// from the side-panel page (isPanelSender). What is new is the time between
+// from the side-panel page (isPanelSender), for one item at a time: there is
+// no "approve all" and no "do not ask". What is new is the time between
 // the request and the yes, so the yes is tied to what he was shown:
 //   - an item records a fingerprint of what the question was built from (the
 //     control, its form, the order, the staged folder's hash ...);
@@ -17,10 +18,7 @@
 //     reaches the question a second time; unless the fingerprint is the same
 //     as the one stored, nothing is done (sameRequest);
 //   - an item ends by itself after APPROVAL_TTL_MS, when its tab closes, when
-//     its tab shows another page, on pause and on a new pairing;
-//   - several at once is possible only for the class that already had "not
-//     in this conversation" (kind "plain"): purchases, sign-in presses,
-//     reloads and everything on a site he unlocked are answered one by one.
+//     its tab shows another page, on pause and on a new pairing.
 
 export const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 export const APPROVALS_KEEP = 60; // pending and finished together
@@ -31,6 +29,8 @@ export const RESULT_MAX_CHARS = 4000;
 // reload: load the staged extension.   unlocked: any change on a site he unlocked.
 // plain: money / irreversible actions on ordinary sites.
 export const KINDS = Object.freeze(["purchase", "signin", "reload", "unlocked", "plain"]);
+// How the panel names each kind to him.
+export const KIND_JA = { purchase: "注文", signin: "ログイン", reload: "拡張機能の再読み込み", unlocked: "許可したサイトでの操作", plain: "操作" };
 export const PENDING = "pending";
 export const APPROVALS_COMMAND = "approvals"; // an agent reads and cancels its own items
 export const RUNNING = "running";
@@ -52,29 +52,23 @@ export function fingerprint(kind, parts) {
 // element: describe() from page.js. What identifies the control he was asked about.
 export function controlPrint(element) {
   const e = element && typeof element === "object" ? element : {};
-  return ["label", "named", "kind", "control", "href", "formAction", "formMethod", "submits"].map((k) => (e[k] == null ? null : e[k]));
+  return ["label", "named", "kind", "control", "href", "formAction", "formMethod", "submits", "inDialog"].map((k) => (e[k] == null ? null : e[k]));
 }
 
 // id: made by the worker. msg: the agent's command as the relay sent it.
 // tab: the target tab (null for a reload). Returns the stored item.
-export function newItem({ id, now, msg, text, noSkip, kind, print, hash, tab }) {
+export function newItem({ id, now, msg, text, kind, print, hash, tab }) {
   const m = msg && typeof msg === "object" ? msg : {};
   return {
     id, status: PENDING, created: now, expires: now + APPROVAL_TTL_MS,
     agent: String(m.agent || "agent").slice(0, 60),
     kind: KINDS.includes(kind) ? kind : "unlocked", // unknown: the strictest handling
-    noSkip: noSkip !== false,
     text: String(text || ""), print: String(print || ""), hash: String(hash || ""),
     tabId: tab && Number.isInteger(tab.id) ? tab.id : null,
     page: tab ? pageOf(tab.url) : "", origin: tab ? originOf(tab.url) : "",
     // what runs again when he says yes: the command exactly as it came
     msg: { cmd: m.cmd, args: m.args && typeof m.args === "object" ? m.args : {}, agent: m.agent, allowWrite: m.allowWrite === true },
   };
-}
-
-// Several at once: only the class that could already be silenced for a conversation.
-export function batchable(item) {
-  return !!item && item.status === PENDING && item.kind === "plain" && item.noSkip === false;
 }
 
 // The second arrival at the question, after his yes: is it the same question?
@@ -139,17 +133,8 @@ export const ownItem = (item, agent) => !!item && item.agent === String(agent ||
 export function panelView(item) {
   return {
     id: item.id, agent: item.agent, origin: item.origin, kind: item.kind, text: item.text, hash: item.hash,
-    created: item.created, noSkip: item.noSkip, batchable: batchable(item),
+    created: item.created,
   };
-}
-
-// The ids of one "approve these" click: every one must be pending and
-// batchable, or none is taken.
-export function batchIds(items, ids) {
-  const list = Array.isArray(ids) ? ids.map(Number) : [];
-  if (!list.length || new Set(list).size !== list.length) return null;
-  const by = new Map((Array.isArray(items) ? items : []).map((it) => [it.id, it]));
-  return list.every((id) => batchable(by.get(id))) ? list : null;
 }
 
 // "abcd-ef01-2345": the first 12 hex digits of an item's hash, as shown to him.
