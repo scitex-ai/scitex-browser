@@ -32,6 +32,11 @@ renew, POST form submits) put one yes/no line in his chat; no answer in 120 s
 means no. There is no command or flag that answers it or turns it off.
 Password, one-time-code and card fields are never read or written. An answer
 with signInRequired means the site signed him out: stop, he signs in himself.
+The one thing possible on a sign-in page is `--allow-write click` on its own
+sign-in button (label exactly ログイン / Log in / Sign in, or a passkey button):
+he is asked every time, and the browser submits what it has saved. If the
+answer still has signInRequired, Chrome held the saved password back from the
+scripted click: ask him to click once on that page, or to sign in himself.
 The extension never creates, moves, groups or closes tabs. There is no
 screenshot command.
 

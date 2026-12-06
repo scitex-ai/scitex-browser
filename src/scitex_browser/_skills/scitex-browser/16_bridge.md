@@ -25,7 +25,12 @@ Full description, permissions and known limits:
 - Password, one-time-code and card fields are never read or filled.
 - An answer with `signInRequired: true`, or `denied: sign-in page`, means the
   site signed him out. Stop. The panel has already asked him to sign in again;
-  never touch a sign-in form.
+  never touch a sign-in form. The one thing possible there, only when he asks
+  for it: `--allow-write click` on the page's own sign-in button (label exactly
+  ログイン / Log in / Sign in, or a passkey button). He is asked every time and
+  the browser submits what it has saved. If the answer still carries
+  `signInRequired`, Chrome held the saved password back from the scripted
+  click: ask him to click once on that page, or to sign in himself.
 - Banking, payment, password-manager and sign-in-provider sites are refused
   outright (`hard-denied site`). Nobody can lift that.
 - Webmail, mail/account-console and cloud/developer-console sites are refused

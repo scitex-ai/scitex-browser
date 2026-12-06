@@ -67,6 +67,51 @@ makes every confirmed action fail. While a question is open:
 
 The answer is still accepted from the side panel page only.
 
+## Sign-in pages: one press, asked every time
+
+Signing in is the owner's. On a sign-in page (a sign-in address, or any page
+that shows a password box) an agent fills nothing, reads no field value and
+clicks nothing, with one exception since 0.4.4: it may press the page's own
+sign-in button, so that the browser submits what it has saved.
+
+- **Asked every time.** `--allow-write click SELECTOR` on that button raises
+  the yes/no question, naming the site: 「[navi.onamae.com] ボタン「ログイン」を
+  押してよいですか？ ログインボタンを押します。ID・パスワードはブラウザーに保存済みの
+  ものが使われ、エージェントは読みも入力もしません。」 No "この会話中は聞かない",
+  no timer and no unlock answers it. It is written to the audit log
+  (`signInPress`).
+- **How the button is recognised** (`signInPress` in `guard.js`); everything
+  must hold, anything unclear is refused: a real `<button>` or
+  `<input type=submit|button|image>` (never a link, field, checkbox or
+  `role=button`); its label is exactly ログイン / サインイン / Log in / Sign in
+  (or exactly a passkey phrase such as 「パスキーでログイン」); no other button has
+  that label; and it is in the form holding the page's single visible password
+  box (or, on a page built without `<form>`, the page has exactly one password
+  box, outside any form). A form with two password boxes (sign-up, password
+  change) is refused.
+- **Unchanged.** No fill on any field of a sign-in page. No click on anything
+  else there (password reset, "show password", account creation, "next").
+  `snapshot` of a sign-in page returns no field value at all, the login id
+  included. Banking, payment, password-manager and sign-in-provider hosts
+  (accounts.google.com, entra.microsoft.com, ...) are refused before any of
+  this, for this click too.
+
+**What a scripted click can and cannot do.** The press is `element.click()`
+from `chrome.scripting`: a synthetic event, not a user gesture. Chrome fills a
+saved password on page load for display but, as a protection, does not hand
+the value to the page until the user has clicked or typed on that page. So on
+a sign-in page the owner has not touched since it loaded, the form is likely
+to be submitted with an empty password and the site answers "wrong password"
+or stays on the page. `form.requestSubmit()` is no different (no gesture).
+Only trusted input through the `debugger` permission (`Input.dispatchMouseEvent`)
+counts as a gesture; that permission lets an extension drive and read every
+page, shows a warning banner, and is NOT added here: it would be a separate
+decision. When the page is still a sign-in page after the press, the answer
+carries `signInRequired` and a `note` saying so. This was not run in a real
+Chrome; whether the saved password is released on his machine is the first
+thing to check. If it is not, the remaining gain is small: he clicks once on
+the page (then the press works) or presses ログイン himself.
+
 ## Owner-unlocked hosts (mail and console sites)
 
 The denylist is the default against an agent that a web page has talked into

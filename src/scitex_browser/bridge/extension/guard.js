@@ -342,6 +342,7 @@ export function auditRecord(cmd, args, result, url, agent) {
   if (args && args.url) rec.target = strip(args.url);
   if (url) rec.url = strip(url);
   if (result && result.unlocked) rec.unlocked = String(result.unlocked).slice(0, 253); // host the owner unlocked
+  if (result && result.signInPress) rec.signInPress = String(result.signInPress).slice(0, 20); // "submit" | "passkey"
   if (result && result.confirmed) rec.confirmed = String(result.confirmed).slice(0, 60); // "asked" | "not asked this conversation"
   if (result && !result.ok) rec.error = String(result.error || "").slice(0, 200);
   return rec;
@@ -434,3 +435,64 @@ export function linkAdvice(link, configured) {
   if (link === LINK.busy) return "別の拡張がすでにブリッジに接続しています。";
   return "ブリッジに接続できません（起動していないか、再起動中です）。30秒以内に自動で再接続します。ペアリングのやり直しは不要です。";
 }
+
+// ------------------------------------------- the one press on a sign-in page
+// Signing in stays the operator's: on a sign-in page (a sign-in address, or a
+// page that shows a password box) agents fill nothing, read no field value,
+// and click nothing - with ONE exception, asked of him every time: pressing
+// the page's own sign-in button, so the browser submits what it has saved.
+//
+// How "the sign-in button" is recognised, from what describe() in page.js
+// reports. All of it must hold; anything else, or anything unclear, is refused:
+//   - a real button (<button>, or <input type=submit|button|image>): never a
+//     link, a field, a checkbox or a role=button element;
+//   - its visible label is exactly a sign-in word (SIGNIN_LABEL), or exactly a
+//     passkey sign-in phrase (PASSKEY_LABEL): not "show password", "forgot
+//     password", "create account", "next";
+//   - no other button on the page carries the same label;
+//   - for the sign-in word: it sits in the form that holds the page's one
+//     visible password box (exactly one: a form with two is a sign-up or a
+//     password change), or - on a page built without <form> - the page has
+//     exactly one visible password box and that box is outside any form too.
+const SIGNIN_LABEL = /^(ログイン|ログインする|サインイン|サインインする|log ?in|sign ?in)$/i;
+const PASSKEY_LABEL = /^(パスキーで(ログイン|サインイン)(する)?|(log|sign) ?in with (a )?passkey)$/i;
+const BUTTON_CONTROLS = ["button", "input:submit", "input:button", "input:image"];
+
+export function signInPress({ cmd, element }) {
+  if (cmd !== "click") return deny("on a sign-in page only its sign-in button can be pressed");
+  const e = element;
+  if (!e || e.ok !== true) return deny("the control could not be read");
+  if (e.isLink !== false || e.isField !== false || e.kind !== "button") return deny("not a button");
+  if (!BUTTON_CONTROLS.includes(e.control)) return deny("not a button");
+  if (e.twins !== 1) return deny("more than one button has this label");
+  const label = String(e.label || "").replace(/\s+/g, " ").trim();
+  if (PASSKEY_LABEL.test(label)) return { ok: true, kind: "passkey" };
+  if (!SIGNIN_LABEL.test(label)) return deny("not the sign-in button");
+  const inForm = e.hasForm === true && e.inPasswordForm === true && e.formPasswords === 1;
+  const formless = e.hasForm === false && e.pagePasswords === 1 && e.loosePasswords === 1;
+  if (!inForm && !formless) return deny("not the button of the form that holds the password box");
+  return { ok: true, kind: "submit" };
+}
+
+// The question. It names the site and says what will and will not happen.
+export function signInQuestion(agent, host, kind, label) {
+  const site = String(host || "").slice(0, 253) || "不明なサイト";
+  const what = kind === "passkey" ? "パスキーのログインボタンを押します。" : "ログインボタンを押します。";
+  return String(agent || "agent").slice(0, 60) + ": [" + site + "] ボタン「" + String(label || "").slice(0, 40) + "」を押してよいですか？\n" +
+    what + "ID・パスワードはブラウザーに保存済みのものが使われ、エージェントは読みも入力もしません。";
+}
+
+// A snapshot of a sign-in page carries no field value at all: not the
+// password, not the login id, not a checkbox state.
+export function withoutValues(elements) {
+  return (Array.isArray(elements) ? elements : []).map((o) => {
+    if (!o || typeof o !== "object") return o;
+    const out = { ...o };
+    if ("value" in out) out.value = "[HIDDEN]";
+    delete out.checked;
+    return out;
+  });
+}
+
+export const STILL_SIGN_IN = "the page is still a sign-in page. Chrome may hold back a saved password from a scripted click " +
+  "until the owner has clicked or typed on that page himself; if so he clicks once anywhere on the page and the command is sent again, or he signs in himself";

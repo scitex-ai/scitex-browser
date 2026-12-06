@@ -29,6 +29,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
+- Bridge (extension 0.4.4): on a sign-in page an agent may press the page's
+  own sign-in button (or passkey button), and nothing else. The owner is
+  asked in the side panel every time; no skip, timer or unlock answers it;
+  it is audited. No field of a sign-in page is filled or read: `snapshot`
+  now returns no field value at all there, the login id included. Hard-denied
+  hosts stay refused. A scripted click is not a user gesture, so Chrome may
+  hold back a saved password; the answer says so when the page is still a
+  sign-in page. No permission is added.
 - Bridge (extension 0.4.3), fix: pressing 「ペアリング」 no longer throws away a
   working pairing. Until now each press stored a new secret at once, so a
   press while the bridge was only restarting left the extension refused

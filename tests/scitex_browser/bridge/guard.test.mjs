@@ -260,7 +260,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.3");
+  assert.equal(m.version, "0.4.4");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -450,11 +450,13 @@ test("SIGN-IN: one chat line asks him to sign in again, and nothing on that page
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   // refused by address and by a visible password box, before any question and before the action
-  const byUrl = handle.indexOf("if (isLoginUrl(t.tab.url))");
-  const byBox = handle.indexOf("if (element.signIn)");
+  // (the one exception, its own sign-in button with his yes each time, is in signin.test.mjs)
+  const byUrl = handle.indexOf('if (signInPage && cmd !== "click") return refuse();');
+  const byBox = handle.indexOf("if (signInPage || element.signIn) {");
   assert.ok(byUrl > 0 && byBox > byUrl);
   assert.ok(byBox < handle.indexOf("confirmReason("));
-  assert.equal([...handle.matchAll(/return \{ ok: false, error: SIGN_IN, signInRequired: true \}/g)].length, 2);
+  assert.equal([...handle.matchAll(/return \{ ok: false, error: SIGN_IN, signInRequired: true \}/g)].length, 1);
+  assert.equal([...handle.matchAll(/return refuse\(\);/g)].length, 3);
   const page = await src("page.js");
   const act = page.slice(page.indexOf("export function pageAct("));
   assert.ok(act.indexOf('if (signIn()) return { ok: false') < act.indexOf('if (action === "click")'));
@@ -584,7 +586,7 @@ test("RULING 4: unanswered means no, and yes is void if the page changed meanwhi
   assert.match(bg, /const CONFIRM_MS = 120000;/);
   assert.match(bg, /setTimeout\(\(\) => done\("timeout"\), CONFIRM_MS\)/);
   assert.match(bg, /return answer === "yes";/);
-  assert.match(bg, /if \(!same \|\| now\.signIn\) return \{ ok: false, error: "denied: the page changed/);
+  assert.match(bg, /if \(!same \|\| !still\) return \{ ok: false, error: "denied: the page changed/);
 });
 
 // ====================================================================== panel
