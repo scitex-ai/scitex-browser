@@ -110,7 +110,7 @@ mtime and owner): relay, `gate`, `_pin.py`, vendored deps, `extension/` and
 `extension.sha256`, plus `RELEASE.json` listing each file's hash. Its SHA-256
 is the one value anyone approves.
 
-### A. Operator-run install, no digits for him (no new keys)
+### A. Operator-run install, no digits for him (superseded by section 9)
 
 The operator never reads, pastes or compares a hash (standing rule: no check
 codes to the operator). Agents and CI carry the hash; he runs a verb.
@@ -311,4 +311,33 @@ Direction endorsed: F1-F5 + A as Phase 0, B later, C shelved. Each code PR
   proposed: each signer's key is fetched over a separate channel by
   `sbb-install --bootstrap` and both must agree with the keys published in
   the repo at the reviewed tag.
+
+## 9. Revised recommendation (2026-12-07, after Q8)
+
+Two fleet agents can never be two independent signers: same uid is one
+domain, and every fleet host trusts the fleet ssh key, so one compromised
+agent reaches both keys. Only three things sit outside one agent's reach: the
+operator's hands, a non-extractable hardware token, and the keeper VPS.
+
+So A and B fold into one install path:
+
+- `sbb-install` verifies a keeper-signed statement over the release SHA-256,
+  signed with a release key on the keeper that is separate from its
+  secret-custody key, released only after his TOTP approval. The GitHub
+  attestation is checked as defence in depth.
+- It is triggered either by him (`sudo sbb-install <ver>` at his terminal,
+  break-glass) or by the root auto-updater. No per-release digits.
+- The pin is `keeper.pub`, set once at bootstrap. This is the one irreducible
+  out-of-band moment and cannot be made agent-derivable: either a one-time,
+  lifetime fingerprint compare at the console, or token enrolment by touch.
+  This is his call, put to him as a once-ever setup step, separate from the
+  routine check codes he has ruled out.
+- Keeperless alternative, only if he wants fill before keeper signing ships:
+  one operator-held FIDO2/PIV token touched once per batched release.
+- Rejected: two fleet-agent signers (same domain); a CI/OIDC signer (a
+  merge-capable agent defeats it); attestation as anchor.
+
+Consequences: Phase 1 (fill) depends on the keeper release-signing feature,
+which is its own [SECURITY GATE]. Order: T6 fixed, keeper deployed, keeper
+release signing reviewed, F1-F5 + `sbb-install` reviewed, section 6 PASS.
 
