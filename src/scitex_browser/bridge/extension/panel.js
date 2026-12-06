@@ -153,8 +153,11 @@ $("siteAdd").addEventListener("click", () => {
     $("siteMsg").textContent = site.denied ? "このサイトは追加できません（禁止リスト: " + site.denied + "）" : "サイト名を確認してください（" + site.error + "）";
     return;
   }
+  // Say what the grant means before Chrome's own dialog is answered.
+  const meaning = site.host + " — 禁止リストの確認: 該当なし。エージェントがこのサイトを読む・ページを開くことができるようになります（クリック・入力は毎回承認）。";
+  $("siteMsg").textContent = meaning;
   chrome.permissions.request({ origins: [site.pattern] }).then((granted) => {
-    $("siteMsg").textContent = granted ? "追加しました: " + site.host : "追加しませんでした: " + site.host;
+    $("siteMsg").textContent = (granted ? "追加しました: " : "追加しませんでした: ") + meaning;
     if (granted) $("site").value = "";
     render();
   }, (e) => { $("siteMsg").textContent = String((e && e.message) || e); });
