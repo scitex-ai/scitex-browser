@@ -3,6 +3,13 @@
 // `rules` is FIELD_RULES from guard.js: which fields are secret.
 
 export function pageSnapshot(maxText, rules) {
+  // A field named like a user name is a credential where there is something to sign in to.
+  // Where the page has no password input at all (hidden ones counted) and its address is
+  // not a sign-in address, a plain text input named so is an ordinary field (plainUsername
+  // in guard.js; the same rule, from the same patterns).
+  const passwordInputs = document.querySelectorAll("input[type=password]").length;
+  const loginUrl = new RegExp(rules.loginHost, "i").test(location.hostname) || new RegExp(rules.loginPath, "i").test(location.pathname);
+  const plainUser = (type, ident) => type === "text" && passwordInputs === 0 && !loginUrl && new RegExp(rules.username, "i").test(ident) && !new RegExp(rules.identOther, "i").test(ident);
   const labelOf = (el) => {
     const lab = el.closest("label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
     return lab ? (lab.innerText || "").replace(/\s+/g, " ").trim().slice(0, 80) : "";
@@ -13,7 +20,7 @@ export function pageSnapshot(maxText, rules) {
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
     if (ac && new RegExp(rules.autocomplete, "i").test(ac)) return true;
     const ident = [el.getAttribute("name"), el.id, labelOf(el), el.getAttribute("placeholder")].map((v) => v || "").join(" ");
-    return new RegExp(rules.ident, "i").test(ident);
+    return new RegExp(rules.ident, "i").test(ident) && !plainUser(t, ident);
   };
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -81,6 +88,13 @@ export function pageSnapshot(maxText, rules) {
 
 // action: "click" | "fill" | "exists" | "describe".  selector: CSS, or "text=Visible text".
 export function pageAct(action, selector, value, rules) {
+  // A field named like a user name is a credential where there is something to sign in to.
+  // Where the page has no password input at all (hidden ones counted) and its address is
+  // not a sign-in address, a plain text input named so is an ordinary field (plainUsername
+  // in guard.js; the same rule, from the same patterns).
+  const passwordInputs = document.querySelectorAll("input[type=password]").length;
+  const loginUrl = new RegExp(rules.loginHost, "i").test(location.hostname) || new RegExp(rules.loginPath, "i").test(location.pathname);
+  const plainUser = (type, ident) => type === "text" && passwordInputs === 0 && !loginUrl && new RegExp(rules.username, "i").test(ident) && !new RegExp(rules.identOther, "i").test(ident);
   const shown = (el) => {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
@@ -95,14 +109,15 @@ export function pageAct(action, selector, value, rules) {
     type: (el.getAttribute("type") || "text").toLowerCase(),
     autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase(),
     name: el.getAttribute("name") || "", id: el.id || "",
-    label: labelOf(el), placeholder: el.getAttribute("placeholder") || "",
+    label: labelOf(el), placeholder: el.getAttribute("placeholder") || "", passwordInputs, loginUrl,
   });
   const secretWhy = (el) => {
     const f = fieldInfo(el);
     if (rules.types.includes(f.type)) return f.type + " field";
     if (f.autocomplete && new RegExp(rules.autocomplete, "i").test(f.autocomplete)) return "autocomplete=" + f.autocomplete;
-    const m = new RegExp(rules.ident, "i").exec([f.name, f.id, f.label, f.placeholder].join(" "));
-    return m ? "field named like a secret (" + m[0] + ")" : "";
+    const ident = [f.name, f.id, f.label, f.placeholder].join(" ");
+    const m = new RegExp(rules.ident, "i").exec(ident);
+    return m && !plainUser(f.type, ident) ? "field named like a secret (" + m[0] + ")" : "";
   };
   let matches;
   if (selector.startsWith("text=")) {
