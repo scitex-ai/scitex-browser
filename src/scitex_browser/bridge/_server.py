@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Local bridge between the SciTeX Browser Bridge extension and fleet agents.
+
+Runs on the laptop (WSL, mirrored networking, so 127.0.0.1 is shared with
+Windows Chrome). Listens on 127.0.0.1 ONLY. Two kinds of client:
+
+  extension  the MV3 service worker; connects out to us and stays connected.
+             It proves itself with the pairing secret it generated itself.
+  agent      one request per connection, made over SSH from the agent host.
+
+Pairing: the extension's secret is never written to a file on the Windows
+side. The operator clicks "pair" in the extension's side panel while a short
+pairing window is open (he opens it himself with the pairing launcher); the
+bridge then stores only a SHA-256 of the secret (ext.token.sha256, mode 0600).
+While one extension is connected, no other connection can take its place.
+
+The bridge only relays. Scope (tab group, granted sites, hard denylist,
+read-only, pause, operator prompts, time-boxed grant) is enforced inside the
+extension.
+
+Chat: the operator types in the extension's side panel. Such a message is
+accepted ONLY on the paired extension connection, is stored in inbox.jsonl
+(mode 0600) with the provenance "operator via browser chat", and is handed to
+agents through the `inbox` request. An agent connection can read its inbox and
+send a reply to the panel; it has no request that writes into the inbox.
+"""
+
+import argparse
+import asyncio
+import hashlib
+import hmac
+import itertools
+import json
+import os
+import pathlib
+import re
+import secrets
+import time
+
+from websockets.asyncio.server import serve
+
+MAX_SIZE = 8 * 1024 * 1024
+CHAT_MAX = 2000
+INBOX_KEEP = 200
+PROVENANCE = "operator via browser chat"
+ROUTE = re.compile(
+    r"^\s*(?:\[([A-Za-z0-9_-]{1,40})\]|@([A-Za-z0-9_-]{1,40}))[\s:：,、]*"
+)
+CLOSE_DENIED = 4001
+CLOSE_BUSY = 4003
+
+
+def _write_private(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
+def read_or_create_token(path):
+    if not path.exists():
+        _write_private(path, secrets.token_urlsafe(32))
+    os.chmod(path, 0o600)
+    return path.read_text().strip()
+
+
+def digest(secret):
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def pairing_open(state_dir):
+    """True while `pair-until` holds a time in the future."""
+    try:
+        return float((state_dir / "pair-until").read_text().strip()) > time.time()
+    except (OSError, ValueError):
+        return False
+
+
+def extension_accepted(state_dir, hello):
+    """Decide an extension hello. Returns True, and pairs if the window is open."""
+    token = str(hello.get("token", ""))
+    if len(token) < 32:
+        return False
+    stored = state_dir / "ext.token.sha256"
+    if hello.get("pair") is True and pairing_open(state_dir):
+        _write_private(stored, digest(token))
+        (state_dir / "pair-until").unlink(missing_ok=True)  # one pairing per window
+        return True
+    try:
+        want = stored.read_text().strip()
+    except OSError:
+        return False
+    return bool(want) and hmac.compare_digest(digest(token), want)
+
+
+def route_chat(text):
+    """Split a leading `[name]` or `@name` tag off a chat line.
+
+    Returns (to, body). `to` is "" when there is no tag: the default agent
+    takes it. The tag form is the one used for mail routing.
+    """
+    m = ROUTE.match(text)
+    if not m:
+        return "", text.strip()
+    body = text[m.end() :].strip()
+    return (m.group(1) or m.group(2)).lower(), body or text.strip()
+
+
+def _append_private(path, line):
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a") as f:
+        f.write(line + "\n")
+
+
+def inbox_put(state_dir, text, seq):
+    """Store one operator message. Called only from the extension connection."""
+    if not isinstance(text, str):
+        return None
+    text = text.strip()[:CHAT_MAX]
+    if not text:
+        return None
+    to, body = route_chat(text)
+    rec = {
+        "id": "%d-%d" % (int(time.time() * 1000), seq),
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "from": PROVENANCE,
+        "to": to,
+        "text": body,
+    }
+    _append_private(state_dir / "inbox.jsonl", json.dumps(rec, ensure_ascii=False))
+    return rec
+
+
+def inbox_take(state_dir, agent, take_default):
+    """The latest messages addressed to `agent` (read-only).
+
+    Reading changes nothing here, so a poll whose answer is lost on the way
+    loses no message; the caller remembers which ids it has already seen.
+    """
+    agent = str(agent or "").lower()
+    out = []
+    try:
+        lines = (state_dir / "inbox.jsonl").read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        mine = rec.get("to") == agent or (rec.get("to") == "" and take_default)
+        if agent and mine:
+            out.append(rec)
+    return out[-INBOX_KEEP:]
+
+
+def make_handler(state_dir, agent_token, state=None):
+    state = state if state is not None else {}
+    state.setdefault("ext", None)
+    state.setdefault("pending", {})
+    state.setdefault("ids", itertools.count(1))
+
+    async def handler(ws):
+        origin = ws.request.headers.get("Origin", "")
+        try:
+            hello = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+        except Exception:
+            await ws.close(4000, "no hello")
+            return
+        role = hello.get("role") if isinstance(hello, dict) else None
+
+        if role == "extension":
+            if not origin.startswith("chrome-extension://"):
+                await ws.close(CLOSE_DENIED, "denied")
+                return
+            if state["ext"] is not None:
+                # First one wins: a live receiver is never replaced.
+                await ws.close(CLOSE_BUSY, "busy")
+                return
+            if not extension_accepted(state_dir, hello):
+                await ws.close(CLOSE_DENIED, "denied")
+                return
+            state["ext"] = ws
+            try:
+                await ws.send(json.dumps({"type": "welcome"}))
+                async for raw in ws:
+                    try:
+                        msg = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(msg, dict):
+                        continue
+                    if msg.get("type") == "chat":
+                        inbox_put(state_dir, msg.get("text"), next(state["ids"]))
+                        continue
+                    fut = state["pending"].pop(msg.get("id"), None)
+                    if fut is not None and not fut.done():
+                        fut.set_result(msg)
+            finally:
+                if state["ext"] is ws:
+                    state["ext"] = None
+            return
+
+        if role == "agent":
+            # Browsers always send Origin; a web page must never act as an agent.
+            if origin or not hmac.compare_digest(
+                str(hello.get("token", "")), agent_token
+            ):
+                await ws.close(CLOSE_DENIED, "denied")
+                return
+            try:
+                req = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+            except Exception:
+                await ws.close(4000, "no request")
+                return
+            ext = state["ext"]
+            if req.get("cmd") == "bridge-status":
+                await ws.send(
+                    json.dumps(
+                        {
+                            "ok": True,
+                            "extension_connected": ext is not None,
+                            "paired": (state_dir / "ext.token.sha256").exists(),
+                            "pairing_window_open": pairing_open(state_dir),
+                        }
+                    )
+                )
+                return
+            if req.get("cmd") == "inbox":
+                msgs = inbox_take(
+                    state_dir, req.get("agent"), req.get("take_default") is True
+                )
+                await ws.send(json.dumps({"ok": True, "messages": msgs}))
+                return
+            if req.get("cmd") == "reply":
+                text = str(req.get("text") or "").strip()[:CHAT_MAX]
+                if ext is None or not text:
+                    err = (
+                        "nothing to send"
+                        if ext is not None
+                        else "extension is not connected to the bridge"
+                    )
+                    await ws.send(json.dumps({"ok": False, "error": err}))
+                    return
+                await ext.send(
+                    json.dumps(
+                        {
+                            "type": "chat-reply",
+                            "agent": str(req.get("agent", "agent"))[:60],
+                            "text": text,
+                        }
+                    )
+                )
+                await ws.send(json.dumps({"ok": True, "sent": len(text)}))
+                return
+            if ext is None:
+                await ws.send(
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "error": "extension is not connected to the bridge",
+                        }
+                    )
+                )
+                return
+            rid = next(state["ids"])
+            fut = asyncio.get_running_loop().create_future()
+            state["pending"][rid] = fut
+            try:
+                await ext.send(
+                    json.dumps(
+                        {
+                            "id": rid,
+                            "cmd": req.get("cmd"),
+                            "args": req.get("args") or {},
+                            "agent": str(req.get("agent", "unknown"))[:60],
+                            "allowWrite": req.get("allowWrite") is True,
+                        }
+                    )
+                )
+                reply = await asyncio.wait_for(
+                    fut, timeout=float(req.get("timeout", 60))
+                )
+                reply.pop("id", None)
+            except TimeoutError:
+                reply = {"ok": False, "error": "timeout waiting for the extension"}
+            except Exception as e:
+                reply = {"ok": False, "error": "bridge: %s" % type(e).__name__}
+            finally:
+                state["pending"].pop(rid, None)
+            await ws.send(json.dumps(reply))
+            return
+
+        await ws.close(CLOSE_DENIED, "denied")
+
+    return handler
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dir", default="~/.scitex/browser/bridge")
+    ap.add_argument("--port", type=int, default=9344)
+    a = ap.parse_args()
+    d = pathlib.Path(a.dir).expanduser()
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    agent_token = read_or_create_token(d / "agent.token")
+    # Loopback only, by construction: never 0.0.0.0, never a LAN address.
+    async with serve(
+        make_handler(d, agent_token), "127.0.0.1", a.port, max_size=MAX_SIZE
+    ):
+        _write_private(d / "bridge.pid", str(os.getpid()))
+        await asyncio.Future()
+
+
+def run():
+    asyncio.run(main())
+
+
+if __name__ == "__main__":
+    run()

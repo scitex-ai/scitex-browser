@@ -50,6 +50,7 @@ rule and empirical verification table.
 
 * [01_installation](01_installation.md) — pip install + `playwright install`
 * [02_quick-start](02_quick-start.md) — Minimal save-as-pdf / session / visuals
+* [04_cli-reference](04_cli-reference.md) — `scitex-browser-bridge` actions and flags
 * [03_python-api](03_python-api.md) — Public symbols grouped by sub-package
 * [10_session-lifecycle](10_session-lifecycle.md) — Fresh and shared sessions, authenticated Windows Chrome from WSL, fixtures
 
@@ -60,6 +61,7 @@ rule and empirical verification table.
 * [13_interaction](13_interaction.md) — Resilient click/fill, popup handling
 * [14_auth-stealth-remote](14_auth-stealth-remote.md) — OAuth, stealth, ZenRows, CAPTCHA
 * [15_flows-dedicated-profile](15_flows-dedicated-profile.md) — Dedicated-profile launcher; GitHub fine-grained token flow (value to a callback only)
+* [16_bridge](16_bridge.md) — `scitex-browser-bridge`: agents operate the operator's own Chrome, tab group "SciTeX Agents" only, with approvals in a side panel
 
 
 ## Environment

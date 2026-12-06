@@ -1,0 +1,283 @@
+"""The agent-side command, run as a real process. No doubles.
+
+The SSH transport is exercised against a host name that cannot resolve
+(RFC 2606 ``.invalid``), which makes ``ssh`` fail with its transport exit
+code 255: the same failure as a dropped connection.
+"""
+
+import asyncio
+import json
+import os
+import pathlib
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+import pytest
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+
+from scitex_browser.bridge import _cli as cli
+from scitex_browser.bridge import _server as bridge
+
+SRC = pathlib.Path(cli.__file__).resolve().parents[2]
+needs_ssh = pytest.mark.skipif(shutil.which("ssh") is None, reason="no ssh client")
+
+
+def _run(home, args, agent="tester", agents="tester", host="bridge-host.invalid"):
+    """Run the CLI with HOME pointed at a scratch directory."""
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(home),
+        "PYTHONPATH": str(SRC),
+        "SCITEX_CARDS_AGENT_ID": agent,
+        "SCITEX_BROWSER_BRIDGE_AGENTS": agents,
+        "SCITEX_BROWSER_BRIDGE_SSH_HOST": host,
+    }
+    proc = subprocess.run(
+        [sys.executable, "-m", "scitex_browser.bridge._cli", *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    log = home / ".scitex" / "browser" / "bridge" / "audit.jsonl"
+    lines = log.read_text().splitlines() if log.exists() else []
+    return proc, [json.loads(line) for line in lines]
+
+
+def test_main_refuses_agent_not_named_in_config(tmp_path):
+    # Arrange
+    args = ["list"]
+    # Act
+    proc, audit = _run(tmp_path, args, agent="stranger", agents="tester")
+    # Assert
+    assert proc.returncode == 1 and "denied: agent 'stranger'" in proc.stderr
+
+
+def test_main_refuses_when_no_agent_is_configured(tmp_path):
+    # Arrange
+    args = ["list"]
+    # Act
+    proc, audit = _run(tmp_path, args, agent="tester", agents="")
+    # Assert
+    assert proc.returncode == 1 and "denied: agent" in proc.stderr
+
+
+def test_main_requires_a_configured_host(tmp_path):
+    # Arrange
+    args = ["list"]
+    # Act
+    proc, audit = _run(tmp_path, args, host="")
+    # Assert
+    assert proc.returncode == 1 and "not configured" in proc.stderr
+
+
+@pytest.mark.parametrize("args", [["click", "#go"], ["fill", "#q", "typed-value-123"]])
+def test_main_refuses_writes_without_the_flag(tmp_path, args):
+    # Arrange
+    argv = args
+    # Act
+    proc, audit = _run(tmp_path, argv)
+    # Assert
+    assert proc.returncode == 1 and "needs --allow-write" in proc.stderr
+
+
+def test_main_has_no_command_to_start_a_grant_or_pair(tmp_path):
+    # Arrange
+    forbidden = ["grant", "grant-start", "pair", "pause", "resume", "chat"]
+    # Act
+    codes = [_run(tmp_path, [word])[0].returncode for word in forbidden]
+    # Assert
+    assert codes == [2] * len(forbidden)  # argparse: not a known action
+
+
+def test_audit_records_length_never_the_typed_value(tmp_path):
+    # Arrange
+    args = ["fill", "#q", "typed-value-123"]
+    # Act
+    proc, audit = _run(tmp_path, args)
+    # Assert
+    raw = json.dumps(audit)
+    assert audit[-1]["value_len"] == 15 and "typed-value-123" not in raw
+
+
+def test_audit_file_is_private(tmp_path):
+    # Arrange
+    log = tmp_path / ".scitex" / "browser" / "bridge" / "audit.jsonl"
+    # Act
+    _run(tmp_path, ["click", "#go"])
+    # Assert
+    assert log.stat().st_mode & 0o777 == 0o600
+
+
+@needs_ssh
+@pytest.mark.parametrize("action", ["status", "list", "snapshot", "inbox"])
+def test_call_retries_a_dropped_connection_for_harmless_actions(tmp_path, action):
+    # Arrange
+    args = [action]
+    # Act
+    proc, audit = _run(tmp_path, args)
+    # Assert
+    assert audit[-1].get("retried") is True and "ssh rc=255" in proc.stderr
+
+
+@needs_ssh
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["open", "https://example.com/"],
+        ["--allow-write", "click", "#go"],
+        ["--allow-write", "fill", "#q", "v"],
+        ["reply", "hello"],
+    ],
+)
+def test_call_never_repeats_an_action_that_acts_or_prompts(tmp_path, args):
+    # Arrange
+    argv = args
+    # Act
+    proc, audit = _run(tmp_path, argv)
+    # Assert
+    assert "retried" not in audit[-1] and "ssh rc=255" in proc.stderr
+
+
+def test_unseen_hands_out_each_message_once(tmp_path):
+    # Arrange
+    seen = tmp_path / "state" / "inbox.seen.tester"
+    batch = [{"id": "1-1", "text": "a"}, {"id": "2-2", "text": "b"}]
+    # Act
+    first = cli.unseen(batch, seen)
+    second = cli.unseen(batch + [{"id": "3-3", "text": "c"}], seen)
+    # Assert
+    assert ([m["id"] for m in first], [m["id"] for m in second]) == (
+        ["1-1", "2-2"],
+        ["3-3"],
+    )
+
+
+def test_load_config_names_no_host_and_no_agent_by_default():
+    # Arrange
+    source = pathlib.Path(cli.__file__).read_text()
+    # Act
+    hard_coded = [
+        w for w in ("laptop-01", "compute-0", "ALLOWED_AGENTS") if w in source
+    ]
+    # Assert
+    assert hard_coded == []
+
+
+# ------------------------------------------- dropped connection, real relay
+class _LocalTransport:
+    """Runs the client source on this machine instead of over SSH.
+
+    With ``drop_first`` the first round trip really runs, and then its output
+    is thrown away and exit code 255 is reported: what the caller sees when
+    the SSH connection dies after the request was delivered.
+    """
+
+    def __init__(self, drop_first):
+        self.drop_first = drop_first
+        self.sources = []
+
+    def __call__(self, argv, input=None, capture_output=True, timeout=None):
+        self.sources.append(input.decode())
+        proc = subprocess.run(
+            [sys.executable, "-"], input=input, capture_output=True, timeout=timeout
+        )
+        if self.drop_first and len(self.sources) == 1:
+            return subprocess.CompletedProcess(argv, 255, b"", b"Broken pipe")
+        return proc
+
+
+async def _relay_with_extension(tmp_path):
+    """A real relay on loopback with one paired extension connection."""
+    token = "agent-token-for-tests-0123456789abcdef"
+    (tmp_path / "agent.token").write_text(token)
+    (tmp_path / "pair-until").write_text(str(time.time() + 60))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = await serve(bridge.make_handler(tmp_path, token), "127.0.0.1", port)
+    ext = await connect(
+        "ws://127.0.0.1:%d/" % port,
+        origin="chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+        proxy=None,
+    )
+    await ext.send(json.dumps({"role": "extension", "token": "a" * 64, "pair": True}))
+    await ext.recv()  # welcome
+    cfg = {"ssh_host": "unused", "dir": str(tmp_path), "port": port}
+    return server, ext, cfg
+
+
+async def _frames(ext, seconds=1.0):
+    """Everything the extension receives within ``seconds``."""
+    got = []
+    try:
+        while True:
+            got.append(json.loads(await asyncio.wait_for(ext.recv(), timeout=seconds)))
+    except asyncio.TimeoutError:
+        return got
+
+
+async def test_call_collects_parked_answer_and_sends_the_action_once(tmp_path):
+    # Arrange
+    server, ext, cfg = await _relay_with_extension(tmp_path)
+    transport = _LocalTransport(drop_first=True)
+    req = {"cmd": "reply", "agent": "kkj", "text": "once only"}
+    # Act
+    reply = await asyncio.to_thread(
+        cli.call, cfg, "reply", req, 5, transport, lambda _s: None
+    )
+    frames = await _frames(ext)
+    await ext.close()
+    server.close()
+    # Assert
+    assert (reply.get("ok"), reply.get("collected"), len(frames)) == (True, True, 1)
+
+
+async def test_call_parks_the_answer_privately_and_without_page_text(tmp_path):
+    # Arrange
+    server, ext, cfg = await _relay_with_extension(tmp_path)
+    transport = _LocalTransport(drop_first=False)
+    req = {"cmd": "reply", "agent": "kkj", "text": "hello"}
+    # Act
+    reply = await asyncio.to_thread(
+        cli.call, cfg, "reply", req, 5, transport, lambda _s: None
+    )
+    await ext.close()
+    server.close()
+    # Assert
+    parked = list((tmp_path / "results").glob("*.json"))
+    modes = [f.stat().st_mode & 0o777 for f in parked]
+    assert (reply.get("ok"), "collected" in reply, modes) == (True, False, [0o600])
+
+
+async def test_call_resends_a_harmless_action_and_parks_nothing(tmp_path):
+    # Arrange
+    server, ext, cfg = await _relay_with_extension(tmp_path)
+    transport = _LocalTransport(drop_first=True)
+    req = {"cmd": "bridge-status"}
+    # Act
+    reply = await asyncio.to_thread(
+        cli.call, cfg, "status", req, 5, transport, lambda _s: None
+    )
+    await ext.close()
+    server.close()
+    # Assert
+    parked = (tmp_path / "results").exists()
+    assert (reply.get("ok"), reply.get("retried"), parked) == (True, True, False)
+
+
+# ------------------------------------------------ the extension the CLI ships
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_guard_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "guard.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
