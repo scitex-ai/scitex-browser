@@ -49,6 +49,7 @@ PROVENANCE = "operator via browser chat"
 ROUTE = re.compile(
     r"^\s*(?:\[([A-Za-z0-9_-]{1,40})\]|@([A-Za-z0-9_-]{1,40}))[\s:：,、]*"
 )
+VERSION = re.compile(r"^\d+(\.\d+){1,3}$")
 HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 UNLOCKS_KEEP = 8
 CLOSE_DENIED = 4001
@@ -189,6 +190,7 @@ def make_handler(state_dir, agent_token, state=None):
     state = state if state is not None else {}
     state.setdefault("ext", None)
     state.setdefault("unlocks", [])
+    state.setdefault("version", "")
     state.setdefault("pending", {})
     state.setdefault("ids", itertools.count(1))
 
@@ -213,6 +215,8 @@ def make_handler(state_dir, agent_token, state=None):
                 await ws.close(CLOSE_DENIED, "denied")
                 return
             state["ext"] = ws
+            told = hello.get("version")
+            state["version"] = told if isinstance(told, str) and VERSION.match(told) else ""
             try:
                 await ws.send(json.dumps({"type": "welcome"}))
                 async for raw in ws:
@@ -244,6 +248,7 @@ def make_handler(state_dir, agent_token, state=None):
                 if state["ext"] is ws:
                     state["ext"] = None
                     state["unlocks"] = []
+                    state["version"] = ""
             return
 
         if role == "agent":
@@ -265,6 +270,7 @@ def make_handler(state_dir, agent_token, state=None):
                         {
                             "ok": True,
                             "extension_connected": ext is not None,
+                            "extension_version": state["version"],
                             "paired": (state_dir / "ext.token.sha256").exists(),
                             "pairing_window_open": pairing_open(state_dir),
                             "unlocked": active_unlocks(state["unlocks"]),

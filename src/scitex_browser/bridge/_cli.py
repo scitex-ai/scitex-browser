@@ -16,6 +16,8 @@ everything from the side panel.
   scitex-browser-bridge wait [SELECTOR]     wait for load, or for an element
   scitex-browser-bridge --allow-write click SELECTOR
   scitex-browser-bridge --allow-write fill SELECTOR VALUE
+  scitex-browser-bridge --allow-write reload-extension
+                                            ask the owner to load the staged extension again
   scitex-browser-bridge inbox               operator messages typed in the side panel
   scitex-browser-bridge reply TEXT          answer, shown in his side panel
   scitex-browser-bridge setup [--stage-windows]
@@ -32,6 +34,14 @@ Password, one-time-code and card fields are never read or written. An answer
 with signInRequired means the site signed him out: stop, he signs in himself.
 The extension never creates, moves, groups or closes tabs. There is no
 screenshot command.
+
+`reload-extension` asks the extension to load itself again from its folder
+(after `setup --stage-windows` staged a new version). It ALWAYS puts a yes/no
+line in the owner's side panel; nothing answers it for him, and with no answer
+in 120 s nothing happens. On yes the extension restarts, connects again with
+the same pairing, and the command prints the version before and the version
+now running. `status` prints `extension_version`. His side panel closes on
+the restart; he opens it again with the toolbar icon.
 
 A refusal such as "denied: mail/account console \u2014 the owner can allow it for
 30 min from the side panel" means exactly that: ask him, in your reply, to
@@ -78,7 +88,11 @@ _out = slogging.getPlainConsole(__name__).emit
 
 HERE = pathlib.Path(__file__).resolve().parent
 LOCAL = pathlib.Path("~/.scitex/browser/bridge").expanduser()
-WRITE_ACTIONS = {"click", "fill"}
+RELOAD = "reload-extension"
+# Actions that need --allow-write; each can raise the owner's yes/no question.
+WRITE_ACTIONS = {"click", "fill", RELOAD}
+RELOAD_TRIES = 12
+RELOAD_WAIT = 3.0
 # After a lost SSH connection only these are sent again: none of them changes
 # anything or raises a prompt, so running one twice is harmless. Every other
 # action is sent once and its parked answer is collected (see call()).
@@ -263,6 +277,22 @@ def waiting_notice(action, emit, after=NOTICE_AFTER):
     return timer
 
 
+def version_after_reload(cfg, timeout, ask=None, sleep=time.sleep):
+    """The version the extension reports once it has connected again.
+
+    After `reload-extension` the extension restarts and dials the bridge
+    again by itself. Returns "" when it has not come back within
+    RELOAD_TRIES * RELOAD_WAIT seconds.
+    """
+    ask = ask or call
+    for _ in range(RELOAD_TRIES):
+        sleep(RELOAD_WAIT)
+        st = ask(cfg, "status", {"cmd": "bridge-status"}, timeout)
+        if st.get("ok") and st.get("extension_connected") and st.get("extension_version"):
+            return st["extension_version"]
+    return ""
+
+
 def ssh_argv(host):
     return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host]
 
@@ -410,6 +440,7 @@ def main(argv=None):
             "fill",
             "inbox",
             "reply",
+            RELOAD,
         ],
     )
     p.add_argument("args", nargs="*")
@@ -486,6 +517,12 @@ def main(argv=None):
         finally:
             if notice is not None:
                 notice.cancel()
+        if a.action == RELOAD and res.get("ok") and res.get("reloading"):
+            res["version_before"] = res.pop("version", "")
+            now = version_after_reload(cfg, 20)
+            res["version_now"] = now or "(not connected again yet; run status)"
+            log["version_before"] = res["version_before"]
+            log["version_now"] = now
         if a.action == "inbox" and res.get("ok"):
             res["messages"] = unseen(
                 res.get("messages") or [], LOCAL / ("inbox.seen." + agent)

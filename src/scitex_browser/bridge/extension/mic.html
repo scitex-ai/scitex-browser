@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>SciTeX Agents - マイクの許可</title>
+<style>
+  body { margin: 40px auto; max-width: 560px; padding: 0 20px; color: #1a2a40; background: #ffffff; font: 15px/1.7 Arial, "Liberation Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans CJK JP", sans-serif; }
+  h1 { font-size: 18px; }
+  button { font: inherit; color: #ffffff; background: #1a2a40; border: 0; border-radius: 8px; padding: 8px 18px; cursor: pointer; }
+  #result { margin-top: 16px; font-weight: 600; }
+  @media (prefers-color-scheme: dark) { body { color: #f3f6fa; background: #0f1826; } button { color: #0f1826; background: #d4a87a; } }
+</style>
+</head>
+<body>
+  <h1>SciTeX Agents - 音声入力のマイクを許可する</h1>
+  <p>サイドパネルの音声入力は、Chrome の音声認識を使います。音声は Chrome から Google のサーバーに送られて文字になります。ブリッジやエージェントに音声は届きません。文字は入力欄に入るだけで、送信はご自身で行います。</p>
+  <p>下のボタンを押すと、Chrome がマイクを使ってよいかを尋ねます。「許可」を選んでください。この画面では録音しません。</p>
+  <button id="allow">マイクを許可する</button>
+  <div id="result"></div>
+  <script type="module" src="mic.js"></script>
+</body>
+</html>

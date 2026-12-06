@@ -29,6 +29,27 @@ versions follow [Semantic Versioning](https://semver.org/).
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
+- Bridge (extension 0.4.2): the chat input is about four lines high, grows
+  with the text up to 40% of the panel height and then scrolls. Enter still
+  sends and Shift+Enter breaks the line; an Enter that confirms a Japanese
+  conversion never sends. New 「音声」 button: Japanese voice input through
+  Chrome's speech recognition. Chrome sends the microphone audio to Google's
+  speech service; no audio goes through the bridge or reaches an agent. The
+  recognized text is put into the input box and is never sent automatically.
+  No new permission in the manifest; `mic.html` is a page he opens once to
+  allow the microphone when the side panel cannot show Chrome's question.
+- Bridge (extension 0.4.2): the side panel is shown on tabs in the agent
+  group only; on any other tab it is hidden, and the toolbar icon (or a click
+  on the pending-question notification) takes the owner to the group tab he
+  used last with the panel. With no agent group the panel stays available
+  everywhere for setup. The status line has its own row under the title, so
+  「接続中」 is no longer cut short.
+- Bridge (extension 0.4.2): new command `--allow-write reload-extension`.
+  It asks the extension to load itself again from its folder
+  (`chrome.runtime.reload()`). It always raises the owner's yes/no question
+  in the side panel and nothing answers it for him (no skip, timer or unlock
+  window); it is audited. Pairing is kept. `status` now prints
+  `extension_version`, and the command prints the version before and after.
 - Bridge (extension 0.4.1): the side panel's header shows the version of the
   loaded extension, `SciTeX Agents (v0.4.1)`, read from its manifest. The
   desktop notification for a pending question now has a fixed body

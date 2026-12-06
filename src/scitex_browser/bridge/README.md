@@ -144,6 +144,111 @@ What that means:
 The header reads `SciTeX Agents (vN.N.N)`: the version of the extension that
 is loaded, read from its manifest.
 
+The input box is about four lines high, grows with the text up to 40% of the
+panel and then scrolls. Enter sends, Shift+Enter breaks the line, and an Enter
+that confirms a Japanese conversion never sends.
+
+### Where the panel shows
+
+The side panel belongs to the tabs in the agent group. On a tab outside the
+group there is no panel: `panelscope.js` switches it on, tab by tab, for the
+group's tabs and off for every other tab (`chrome.sidePanel.setOptions` with
+`tabId`), each time a tab is activated, created, attached or closed, changes
+group, a group is created, renamed or removed, and when the worker starts.
+While no agent group exists the panel is available on every tab, so setup and
+pairing stay reachable. This decides display only; what agents may touch is
+still decided by `authorize()`, unchanged.
+
+What Chrome does and does not allow here:
+
+- Switching to a tab where the panel is switched off hides it. Switching back
+  to a group tab where it was open shows it again by itself (Chrome's
+  documented behaviour for a per-tab panel).
+- An extension cannot open the side panel on its own; Chrome requires his
+  click. So on a group tab where it was not opened yet, and after the
+  extension is reloaded, he clicks the toolbar icon once.
+- The toolbar icon works from any tab. On a group tab it opens the panel. On
+  any other tab it takes him to the group tab he used last and opens the
+  panel there. With no agent group it opens the setup panel where he is.
+- A pending yes/no question still reaches him on an outside tab: the red
+  badge 「確認」 and the desktop notification are unchanged, and clicking the
+  notification or the toolbar icon takes him to the group tab with the panel.
+
+Only his click on the toolbar icon or on that notification activates a tab or
+focuses a window (`bring()` in `attention.js`). No agent command, relay
+message or page reaches it; the test ban on tab activation and
+`chrome.windows` is lifted for that one function only.
+
+### Reloading the extension (`reload-extension`)
+
+`scitex-browser-bridge --allow-write reload-extension` asks the extension to
+load itself again from its folder (`chrome.runtime.reload()`), so a version
+staged with `setup --stage-windows` starts running. Chrome does not let an
+extension script a `chrome://extensions` tab, so putting that tab in the agent
+group does not help; this command is the supported way.
+
+Loading new extension code is the owner's decision, every time:
+
+- It ALWAYS raises the yes/no question in the panel, with the badge and the
+  notification: 「アドインを再読み込みして更新しますか？（現在 v0.4.2）」.
+- Nothing answers it for him: not "この会話では確認しない", not the timer,
+  not an unlock window. It is not a page command and never passes
+  `authorize()`. No answer in 120 s, or いいえ, means nothing happens.
+- It needs `--allow-write`, is refused while paused, and is written to the
+  audit log like every command.
+
+After his はい the extension restarts and connects again by itself. Pairing is
+kept (the pairing secret is in `chrome.storage.local`, which a reload does not
+clear); he does not pair again. What is in `chrome.storage.session` is cleared
+by the reload: the chat shown in the panel and any 30-minute unlock end. The
+side panel closes on the restart and Chrome will not reopen it by itself; he
+clicks the toolbar icon. The CLI prints `version_before` and, once the
+extension is connected again, `version_now`; `status` prints
+`extension_version`.
+
+Not verified in a real Chrome; to check on the owner's machine: (1) on a tab
+outside the group the panel disappears, and it comes back on a group tab
+where it was open; (2) the toolbar icon on an outside tab moves him to the
+group tab and the panel is open there (Chrome may refuse to open a panel for
+a tab that is not in front; then one more click on the icon is needed);
+(3) clicking the notification does the same; (4) the panel on several group
+tabs shows the same chat; (5) after `reload-extension` and はい the worker
+reconnects without pairing and `status` shows the new version; (6) the
+status line under the title is shown in full at his panel width.
+
+### Voice input
+
+The 「音声」 button beside the input dictates Japanese into the box.
+
+- **Where the audio goes.** It uses Chrome's built-in speech recognition
+  (`webkitSpeechRecognition`). Chrome sends the microphone audio to Google's
+  speech service and returns text. The extension never holds the audio; no
+  audio goes through the bridge or reaches an agent. The first press of a
+  panel session says this and does nothing else; the second press starts.
+- **It never sends.** The recognized text is put at the cursor for him to
+  read and correct. Sending is still Enter or the send button. `voice.js` has
+  no access to the service worker.
+- **When the microphone is on.** From his press until the next press, a sent
+  message, or the panel being hidden.
+- **Permission.** Nothing is added to the manifest. Chrome asks for the
+  microphone for this extension the first time. A side panel cannot always
+  show that question; if the button answers 「マイクが許可されていません」, the
+  link 「マイクの許可を設定する」 under the input opens `mic.html` in a tab,
+  where one press on 「マイクを許可する」 lets Chrome ask (the stream is stopped
+  at once; nothing is recorded there). The tab is opened by his click on an
+  ordinary link, not by extension code.
+- **If it cannot start**, the line under the input says why (no recognizer in
+  this browser, no microphone, not allowed, the Google service unreachable,
+  nothing heard).
+
+Not verified in a real Chrome (no browser where this was written); to check
+on the owner's machine: (1) the button starts recognition in the side panel
+and Japanese text appears in the box; (2) whether Chrome shows the microphone
+question in the side panel, or the `mic.html` link is needed; (3) that the
+link opens a tab and the permission then holds for the side panel; (4) that
+recognition stops when the panel is closed; (5) that the box grows to about
+40% of the panel and then scrolls.
+
 Chat only: his messages on the right, agent replies on the left with the
 agent's name, a text box and a send button. One status line and a pause
 button in the header. The 「…」 menu holds: new conversation, the optional
@@ -245,6 +350,7 @@ scitex-browser-bridge status | list | snapshot | wait SELECTOR
 scitex-browser-bridge open URL
 scitex-browser-bridge --allow-write click SELECTOR
 scitex-browser-bridge --allow-write fill SELECTOR VALUE
+scitex-browser-bridge --allow-write reload-extension
 scitex-browser-bridge inbox
 scitex-browser-bridge reply TEXT
 ```

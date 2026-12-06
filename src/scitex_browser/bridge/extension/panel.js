@@ -2,6 +2,8 @@
 // here is written with textContent; nothing from a web page is ever inserted
 // as HTML. The input box is the only source of operator -> agent messages.
 import { BROAD_ORIGIN, panelTitle } from "./guard.js";
+import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
+import { VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (m) => chrome.runtime.sendMessage(m).catch(() => null);
@@ -202,12 +204,69 @@ for (const b of document.querySelectorAll("[data-timer]")) {
   b.addEventListener("click", () => send({ type: "timer", choice: b.dataset.timer }).then(render));
 }
 
+// The box starts about four lines high and grows with what he writes, up to
+// the height set in the stylesheet (40% of the panel); past that it scrolls.
+function fit() {
+  const box = $("chatText");
+  box.style.height = "auto";
+  box.style.height = box.scrollHeight + "px";
+}
+
+// Voice input (voice.js): his words go into the box for him to read. It is
+// never sent from here: sending stays Enter or the send button, his own.
+let voiceTold = false;
+const dictation = createDictation({
+  Recognition: globalThis.webkitSpeechRecognition || globalThis.SpeechRecognition,
+  lang: VOICE_LANG,
+  onFinal: (heard) => {
+    const box = $("chatText");
+    const r = insertAt(box.value, box.selectionStart, box.selectionEnd, heard, COMPOSER_MAX);
+    box.value = r.value;
+    box.setSelectionRange(r.caret, r.caret);
+    fit();
+  },
+  onInterim: (hearing) => {
+    $("chatMsg").textContent = hearing ? "聞き取り中: " + hearing
+      : dictation.active() ? "聞いています。もう一度「音声」を押すと止まります（送信はしません）。" : "";
+  },
+  onState: (on) => {
+    $("voice").classList.toggle("on", on);
+    $("voice").setAttribute("aria-pressed", on ? "true" : "false");
+    $("voice").textContent = on ? "停止" : "音声";
+  },
+  onError: (code) => {
+    const e = voiceError(code);
+    if (e.text) $("chatMsg").textContent = e.text;
+    $("micSetup").hidden = !e.setup;
+  },
+});
+$("voice").title = VOICE_TITLE;
+$("voice").addEventListener("click", () => {
+  if (dictation.active()) {
+    dictation.stop();
+    return;
+  }
+  $("micSetup").hidden = true;
+  if (!voiceTold) {
+    // First press: say where the audio goes. The second press starts.
+    voiceTold = true;
+    $("chatMsg").textContent = VOICE_NOTICE;
+    return;
+  }
+  if (dictation.start()) $("chatMsg").textContent = "聞いています。もう一度「音声」を押すと止まります（送信はしません）。";
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) dictation.stop();
+});
+
 async function sendChat() {
+  dictation.stop();
   const text = $("chatText").value;
   if (!text.trim()) return;
   const r = await send({ type: "chat-send", text });
   if (r && r.ok) {
     $("chatText").value = "";
+    fit();
     $("chatMsg").textContent = "";
   } else {
     $("chatMsg").textContent = "送れませんでした（" + ((r && r.error) || "no reply") + "）";
@@ -215,11 +274,13 @@ async function sendChat() {
   render();
 }
 $("chatSend").addEventListener("click", sendChat);
+$("chatText").addEventListener("input", fit);
+// Enter sends, Shift+Enter breaks the line; an Enter that confirms a Japanese
+// conversion never sends (sendsOnEnter in composer.js).
 $("chatText").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-    e.preventDefault();
-    sendChat();
-  }
+  if (!sendsOnEnter(e)) return;
+  e.preventDefault();
+  sendChat();
 });
 
 render();

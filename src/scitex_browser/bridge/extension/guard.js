@@ -346,3 +346,48 @@ export function auditRecord(cmd, args, result, url, agent) {
   if (result && !result.ok) rec.error = String(result.error || "").slice(0, 200);
   return rec;
 }
+
+// ------------------------------------------------------- where the panel shows
+// The side panel is shown on tabs in the agent group only (panelscope.js).
+// While no agent group exists it is shown everywhere, so setup stays reachable.
+// This decides display only; authorize() above decides what agents may touch.
+export function panelBelongs(tab, pinnedGroupId) {
+  if (!tab || !Number.isInteger(tab.id)) return false;
+  if (!Number.isInteger(pinnedGroupId) || pinnedGroupId < 0) return true;
+  return Number.isInteger(tab.groupId) && tab.groupId === pinnedGroupId;
+}
+
+// The group tab the owner is taken to when he clicks the toolbar icon, or a
+// pending-question notification, from a tab outside the group: the one he
+// used last. null when there is no agent group or it is empty.
+export function groupTarget(tabs, pinnedGroupId) {
+  if (!Number.isInteger(pinnedGroupId) || pinnedGroupId < 0) return null;
+  let best = null;
+  for (const t of Array.isArray(tabs) ? tabs : []) {
+    if (!t || !Number.isInteger(t.id) || t.groupId !== pinnedGroupId) continue;
+    if (!best || (Number(t.lastAccessed) || 0) > (Number(best.lastAccessed) || 0)) best = t;
+  }
+  return best;
+}
+
+// --------------------------------------------------- reloading the extension
+// An agent may ASK for the unpacked extension to be loaded again from its
+// folder (after `setup --stage-windows` put a new version there). Loading new
+// extension code is the owner's decision: the command always raises the
+// yes/no question, every time. No "not in this conversation", no timer and no
+// unlock answers it for him; it is not in READ_COMMANDS or WRITE_COMMANDS and
+// never passes through authorize().
+export const RELOAD_COMMAND = "reload-extension";
+
+export function reloadDecision({ allowWrite, paused, expired }) {
+  if (paused !== false) return deny("paused by the operator");
+  if (expired !== false) return deny("the operator's timer has run out");
+  if (allowWrite !== true) return deny(RELOAD_COMMAND + " needs the per-run write permission (--allow-write)");
+  return { ok: true, ask: true };
+}
+
+export function reloadQuestion(agent, version) {
+  const v = typeof version === "string" && /^\d+(\.\d+){1,3}$/.test(version) ? "v" + version : "不明";
+  return String(agent || "agent").slice(0, 60) + ": アドインを再読み込みして更新しますか？（現在 " + v + "）\n" +
+    "フォルダーにある新しいプログラムに入れ替わります。「はい」を押すまで何も変わりません。押すとこのパネルは一度閉じます。";
+}
