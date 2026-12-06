@@ -261,7 +261,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.8");
+  assert.equal(m.version, "0.4.9");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -397,6 +397,153 @@ test("FLOOR B: ordinary fields are not secret", () => {
   ]) {
     assert.equal(sensitiveField(f), "", JSON.stringify(f));
   }
+});
+
+test("FLOOR B: a user-name field is a credential wherever there is something to sign in to", () => {
+  const github = { type: "text", autocomplete: "", name: "mkto_github_profile", id: "mkto_github_profile", label: "GitHub username", placeholder: "" };
+  const free = { passwordInputs: 0, loginUrl: false };
+  // the real case: a public contact form with no password input and no sign-in address
+  assert.equal(sensitiveField({ ...github, ...free }), "");
+  for (const f of [{ name: "username" }, { name: "user_id" }, { id: "userName" }, { name: "f1", label: "ログイン名" }, { name: "login" }, { type: "TEXT", name: "username" }]) {
+    assert.equal(sensitiveField({ type: "text", ...f, ...free }), "", JSON.stringify(f));
+  }
+  // beside a password box - visible or display:none, the page counts both - it stays secret
+  for (const passwordInputs of [1, 2, 50]) assert.notEqual(sensitiveField({ ...github, ...free, passwordInputs }), "", String(passwordInputs));
+  // on a sign-in address it stays secret, password box or not
+  assert.notEqual(sensitiveField({ ...github, ...free, loginUrl: true }), "");
+  // facts the page did not report, or reported oddly: secret
+  for (const odd of [{}, { passwordInputs: 0 }, { loginUrl: false }, { passwordInputs: "0", loginUrl: false }, { passwordInputs: null, loginUrl: false },
+    { passwordInputs: 0, loginUrl: "false" }, { passwordInputs: 0, loginUrl: 0 }, { passwordInputs: -0.5, loginUrl: false }, { passwordInputs: NaN, loginUrl: false }]) {
+    assert.notEqual(sensitiveField({ ...github, ...odd }), "", JSON.stringify(odd));
+  }
+  // only a text input
+  for (const type of ["password", "hidden", "file", "email", "tel", "number", "search", "url"]) {
+    assert.notEqual(sensitiveField({ ...github, ...free, type }), "", type);
+  }
+  // any credential autocomplete keeps it secret, also with no password box
+  for (const autocomplete of ["username", "current-password", "new-password", "one-time-code", "cc-number", "cc-name", "webauthn", "username webauthn", "section-a username"]) {
+    assert.notEqual(sensitiveField({ ...github, ...free, autocomplete }), "", autocomplete);
+  }
+  // account, member, card, code and password names stay secret on that same page
+  for (const f of [{ name: "memberId" }, { name: "member_no" }, { name: "accountNo" }, { name: "account_id" }, { name: "f", label: "会員番号" },
+    { name: "f", label: "お客様番号" }, { name: "f", label: "口座番号" }, { name: "f", label: "認証コード" }, { name: "f", label: "暗証番号" }, { name: "cardNumber" },
+    { name: "cvv" }, { name: "otp" }, { name: "token" }, { name: "pin" }, { name: "promo", label: "code" }, { name: "passwd" }, { name: "secret" }]) {
+    assert.notEqual(sensitiveField({ type: "text", ...f, ...free }), "", JSON.stringify(f));
+  }
+  // a user-name word together with one of those: secret
+  for (const f of [{ name: "username", label: "会員番号" }, { name: "login_token" }, { name: "user_id", placeholder: "認証コード" }, { name: "loginPin", label: "pin" },
+    { name: "username", id: "account_id" }, { name: "user_name_otp" }, { name: "login", label: "パスワード" }]) {
+    assert.notEqual(sensitiveField({ type: "text", ...f, ...free }), "", JSON.stringify(f));
+  }
+  // the two patterns are the whole of `ident`, and the user-name part is exactly this
+  assert.equal(FIELD_RULES.username, "login|user.?(id|name)|ログイン");
+  assert.equal(FIELD_RULES.ident, FIELD_RULES.username + "|" + FIELD_RULES.identOther);
+  for (const word of ["member", "account", "card", "cvv", "otp", "token", "pin", "code", "会員番号", "お客様番号", "口座", "認証", "暗証", "passw"]) {
+    assert.ok(FIELD_RULES.identOther.includes(word), word);
+    assert.equal(FIELD_RULES.username.includes(word), false, word);
+  }
+  assert.equal(sensitiveField.length, 1);
+});
+
+test("FLOOR B: the page applies that same rule, counting every password input, hidden ones too", async () => {
+  const page = await code("page.js");
+  // one line, the same in the snapshot and in the page action
+  const line = '  const plainUser = (type, ident) => type === "text" && passwordInputs === 0 && !loginUrl && new RegExp(rules.username, "i").test(ident) && !new RegExp(rules.identOther, "i").test(ident);';
+  assert.equal(page.split(line).length - 1, 2);
+  // every password input of the document, not only the shown ones
+  assert.equal([...page.matchAll(/const passwordInputs = document\.querySelectorAll\("input\[type=password\]"\)\.length;/g)].length, 2);
+  assert.equal([...page.matchAll(/const loginUrl = new RegExp\(rules\.loginHost, "i"\)\.test\(location\.hostname\) \|\| new RegExp\(rules\.loginPath, "i"\)\.test\(location\.pathname\);/g)].length, 2);
+  assert.equal(/passwordInputs = [^;]*(visible|shown)/.test(page), false);
+  // used after the type and autocomplete checks, and only to clear an `ident` match
+  assert.match(page, /if \(ac && new RegExp\(rules\.autocomplete, "i"\)\.test\(ac\)\) return true;\s*const ident = [^;]+;\s*return new RegExp\(rules\.ident, "i"\)\.test\(ident\) && !plainUser\(t, ident\);/);
+  assert.match(page, /const ident = \[f\.name, f\.id, f\.label, f\.placeholder\]\.join\(" "\);\s*const m = new RegExp\(rules\.ident, "i"\)\.exec\(ident\);\s*return m && !plainUser\(f\.type, ident\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
+  assert.equal([...page.matchAll(/plainUser\(/g)].length, 2);
+  // the page's line, run on the cases: the page's own facts decide
+  const run = (type, ident, passwordInputs, loginUrl) => new Function("rules", "passwordInputs", "loginUrl", "type", "ident",
+    line.trim() + " return plainUser(type, ident);")(FIELD_RULES, passwordInputs, loginUrl, type, ident);
+  const ident = "mkto_github_profile mkto_github_profile GitHub username ";
+  assert.equal(run("text", ident, 0, false), true);
+  assert.equal(run("text", ident, 1, false), false); // a password box, shown or display:none
+  assert.equal(run("text", ident, 0, true), false); // a sign-in address
+  assert.equal(run("email", ident, 0, false), false);
+  assert.equal(run("text", "memberNo  会員番号 ", 0, false), false);
+  assert.equal(run("text", "account_no  Account No ", 0, false), false);
+  assert.equal(run("text", "username  会員番号 ", 0, false), false);
+  assert.equal(run("text", "q  検索 ", 0, false), false); // not a user-name field: nothing to clear
+  // the page's sign-in address patterns are isLoginUrl's
+  const pageLogin = (url) => new RegExp(FIELD_RULES.loginHost, "i").test(new URL(url).hostname) || new RegExp(FIELD_RULES.loginPath, "i").test(new URL(url).pathname);
+  for (const u of ["https://www.example.com/login", "https://login.example.com/", "https://www.example.com/users/sign_in", "https://www.example.com/Login.aspx",
+    "https://sso2.example.com/x", "https://www.example.com/contact", "https://www.example.com/blog/login-tips", "https://www.example.com/", "https://www.example.com/form/github"]) {
+    assert.equal(pageLogin(u), isLoginUrl(u), u);
+  }
+  // and the worker reads what the page reports for the field it is about to fill
+  assert.match(page, /label: labelOf\(el\), placeholder: el\.getAttribute\("placeholder"\) \|\| "", passwordInputs, loginUrl,/);
+});
+
+// ---- The six cases the reviewer asked for, one test each. `GH` is the real field.
+const GH = { type: "text", autocomplete: "", name: "mkto_github_profile", id: "mkto_github_profile", label: "GitHub username", placeholder: "" };
+const GH_IDENT = [GH.name, GH.id, GH.label, GH.placeholder].join(" ");
+const PLAIN_USER_LINE = '  const plainUser = (type, ident) => type === "text" && passwordInputs === 0 && !loginUrl && new RegExp(rules.username, "i").test(ident) && !new RegExp(rules.identOther, "i").test(ident);';
+// The page's own rule line, run with the facts the page would have read.
+const pageSaysPlain = (type, ident, passwordInputs, loginUrl) => new Function("rules", "passwordInputs", "loginUrl", "type", "ident",
+  PLAIN_USER_LINE.trim() + " return plainUser(type, ident);")(FIELD_RULES, passwordInputs, loginUrl, type, ident);
+
+test("USERNAME 1: beside a visible password box the field is refused", async () => {
+  assert.notEqual(sensitiveField({ ...GH, passwordInputs: 1, loginUrl: false }), "");
+  assert.equal(pageSaysPlain("text", GH_IDENT, 1, false), false);
+  // and a page that shows a password box takes no fill at all, as before
+  assert.match(await code("page.js"), /if \(signIn\(\)\) return \{ ok: false, error: "sign-in page: the operator signs in himself" \};/);
+});
+
+test("USERNAME 2: beside a display:none password box the field is refused", async () => {
+  const page = await code("page.js");
+  // the count is of every password input in the document: no visibility filter on it
+  assert.equal([...page.matchAll(/const passwordInputs = document\.querySelectorAll\("input\[type=password\]"\)\.length;/g)].length, 2);
+  assert.equal(/passwordInputs = [^;]*(visible|shown|filter)/.test(page), false);
+  assert.equal(page.split(PLAIN_USER_LINE).length - 1, 2);
+  assert.equal(pageSaysPlain("text", GH_IDENT, 1, false), false);
+  assert.notEqual(sensitiveField({ ...GH, passwordInputs: 1, loginUrl: false }), "");
+});
+
+test("USERNAME 3: on a sign-in address the field is refused", () => {
+  assert.notEqual(sensitiveField({ ...GH, passwordInputs: 0, loginUrl: true }), "");
+  assert.equal(pageSaysPlain("text", GH_IDENT, 0, true), false);
+  for (const u of ["https://www.example.com/login", "https://login.example.com/form", "https://www.example.com/users/sign_in"]) {
+    const here = new URL(u);
+    assert.equal(new RegExp(FIELD_RULES.loginHost, "i").test(here.hostname) || new RegExp(FIELD_RULES.loginPath, "i").test(here.pathname), true, u);
+    assert.equal(isLoginUrl(u), true, u);
+  }
+});
+
+test("USERNAME 4: a member or account number on a no-password page is refused and [HIDDEN]", async () => {
+  for (const f of [{ name: "f1", label: "会員番号" }, { name: "accountNo", label: "Account No" }, { name: "member_id" }, { name: "f2", label: "お客様番号" }, { name: "account_id" }]) {
+    const field = { type: "text", autocomplete: "", id: "", placeholder: "", label: "", ...f, passwordInputs: 0, loginUrl: false };
+    assert.notEqual(sensitiveField(field), "", JSON.stringify(f));
+    assert.equal(pageSaysPlain("text", [field.name, field.id, field.label, field.placeholder].join(" "), 0, false), false, JSON.stringify(f));
+  }
+  // what the page's rule keeps secret, the snapshot shows as [HIDDEN]
+  const page = await code("page.js");
+  assert.match(page, /return new RegExp\(rules\.ident, "i"\)\.test\(ident\) && !plainUser\(t, ident\);/);
+  assert.match(page, /else if \(secret\(el\)\) o\.value = "\[HIDDEN\]";/);
+});
+
+test("USERNAME 5: autocomplete=username with no password box is refused", async () => {
+  for (const autocomplete of ["username", "USERNAME", "section-x username", "username webauthn"]) {
+    assert.match(sensitiveField({ ...GH, autocomplete, passwordInputs: 0, loginUrl: false }), /^autocomplete=/, autocomplete);
+  }
+  // in the page the autocomplete check returns before the user-name rule is reached
+  const page = await code("page.js");
+  assert.match(page, /if \(ac && new RegExp\(rules\.autocomplete, "i"\)\.test\(ac\)\) return true;\s*const ident = /);
+  assert.match(page, /if \(f\.autocomplete && new RegExp\(rules\.autocomplete, "i"\)\.test\(f\.autocomplete\)\) return "autocomplete=" \+ f\.autocomplete;\s*const ident = /);
+});
+
+test("USERNAME 6: a 'GitHub username' text input on a no-password, non-sign-in form is fillable and shown", async () => {
+  assert.equal(sensitiveField({ ...GH, passwordInputs: 0, loginUrl: false }), "");
+  assert.equal(pageSaysPlain("text", GH_IDENT, 0, false), true);
+  // fillable: both checks before a fill use this rule; shown: so does the snapshot
+  const page = await code("page.js");
+  assert.match(page, /return m && !plainUser\(f\.type, ident\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
+  assert.match(await code("background.js"), /const secret = element\.secret \|\| sensitiveField\(element\.field\);/);
 });
 
 test("FLOOR B: the page script uses the same rules to hide values and to refuse a fill", async () => {

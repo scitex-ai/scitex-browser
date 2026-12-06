@@ -112,6 +112,10 @@ export function actExpired(actUntil, now) {
 // ------------------------------------------------------------- sign-in pages
 // Signing in is the operator's alone. Used to tell him, in one chat line, that
 // a site has signed him out.
+// The same two patterns go to the page (FIELD_RULES.loginHost / loginPath).
+const LOGIN_HOST = "(^|\\.)(login|signin|sso|auth|idp)\\d*\\.";
+// a whole path segment: /login, /users/sign_in, /Login.aspx - not /blog/login-tips
+const LOGIN_PATH = "(^|\\/)(log[-_]?in|sign[-_]?in|logon|sso|authenticate|reauth)(\\.[a-z0-9]+)?(\\/|$)";
 export function isLoginUrl(url) {
   let u;
   try {
@@ -119,9 +123,8 @@ export function isLoginUrl(url) {
   } catch {
     return false;
   }
-  if (/(^|\.)(login|signin|sso|auth|idp)\d*\./i.test(u.hostname)) return true;
-  // a whole path segment: /login, /users/sign_in, /Login.aspx - not /blog/login-tips
-  return /(^|\/)(log[-_]?in|sign[-_]?in|logon|sso|authenticate|reauth)(\.[a-z0-9]+)?(\/|$)/i.test(u.pathname);
+  if (new RegExp(LOGIN_HOST, "i").test(u.hostname)) return true;
+  return new RegExp(LOGIN_PATH, "i").test(u.pathname);
 }
 
 // How a site is named to the owner: by the host name its page has, and by
@@ -207,18 +210,36 @@ export function confirmReason({ cmd, targetUrl, element, unlocked }) {
 // -------------------------------------------------------------------- fields
 // Fields whose value is never shown to an agent and that an agent never
 // fills. The same rules are handed to the injected page functions.
+// USERNAME: a name a person signs in with. Secret wherever there is something
+// to sign in to; an ordinary field on a page that has none (plainUsername).
+const USERNAME = "login|user.?(id|name)|ログイン";
+// IDENT_OTHER: secret everywhere, whatever the page.
+const IDENT_OTHER = [
+    "passw|pwd|passcode|passphrase|passkey|member.?(id|no)|account.?(no|num|id)",
+    "card|cvv|cvc|csc|security.?code|expir|secret|otp|one.?time|totp|mfa|2fa|verif|auth|token|\\bpin\\b|\\bcode\\b",
+    "ninsho|ninshou|anshou|kouza|bangou",
+    "認証|暗証|パスワード|カード|セキュリティコード|ワンタイム|確認コード|口座|有効期限|会員番号|お客様番号|秘密",
+].join("|");
 export const FIELD_RULES = {
   types: ["password", "hidden", "file"],
   autocomplete: "^cc-|password|username|one-time-code|webauthn",
-  ident: [
-    "passw|pwd|passcode|passphrase|passkey|login|user.?(id|name)|member.?(id|no)|account.?(no|num|id)",
-    "card|cvv|cvc|csc|security.?code|expir|secret|otp|one.?time|totp|mfa|2fa|verif|auth|token|\\bpin\\b|\\bcode\\b",
-    "ninsho|ninshou|anshou|kouza|bangou",
-    "認証|暗証|パスワード|カード|セキュリティコード|ワンタイム|確認コード|口座|有効期限|会員番号|お客様番号|ログイン|秘密",
-  ].join("|"),
+  ident: USERNAME + "|" + IDENT_OTHER, username: USERNAME, identOther: IDENT_OTHER,
+  loginHost: LOGIN_HOST, loginPath: LOGIN_PATH,
 };
 
-// field: { type, autocomplete, name, id, label, placeholder }
+// A public form may ask for a user name on some other service
+// with nothing to sign in to. Such a field is ordinary ONLY when all hold:
+//   - it is a text input (the type and autocomplete rules have already passed);
+//   - its names match USERNAME and nothing in IDENT_OTHER;
+//   - the page reports no password input at all, hidden ones counted;
+//   - the page's address is not a sign-in address.
+// A fact the page did not report counts against it.
+function plainUsername(field, type, ident) {
+  return type === "text" && field.passwordInputs === 0 && field.loginUrl === false &&
+    new RegExp(FIELD_RULES.username, "i").test(ident) && !new RegExp(FIELD_RULES.identOther, "i").test(ident);
+}
+
+// field: { type, autocomplete, name, id, label, placeholder, passwordInputs, loginUrl }
 // Returns "" for an ordinary field, else why it is treated as secret.
 export function sensitiveField(field) {
   if (!field || typeof field !== "object") return "unknown field";
@@ -228,7 +249,7 @@ export function sensitiveField(field) {
   if (ac && new RegExp(FIELD_RULES.autocomplete, "i").test(ac)) return "autocomplete=" + ac;
   const ident = [field.name, field.id, field.label, field.placeholder].map((v) => String(v || "")).join(" ");
   const m = new RegExp(FIELD_RULES.ident, "i").exec(ident);
-  return m ? "field named like a secret (" + m[0] + ")" : "";
+  return m && !plainUsername(field, type, ident) ? "field named like a secret (" + m[0] + ")" : "";
 }
 
 // ----------------------------------------------------------------- authorize

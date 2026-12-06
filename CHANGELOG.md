@@ -44,6 +44,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
+- Bridge (extension 0.4.9), fix: a user-name field on a form with nothing
+  to sign in to is no longer treated as a credential. Only a text input
+  whose names match the user-name words and nothing else in the secret
+  list, without a credential `autocomplete`, on a page with no password
+  input at all (hidden ones counted) and no sign-in address. Everything
+  else is refused and `[HIDDEN]` as before.
 - Bridge (extension 0.4.8), **approvals queue**: a command that needs the
   owner's yes no longer blocks for 120 s and dies; it returns `pending: <id>`
   and waits in the side panel (who, origin, kind, question, since when, the
