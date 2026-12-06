@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import scitex_browser
-from scitex_browser.agent_browser import _cli as cli
+from scitex_browser.agent_browser import _agent_cli as cli
 
 PACKAGE = Path(scitex_browser.__file__).resolve().parent
 README = (PACKAGE / "agent_browser" / "README.md").read_text(encoding="utf-8")
@@ -37,7 +37,7 @@ def _run(tmp_path, *args, **env_changes):
     }
     env.update(env_changes)
     return subprocess.run(
-        [sys.executable, "-m", "scitex_browser.agent_browser._cli", *args],
+        [sys.executable, "-m", "scitex_browser.agent_browser._agent_cli", *args],
         capture_output=True,
         text=True,
         timeout=90,

@@ -12,7 +12,7 @@ agent  --ssh-->  scitex-browser-agent  --unix socket-->  job process (the guard)
 
 | Part | File |
 |---|---|
-| Command `scitex-browser-agent` | `_cli.py` |
+| Command `scitex-browser-agent` | `_agent_cli.py` |
 | Job process: starts the browser, holds the guard, closes the browser | `_daemon.py`, `_job.py` |
 | Which addresses may load | `_policy.py` (host data: the bridge's `denylist.js`) |
 | Which fields and buttons are left alone | `_fields.py`, `_page.py` |
