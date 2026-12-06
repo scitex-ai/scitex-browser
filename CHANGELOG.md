@@ -29,6 +29,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
+- Bridge (extension 0.4.3), fix: pressing 「ペアリング」 no longer throws away a
+  working pairing. Until now each press stored a new secret at once, so a
+  press while the bridge was only restarting left the extension refused
+  until a full re-pairing. The new secret is now stored only after the
+  bridge accepts it; if refused, the existing pairing is used again. The
+  panel says why it is not connected and what to do, a dropped connection
+  is retried after 3 s, and the bridge writes one line to `bridge.log` for
+  each extension it accepts or refuses.
 - Bridge (extension 0.4.2): the chat input is about four lines high, grows
   with the text up to 40% of the panel height and then scrolls. Enter still
   sends and Shift+Enter breaks the line; an Enter that confirms a Japanese

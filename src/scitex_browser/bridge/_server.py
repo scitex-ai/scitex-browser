@@ -38,6 +38,7 @@ import os
 import pathlib
 import re
 import secrets
+import sys
 import time
 
 from websockets.asyncio.server import serve
@@ -103,6 +104,12 @@ def extension_accepted(state_dir, hello):
     except OSError:
         return False
     return bool(want) and hmac.compare_digest(digest(token), want)
+
+
+def note(text):
+    """One line in bridge.log (stderr). Never a token, never page content."""
+    sys.stderr.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), text))
+    sys.stderr.flush()
 
 
 def route_chat(text):
@@ -222,18 +229,30 @@ def make_handler(
 
         if role == "extension":
             if not origin.startswith("chrome-extension://"):
+                note("extension refused: not an extension origin")
                 await ws.close(CLOSE_DENIED, "denied")
                 return
             if state["ext"] is not None:
                 # First one wins: a live receiver is never replaced.
+                note("extension refused: another one is connected")
                 await ws.close(CLOSE_BUSY, "busy")
                 return
+            pairing = hello.get("pair") is True and pairing_open(state_dir)
             if not extension_accepted(state_dir, hello):
+                asked = " (it asked to pair; no pairing window is open)"
+                note(
+                    "extension refused: not paired with this bridge"
+                    + (asked if hello.get("pair") is True else "")
+                )
                 await ws.close(CLOSE_DENIED, "denied")
                 return
             state["ext"] = ws
             told = hello.get("version")
             state["version"] = told if isinstance(told, str) and VERSION.match(told) else ""
+            note(
+                "extension connected (v%s%s)"
+                % (state["version"] or "?", ", paired now" if pairing else "")
+            )
             try:
                 await ws.send(json.dumps({"type": "welcome"}))
                 async for raw in ws:

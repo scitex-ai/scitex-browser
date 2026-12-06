@@ -25,6 +25,7 @@ EXT_ORIGIN = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
 BRIDGE = pathlib.Path(bridge.__file__).resolve().parent
 EXTENSION = BRIDGE / "extension"
 PIN = pin.read_pin(BRIDGE / "extension.sha256")
+STAGED_VERSION = pin.staged_version(EXTENSION)
 RELOAD_REQ = {
     "cmd": "reload-extension",
     "agent": "kkj",
@@ -188,14 +189,14 @@ def test_reload_check_accepts_only_a_folder_whose_hash_is_the_pin(tmp_path):
     assert seen == (
         "",
         PIN,
-        "0.4.2",
+        STAGED_VERSION,
         "denied: the staged extension is not the reviewed version ",
     )
 
 
 def test_reload_record_carries_version_hash_agent_and_time():
     # Arrange
-    check = {"staged": PIN, "staged_version": "0.4.2", "pinned": PIN, "error": ""}
+    check = {"staged": PIN, "staged_version": STAGED_VERSION, "pinned": PIN, "error": ""}
     # Act
     rec = pin.reload_record("go", "kkj", "0.4.1", check)
     ts = rec.pop("ts")
@@ -207,7 +208,7 @@ def test_reload_record_carries_version_hash_agent_and_time():
             "ok": True,
             "agent": "kkj",
             "version": "0.4.1",
-            "staged_version": "0.4.2",
+            "staged_version": STAGED_VERSION,
             "staged_sha256": PIN,
             "pinned_sha256": PIN,
         },
@@ -225,7 +226,7 @@ async def test_reload_check_in_the_relay_sends_its_own_hash_and_then_go(staged):
     seen = (asked["args"], reply["ok"], reply["staged_sha256"], later)
     # Assert: the agent's own "staged" and "stagedVersion" never reach the extension
     assert seen == (
-        {"staged": PIN, "stagedVersion": "0.4.2"},
+        {"staged": PIN, "stagedVersion": STAGED_VERSION},
         True,
         PIN,
         [{"type": "reload-go", "staged": PIN}],
@@ -242,13 +243,13 @@ async def test_reload_record_is_written_for_his_answer_and_for_the_go(staged):
     seen = [tuple(rec.get(k) for k in keys) for rec in (answered, go)]
     # Assert
     assert seen == [
-        (None, True, "kkj", "0.4.1", "0.4.2", PIN),
-        ("go", True, "kkj", "0.4.1", "0.4.2", PIN),
+        (None, True, "kkj", "0.4.1", STAGED_VERSION, PIN),
+        ("go", True, "kkj", "0.4.1", STAGED_VERSION, PIN),
     ]
 
 
 async def test_reload_check_refuses_a_staged_folder_that_is_not_the_pin(staged):
-    # Arrange: one line added to the staged worker; its manifest still says 0.4.2
+    # Arrange: one line added to the staged worker; its manifest is unchanged
     d, port, ext, folder = staged
     with open(folder / "background.js", "a") as f:
         f.write("\n// added after review\n")

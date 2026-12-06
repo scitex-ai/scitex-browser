@@ -25,7 +25,7 @@ import {
   GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, resolvePinnedGroup, authorize,
   accessGranted, actDeadline, actExpired, confirmReason, skipApplies, sensitiveField,
   isLoginUrl, auditRecord, isPanelSender, cleanChatText, unlockCovers, denialReason, UNLOCK_MS,
-  RELOAD_COMMAND, reloadDecision, reloadQuestion, reloadGo, RELOAD_GO_MS,
+  RELOAD_COMMAND, reloadDecision, reloadQuestion, reloadGo, RELOAD_GO_MS, LINK,
 } from "./guard.js";
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
 import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
@@ -40,6 +40,7 @@ import {
 import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js";
 
 const KEEPALIVE_MS = 20000;
+const RETRY_MS = 3000; // after a connection drops; the alarm retries every 30 s after that
 const CONFIRM_MS = 120000;
 const RELOAD_AFTER_MS = 800; // the answer and its audit line leave first
 const VERSION = chrome.runtime.getManifest().version;
@@ -88,10 +89,11 @@ async function loadConfig() {
 async function startPairing() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const secret = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-  await chrome.storage.local.set({ pairSecret: secret, pairedAt: Date.now() });
+  // Nothing is stored yet. The pairing he has stays until the bridge accepts
+  // this new secret, which it does only while its pairing window is open.
   if (ws) ws.close();
   ws = null;
-  await connect(true);
+  await connect(true, secret);
 }
 
 async function newConversation() {
@@ -415,9 +417,10 @@ async function run(msg) {
 }
 
 // --------------------------------------------------------------- connection
-async function connect(pairing) {
+// secret: a new pairing secret to try (startPairing); otherwise the stored one is used.
+async function connect(pairing, secret) {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-  const cfg = await loadConfig();
+  const cfg = secret ? { token: secret, port: BRIDGE_PORT } : await loadConfig();
   if (!cfg) {
     lastLink = "not paired";
     return;
@@ -442,6 +445,7 @@ async function connect(pairing) {
       return;
     }
     if (msg.type === "welcome") {
+      if (secret) await chrome.storage.local.set({ pairSecret: secret, pairedAt: Date.now() });
       connected = true;
       lastLink = "paired and connected";
       paint().catch(() => {});
@@ -471,15 +475,21 @@ async function connect(pairing) {
     if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ id: msg.id, ...result }));
   };
   sock.onclose = (ev) => {
-    if (ev.code === 4001) lastLink = "refused by the bridge: not paired with it";
-    else if (ev.code === 4003) lastLink = "refused: another extension is already connected";
-    else lastLink = connected ? "disconnected" : "bridge not reachable";
+    const was = connected && ws === sock;
+    if (ws === sock || ws === null) {
+      if (ev.code === 4001) lastLink = secret ? LINK.closed : LINK.unpaired;
+      else if (ev.code === 4003) lastLink = LINK.busy;
+      else lastLink = connected ? "disconnected" : "bridge not reachable";
+    }
     if (ws === sock) {
       ws = null;
       connected = false;
       clearInterval(keepalive);
       paint().catch(() => {});
     }
+    // A new secret the bridge refused: the pairing he had still stands, use it.
+    if (secret && ev.code === 4001) connect(false);
+    else if (was && ev.code !== 4001 && ev.code !== 4003) setTimeout(() => connect(false), RETRY_MS);
   };
   sock.onerror = () => {};
 }
