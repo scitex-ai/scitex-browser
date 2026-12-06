@@ -29,6 +29,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
+- Bridge (extension 0.4.7): owner-confirmed purchases on a merchant site
+  (`www.amazon.co.jp`, a reviewed list in `purchase.js`). The final order
+  button is asked every time with items, quantities, total and address
+  read from the page; per-order and 24-hour caps are set by the owner in
+  the panel and an order over a cap, or with no cap, is refused; card and
+  bank fields stay secret; the audit line has origin, item hash and total.
+  `amazon.co.jp` becomes denied-by-default (owner unlock, 30 min). Order
+  buttons on any other site are refused. Page selectors are unverified:
+  an unreadable order refuses.
 - Bridge (extension 0.4.6): images in the panel chat, following the agent chat
   of scitex-hub: paste, drag-and-drop or the 「画像」 button; previews with a
   remove button before sending. PNG / JPEG / WebP by content, 4 MB each, 4 per

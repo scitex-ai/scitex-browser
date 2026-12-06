@@ -38,6 +38,9 @@
   #unlock .row.on span { color: var(--warn); font-weight: 600; }
   #unlock button { border: 1px solid var(--line); padding: 3px 10px; font-size: 12px; }
   #unlock button.go { background: var(--accent); color: var(--on); border-color: var(--accent); }
+  #caps { padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  #caps input { width: 7em; font: inherit; }
+  #caps button { border: 1px solid var(--line); padding: 3px 10px; font-size: 12px; }
   #pending { padding: 8px 10px; border-bottom: 2px solid #d93025; background: rgba(217, 48, 37, 0.10); }
   #pending .q { margin: 4px 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
   #pending .q .t { font-weight: 600; }
@@ -87,6 +90,8 @@
       <button data-timer="15m">15分だけ動かす</button>
       <button data-timer="60m">60分だけ動かす</button>
       <button data-timer="off" id="timerOff">タイマーなし（グループ内は常に）</button>
+      <div class="sep"></div>
+      <button id="capsOpen">購入の上限を設定</button>
       <div id="askSep" class="sep" hidden></div>
       <button id="askAlways" hidden>確認を毎回きくに戻す</button>
     </div>
@@ -98,6 +103,14 @@
   </div>
   <div id="pending" hidden></div>
   <div id="unlock" hidden></div>
+  <div id="caps" hidden>
+    <div>購入の上限（円）。超える注文は、きかずに断ります。未設定なら購入しません。</div>
+    <label>1回 <input id="capOrder" type="number" min="1" step="1" inputmode="numeric"></label>
+    <label>24時間 <input id="capWindow" type="number" min="1" step="1" inputmode="numeric"></label>
+    <button id="capSave">設定</button>
+    <button id="capClear">消す</button>
+    <div id="capInfo"></div>
+  </div>
   <div id="chat"><div id="empty">グループ「SciTeX Agents」に入れたタブを、エージェントが操作します。</div></div>
   <footer>
     <div id="attached" hidden></div>

@@ -149,6 +149,25 @@ function renderUnlock(st) {
   $("unlock").hidden = !rows.length;
 }
 
+// Spending caps for purchases: set here, by him, and nowhere else.
+const yen = (n) => "￥" + Number(n).toLocaleString("ja-JP");
+function renderCaps(st) {
+  const p = st.purchase || {};
+  $("capInfo").textContent = p.caps
+    ? "現在: 1回 " + yen(p.caps.perOrder) + " ／ 24時間 " + yen(p.caps.perWindow) + (p.spent == null ? "" : "（使用済み " + yen(p.spent) + "）")
+    : "未設定（購入はできません）";
+}
+const capsDone = (r) => {
+  if (r && r.ok) return render();
+  $("capInfo").textContent = "設定できませんでした（1円以上の整数、1回 ≦ 24時間）";
+  return null;
+};
+$("capsOpen").addEventListener("click", () => { $("caps").hidden = !$("caps").hidden; });
+$("capSave").addEventListener("click", () => {
+  send({ type: "purchase-caps", perOrder: Number($("capOrder").value), perWindow: Number($("capWindow").value) }).then(capsDone);
+});
+$("capClear").addEventListener("click", () => send({ type: "purchase-caps", clear: true }).then(capsDone));
+
 async function render() {
   const st = await send({ type: "state" });
   if (!st) {
@@ -172,6 +191,7 @@ async function render() {
   $("askSep").hidden = $("askAlways").hidden = !st.skipping;
   renderUnlock(st);
   renderPending(st);
+  renderCaps(st);
 
   // The list is rebuilt only when it changes, so a click never lands on a
   // button that has just been replaced.
