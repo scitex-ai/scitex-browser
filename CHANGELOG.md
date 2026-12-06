@@ -38,6 +38,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `amazon.co.jp` becomes denied-by-default (owner unlock, 30 min). Order
   buttons on any other site are refused. Page selectors are unverified:
   an unreadable order refuses.
+- Bridge (extension 0.4.6): images in the panel chat, following the agent chat
+  of scitex-hub: paste, drag-and-drop or the 「画像」 button; previews with a
+  remove button before sending. PNG / JPEG / WebP by content, 4 MB each, 4 per
+  message. The relay saves each under `inbox-files/` on the browser host
+  (0600, its own file name) and `inbox` prints the path. Nothing is run or
+  forwarded.
 - Bridge (extension 0.4.5), fix: the extension no longer names any site by a
   brand. The signed-out line is 「このサイト（<host>）のログインが切れています」;
   a test refuses brand or host names in extension sources outside the
