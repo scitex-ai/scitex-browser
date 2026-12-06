@@ -6,7 +6,9 @@
 #   SCITEX_BROWSER_BRIDGE_SSH_HOST=<browser host> e2e.sh [screenshot-prefix]
 #
 # The harness (e2e_harness.py, on the browser host) plays the operator with the
-# real panel page: pairs, answers the yes/no line, pauses, chats, uses the menu.
+# real panel page: pairs, answers queued approvals (はい / いいえ), pauses, chats,
+# uses the menu. Since 0.4.8 a command that needs his yes returns `pending: <id>`
+# at once; the agent collects the outcome with `approvals wait <id>`.
 set -u
 export LC_ALL=C.UTF-8
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -41,14 +43,25 @@ h() {
   echo '{"error": "operator step got no answer: '"${1//\"/}"'"}'
 }
 pick() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
-# asked yes|no|skip [shot] -- <cli args>: run the command, let the operator answer its one line in the chat
+# queue <cli args>: run a command that needs his yes; prints the pending id (empty: not queued)
+queue() {
+  local id
+  id="$(python3 -m scitex_browser.bridge._cli --json "$@" 2>/dev/null | pick 'print(d.get("pending") or "")' 2>/dev/null)"
+  echo "\$ scitex-browser-bridge $*  -> pending: ${id:-(not queued)}" >&2
+  printf '%s' "$id"
+}
+# answer ID yes|no [shot]: the operator presses one of the item's two buttons
+answer() {
+  echo "operator answers $2 on item $1: $(h "{\"do\":\"answer\",\"answer\":\"$2\",\"id\":$1,\"path\":\"${3:+$SHOTS/$P$3}\"}" | cut -c1-360)"
+}
+# asked yes|no [shot] -- <cli args>: queue the command, he answers it, the agent collects the outcome
 asked() {
-  local ans="$1" shot=""; shift
+  local ans="$1" shot="" id; shift
   if [ "$1" != "--" ]; then shot="$1"; shift; fi; shift
-  ( bb "$@" > "$TMP/cmd.txt" ) &
-  sleep 4
-  echo "operator sees in the chat: $(h "{\"do\":\"answer\",\"answer\":\"$ans\",\"path\":\"${shot:+$SHOTS/$P$shot}\"}" | cut -c1-360)"
-  wait; cat "$TMP/cmd.txt"
+  id="$(queue "$@")"
+  [ -n "$id" ] || { echo "  NOT QUEUED (expected a question)"; return; }
+  answer "$id" "$ans" "$shot"
+  bb --timeout 30 approvals wait "$id"
 }
 timed() { local t0; t0=$(date +%s.%N); bb "$@"; echo "  [took $(python3 -c "import time,sys; print('%.1f s' % (time.time()-float(sys.argv[1])))" "$t0") - no question]"; }
 title() { h '{"do":"title"}' | pick 'print("  page title is now:", d["title"])'; }
@@ -124,39 +137,45 @@ echo "-- navigation to such an address: asked"
 asked no -- open https://www.onamae.com/domain/renew/
 h "{\"do\":\"panel\",\"path\":\"$SHOTS/${P}43_panel_answers.png\"}" > /dev/null
 
-echo; echo "=== 6. RULING 4: 「この会話中は聞かない」 lasts for this conversation only"
+echo; echo "=== 6. RULING 4 (0.4.8): nothing silences the question; each action is its own item"
+echo "-- answered yes once: the same action is asked again"
 fixture controls
-asked skip -- --allow-write click '#kaiyaku'; title
-fixture controls
-echo "-- same conversation: not asked"
-timed --allow-write click '#kaiyaku'; title
-echo "-- he CLOSES THE PANEL and opens it again: asked again"
-h '{"do":"panel-reopen"}' | cut -c1-120
+asked yes -- --allow-write click '#kaiyaku'; title
 fixture controls
 asked no -- --allow-write click '#kaiyaku'; title
-echo "-- NEW CONVERSATION: asked again"
-asked skip -- --allow-write click '#kaiyaku'
-h '{"do":"menu","item":"newChat"}' | cut -c1-160
+echo "-- each item has exactly two buttons (yes / no), and no answer covers two items"
 fixture controls
-asked no -- --allow-write click '#kaiyaku'; title
-echo "-- PAUSE and resume: asked again"
-asked skip -- --allow-write click '#kaiyaku'
+A="$(queue --allow-write click '#kaiyaku')"; B="$(queue --allow-write click '#next')"
+h '{"do":"pending"}' | cut -c1-360
+answer "$A" no; h '{"do":"pending"}' | cut -c1-200
+answer "$B" no
+bb --timeout 10 approvals wait "$A"; bb --timeout 10 approvals wait "$B"
+echo "-- a third answer does not exist"
+h '{"do":"answer","answer":"skip"}'
+echo "-- CANCEL: the agent withdraws its item; it ends cancelled, his late yes runs nothing"
+fixture controls
+C="$(queue --allow-write click '#kaiyaku')"
+bb approvals cancel "$C"
+h "{\"do\":\"answer\",\"answer\":\"yes\",\"id\":$C,\"wait\":2}"
+bb --timeout 5 approvals wait "$C"; title
+echo "-- PAUSE cancels what waits"
+fixture controls
+C="$(queue --allow-write click '#kaiyaku')"
 h '{"do":"pause","value":true}'; h '{"do":"pause","value":false}'
-fixture controls
-asked no -- --allow-write click '#kaiyaku'; title
-echo "-- menu 「確認を毎回きくに戻す」: asked again"
-asked skip -- --allow-write click '#kaiyaku'
-h '{"do":"menu","item":"askAlways"}' | cut -c1-80
-fixture controls
-asked no -- --allow-write click '#kaiyaku'; title
+h "{\"do\":\"answer\",\"answer\":\"yes\",\"id\":$C,\"wait\":2}"
+bb --timeout 5 approvals wait "$C"; title
+echo "-- NEW CONVERSATION cancels what waits"
+C="$(queue --allow-write click '#kaiyaku')"
+h '{"do":"menu","item":"newChat"}' | cut -c1-160
+bb --timeout 5 approvals wait "$C"; title
 echo "-- nothing about it is stored (keys the extension keeps):"
 h '{"do":"state"}'
-echo "-- floors still stand while not asking: denylist and secret fields"
-asked skip -- --allow-write click '#kaiyaku'
+echo "-- floors stand while items wait: denylist and secret fields"
 fixture controls
+C="$(queue --allow-write click '#kaiyaku')"
 bb --allow-write fill '#cc' 4242424242424242
 bb open https://github.com/
-h '{"do":"menu","item":"askAlways"}' > /dev/null
+bb approvals cancel "$C"
 
 echo; echo "=== 7. SIGN-IN: one chat line, the form is never touched"
 fixture signin
@@ -192,14 +211,14 @@ h "{\"do\":\"panel\",\"path\":\"$SHOTS/${P}45_panel_chat.png\"}" | cut -c1-60
 chat
 ssh -o BatchMode=yes "$HOST" "stat -c '%a %n' $R/inbox.jsonl; cat $R/inbox.jsonl"
 
-echo; echo "=== 10. PAUSE: refuses, stops an in-flight action, answers a waiting question with no"
+echo; echo "=== 10. PAUSE: refuses, stops an in-flight action, cancels what waits for his yes"
 ( bb --timeout 25 wait '#never-appears-xyz' > "$TMP/inflight.txt" ) &
 sleep 4; h '{"do":"pause","value":true}'; wait; cat "$TMP/inflight.txt"
 bb list; bb snapshot
 h "{\"do\":\"panel\",\"path\":\"$SHOTS/${P}46_panel_paused.png\"}" | cut -c1-120
 h '{"do":"pause","value":false}'
-( bb open https://www.onamae.com/domain/renew/ > "$TMP/waiting.txt" ) &
-sleep 4; h '{"do":"pause","value":true}'; wait; cat "$TMP/waiting.txt"; h '{"do":"pause","value":false}'
+C="$(queue open https://www.onamae.com/domain/renew/)"
+h '{"do":"pause","value":true}'; bb --timeout 5 approvals wait "$C"; h '{"do":"pause","value":false}'
 
 echo; echo "=== 11. LEAVE: ambiguous group / operator takes the tab back"
 h '{"do":"dup-group"}'; bb list; bb snapshot
