@@ -48,7 +48,7 @@ const BUTTON_CONTROLS = ["button", "input:submit", "input:button", "input:image"
 // unreadable order is refused.
 export const MERCHANTS = Object.freeze({
   "www.amazon.co.jp": Object.freeze({
-    name: "Amazon.co.jp", currency: "JPY",
+    currency: "JPY",
     page: Object.freeze({
       orderExact: ORDER_EXACT_SRC,
       totalLabels: "ご請求額|注文合計|ご注文合計|お支払い合計|order total",
