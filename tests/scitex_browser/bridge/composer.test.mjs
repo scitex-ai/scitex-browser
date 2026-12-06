@@ -256,7 +256,7 @@ test("SAFETY: dictated or typed words are chat text only - they can NEVER answer
   // 2. From the box there is one way out: the chat-send message, with the text and nothing else.
   const panel = await code("panel.js");
   const sendChat = panel.slice(panel.indexOf("async function sendChat()"), panel.indexOf('$("chatText").addEventListener("input", fit);'));
-  assert.match(sendChat, /const text = \$\("chatText"\)\.value;\s*if \(!text\.trim\(\)\) return;\s*const r = await send\(\{ type: "chat-send", text \}\);/);
+  assert.match(sendChat, /const text = \$\("chatText"\)\.value;\s*if \(!text\.trim\(\) && !attachments\.count\(\)\) return;\s*const r = await send\(\{ type: "chat-send", text, images: await attachments\.take\(\) \}\);/);
   assert.deepEqual([...sendChat.matchAll(/type: "([a-z-]+)"/g)].map((m) => m[1]), ["chat-send"]);
   for (const bad of ["confirm-answer", "approve", "skip", "unlock"]) assert.equal(sendChat.includes(bad), false, bad);
   // 3. A yes/no is sent by the question's own buttons only: fixed booleans, the question's id,
@@ -274,11 +274,11 @@ test("SAFETY: dictated or typed words are chat text only - they can NEVER answer
   }
   // 4. In the worker, chat text goes through cleanChatText to the relay's inbox and touches no question.
   const bg = await code("background.js");
-  const chatSend = bg.slice(bg.indexOf("async function chatSend(raw)"), bg.indexOf("function linkOpen()"));
-  assert.match(chatSend, /async function chatSend\(raw\) \{\s*const text = cleanChatText\(raw\);\s*if \(!text\) return/);
-  assert.match(chatSend, /ws\.send\(JSON\.stringify\(\{ type: "chat", text \}\)\);/);
+  const chatSend = bg.slice(bg.indexOf("async function chatSend(raw, attached)"), bg.indexOf("function linkOpen()"));
+  assert.match(chatSend, /async function chatSend\(raw, attached\) \{\s*const text = cleanChatText\(raw\);[\s\S]{0,260}if \(!text && !pics\.images\.length\) return/);
+  assert.match(chatSend, /const line = \{ type: "chat", text \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
   for (const bad of ["confirms", "resolve", "answer", "approve", "skip", "askOperator", "unlock"]) assert.equal(chatSend.includes(bad), false, bad);
-  assert.match(bg, /if \(m\.type === "chat-send"\) return send\(chatSend\(m\.text\)\);/);
+  assert.match(bg, /if \(m\.type === "chat-send"\) return send\(chatSend\(m\.text, m\.images\)\);/);
   // 5. A question is answered in one place, by the boolean of the button; it reads no text.
   const answer = bg.slice(bg.indexOf("async function answer(m)"), bg.indexOf("chrome.runtime.onMessage.addListener("));
   assert.match(answer, /entry\.resolve\(m\.approve === true \? "yes" : "no"\);/);

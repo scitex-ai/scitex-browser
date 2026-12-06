@@ -32,6 +32,7 @@ import { urlDenial, CATEGORY_JA } from "./denylist.js";
 import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
 import { liveUnlocks, addUnlock, dropUnlock, auditKeep, auditTake } from "./unlockstore.js";
 import { raise, lower, listen } from "./attention.js";
+import { cleanImages } from "./images.js";
 import { watchPanels, syncPanels, scopeNow } from "./panelscope.js";
 import { pageSnapshot, pageAct } from "./page.js";
 import { BRIDGE_PORT } from "./config.js";
@@ -106,12 +107,21 @@ async function newConversation() {
 
 // Operator -> agents. The text comes from the panel's own input box and from
 // nowhere else; it is sent only over the paired connection.
-async function chatSend(raw) {
+// images: what he attached in the panel ({ base64, thumb } each). Each is
+// checked (images.js) and sent to the relay in its own message, then the
+// line that names them. The chat keeps only the small previews.
+async function chatSend(raw, attached) {
   const text = cleanChatText(raw);
-  if (!text) return { ok: false, error: "empty" };
+  const pics = cleanImages(attached, (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+  if (!pics.ok) return { ok: false, error: pics.reason };
+  if (!text && !pics.images.length) return { ok: false, error: "empty" };
   if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return { ok: false, error: "bridge not connected" };
-  ws.send(JSON.stringify({ type: "chat", text }));
-  await chatAppend({ kind: "out", text });
+  const ids = pics.images.map((_, i) => Date.now() + "-" + i);
+  pics.images.forEach((p, i) => ws.send(JSON.stringify({ type: "chat-image", id: ids[i], kind: p.kind, data: p.base64 })));
+  const line = { type: "chat", text };
+  if (ids.length) line.images = ids;
+  ws.send(JSON.stringify(line));
+  await chatAppend({ kind: "out", text, ...(ids.length ? { thumbs: pics.images.map((p) => p.thumb), images: ids.length } : {}) });
   return { ok: true };
 }
 
@@ -483,6 +493,12 @@ async function connect(pairing, secret) {
       setTimeout(() => chrome.runtime.reload(), RELOAD_AFTER_MS);
       return;
     }
+    if (msg.type === "chat-saved") {
+      // The relay says how many of the attached images it kept.
+      const refused = Number(msg.refused) || 0;
+      if (refused > 0) await chatAppend({ kind: "sys", text: "画像 " + refused + " 枚は保存できませんでした（形式またはサイズ）" });
+      return;
+    }
     if (msg.type === "chat-reply") {
       const text = cleanChatText(msg.text);
       if (text) await chatAppend({ kind: "in", agent: String(msg.agent || "agent").slice(0, 60), text });
@@ -615,7 +631,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "timer") return send(setTimer(String(m.choice)));
   if (m.type === "new-conversation") return send(newConversation().then(done));
   if (m.type === "ask-always") { skip = null; reply(done()); return false; }
-  if (m.type === "chat-send") return send(chatSend(m.text));
+  if (m.type === "chat-send") return send(chatSend(m.text, m.images));
   if (m.type === "confirm-answer") return send(answer(m));
   // The owner's unlock: this listener is its only caller (see the gate above).
   if (m.type === "unlock-host") return send(unlockHost(m, sender));
