@@ -35,37 +35,94 @@ window, and there is no agent command for it.
 |---|---|---|
 | A | **Denylist.** Banking, payment, password-manager and sign-in-provider sites (tier 2) are refused on every command, though the tab sits in the group. Webmail, mail/account-console and cloud/developer-console sites (tier 1) are refused the same way until the owner himself allows one exact host for 30 minutes from the side panel (see "Owner-unlocked hosts"). The chat shows one line with the reason. | `denylist.js`, `authorize()` in `guard.js` |
 | B | **Secret fields.** Password, one-time-code and payment-card fields are never read and never filled; their values are `[HIDDEN]` in snapshots. Card-shaped numbers and labelled account numbers are masked in page text. On a page that shows a password box nothing is clicked or filled: the chat says 「このサイト（ホスト名）のログインが切れています」 and the operator signs in himself. | `FIELD_RULES`, `sensitiveField()`, `page.js` |
-| C | **Money and irreversible actions** (pay, buy, apply, confirm, cancel, delete, transfer, renew, change of holder, any POST form submit, …; Japanese and English words on the element, and the address behind a link or a navigation) are asked with **one yes/no line in the chat**. Unanswered for 120 seconds means no. | `confirmReason()` |
+| C | **Money and irreversible actions** (pay, buy, apply, confirm, cancel, delete, transfer, renew, change of holder, any POST form submit, any button inside a dialog that is not plainly its way out, …; Japanese and English words on the element, and the address behind a link or a navigation) are asked with **one yes/no line in the chat**. Unanswered for 120 seconds means no. | `confirmReason()` |
 
 There is no setting, storage key, configuration entry or command-line flag
 that removes A or B, for anybody. The one exception is stated in the next
 section: the owner's own 30-minute unlock of a tier-1 host, which no agent,
 page, chat text, relay request or command-line flag can make.
 
-For C the operator may answer 「この会話中は聞かない」. That is held in the
-service worker's memory only, for the current conversation only, and ends on:
-closing the panel, a new conversation, pause, the menu item
-「確認を毎回きくに戻す」, a restart of Chrome or of the service worker. There is
-no lasting "never ask". It never applies on a host he has unlocked.
+For C nothing silences the question, for any length of time. Before 0.4.8 he
+could answer 「この会話中は聞かない」; on 2026-12-06 that let a scripted final
+confirmation of a change of domain holder through unasked, and it is removed
+together with everything that fed it. Every money or irreversible action is
+its own item, answered by itself.
 
-### A pending question cannot be missed
+### The approvals queue (0.4.8)
 
-An unanswered question is a "no" after 120 seconds, so one he does not see
-makes every confirmed action fail. While a question is open:
+Before 0.4.8 a command that needed his yes blocked for 120 seconds and then
+counted as "no"; he was rarely looking, so most such commands died. Now:
 
-- the toolbar badge is red and reads 「確認」;
-- a desktop notification says what is being asked
-  (「エージェントが確認を待っています: …」) and stays until it is answered. It
-  has **no buttons and cannot answer**: clicking it only opens the side panel
-  (`attention.js`, the only file that uses `chrome.notifications` or
-  `chrome.sidePanel.open`). The panel is never opened without that click;
-- the panel pins the question at the top, in red, with the seconds left and
-  the same はい / いいえ buttons as the chat line;
-- the CLI prints, on stderr, after 5 seconds without an answer:
-  `waiting for the owner's yes/no in the side panel (up to 120 s); no answer means no`,
-  so the agent can tell him.
+- The command returns at once with `pending: <id>`. Nothing has been done.
+- The item waits in the side panel: who asks, the site's origin, what kind
+  (order, sign-in, reload, action on a site he allowed, action), the question,
+  since when, and the item's own hash (12 hex digits; for a reload the hash
+  of the staged folder). Each item has はい and いいえ. There is no button
+  that answers several items and none that stops the asking.
+- The agent asks for the outcome: `approvals wait <id>` (or `list`), and can
+  withdraw its own item with `approvals cancel <id>`. No command approves.
+- The badge shows how many are waiting. ONE desktop notification is raised
+  when the queue stops being empty and cleared when it is empty again.
+- An item ends by itself after 24 hours, when its tab is closed, when its tab
+  shows another page (path or host; query and fragment are ignored), on pause,
+  on a new conversation and on a new pairing. The queue lives in
+  `chrome.storage.session`: it does not survive a restart of Chrome or a
+  reload of the extension.
 
-The answer is still accepted from the side panel page only.
+**What a longer wait changes, and what covers it.** The time between request
+and yes was at most two minutes; it can now be hours. In that time a page can
+re-render, an agent can drive the tab elsewhere and back, an order's total
+can change, a staged folder can be rewritten. So his yes is bound to what he
+was shown:
+
+1. Each item stores a fingerprint of what its question was built from: the
+   control (label, name, kind, address, form action and method, whether it
+   submits, whether it is in a dialog) and the page's path; on a site he
+   allowed also the visible form fields and, for a fill, the value; for a
+   sign-in the recognised kind; for an order the merchant and the order key
+   (items, quantities, total, address); for a reload the staged hash.
+2. On his yes the stored command runs again FROM THE TOP as a fresh command:
+   pause, timer, group, denylist, unlock, `--allow-write`, secret fields, the
+   sign-in rules, the purchase gate and its caps are all evaluated on the page
+   as it is then. Nothing is skipped because he said yes.
+3. That run must arrive at the same kind of question with the same
+   fingerprint, in the same tab. If it arrives at another question, at no
+   question, or in another tab, nothing is done
+   (`denied: what was asked has changed …`). A page that changed so that no
+   question would be needed is therefore not acted on with an old yes.
+4. The re-checks that followed a yes before 0.4.8 are unchanged and still run
+   after that: host decision again, same control again, fields unchanged,
+   order read again and compared, ledger written before the press.
+5. An item is claimed once (pending to running) before it runs, so two clicks
+   or two panels cannot run it twice.
+
+What it does not cover: a change the fingerprint does not see. The text of
+the page around the control, and what the site's server does with the same
+form, are not in it. An agent that can already operate the tab can make the
+same request again; it cannot make the answer.
+
+**Who can do what.** The yes is accepted only from the side-panel page
+(`isPanelSender`), by one message that names one item. An agent command, a
+relay message, a web page, a notification and chat text cannot answer. An
+agent can add items (by sending commands), read the state of items queued
+under its own name and cancel them. The name is the one it claims over the
+shared agent token, as for every command: one agent can see and cancel
+another's items by claiming its name, and cannot approve anything.
+
+### A waiting question cannot be missed
+
+While anything waits in the queue:
+
+- the toolbar badge is red and shows the count;
+- one desktop notification says what the first item asks
+  (「エージェントが確認を待っています: …」) and stays until the queue is
+  empty. It has **no buttons and cannot answer**: clicking it only opens the
+  side panel (`attention.js`, the only file that uses `chrome.notifications`
+  or `chrome.sidePanel.open`). The panel is never opened without that click;
+- the panel pins every waiting item at the top, in red, with its own
+  はい / いいえ buttons.
+
+The answer is accepted from the side panel page only.
 
 ## Sign-in pages: one press, asked every time
 
@@ -77,8 +134,8 @@ sign-in button, so that the browser submits what it has saved.
 - **Asked every time.** `--allow-write click SELECTOR` on that button raises
   the yes/no question, naming the site: 「[www.example.com] ボタン「ログイン」を
   押してよいですか？ ログインボタンを押します。ID・パスワードはブラウザーに保存済みの
-  ものが使われ、エージェントは読みも入力もしません。」 No "この会話中は聞かない",
-  no timer and no unlock answers it. It is written to the audit log
+  ものが使われ、エージェントは読みも入力もしません。」 No timer and no
+  unlock answers it; it is its own item in the queue. It is written to the audit log
   (`signInPress`).
 - **How the button is recognised** (`signInPress` in `guard.js`); everything
   must hold, anything unclear is refused: a real `<button>` or
@@ -144,8 +201,8 @@ code (`purchase.js`, `purchasestore.js`, `orderpage.js`) with a test
   ご注文を確定する / Place your order, on a real button, with one or two such
   buttons on the page. 今すぐ買う / 1-Click style buying is refused. On the
   order confirmation page nothing except that button is pressed.
-- **The question.** Asked every time; no "この会話中は聞かない", no timer, no
-  site permission answers it. It is built by the extension from the
+- **The question.** Asked every time, as its own item in the queue; no
+  timer and no site permission answers it. It is built by the extension from the
   merchant's page: item titles, quantities, total, delivery address, and the
   caps. If any of these cannot be read as exactly one thing, the order is
   refused. The desktop notification shows the first line only (site and
@@ -195,9 +252,8 @@ What the owner sees:
 4. Before every fill and every click that is not a plain link, a yes/no line
    appears in the chat showing what would be sent: the control's label and the
    visible fields of its form with their values (for a fill: the field's label
-   and the value). There is no 「この会話中は聞かない」 on these, and an earlier
-   one does not apply. No answer in 120 seconds means no. If the fields change
-   after he said yes, the action is refused.
+   and the value). Each is its own item in the queue. If the fields change
+   between the request and his yes, or after it, the action is refused.
 5. It ends after 30 minutes, or earlier when he presses 「やめる」, closes the
    tab, takes the tab out of the group, pauses, pairs again, or restarts
    Chrome. Putting the tab back or resuming does not bring it back.
@@ -276,8 +332,8 @@ What Chrome does and does not allow here:
 - The toolbar icon works from any tab. On a group tab it opens the panel. On
   any other tab it takes him to the group tab he used last and opens the
   panel there. With no agent group it opens the setup panel where he is.
-- A pending yes/no question still reaches him on an outside tab: the red
-  badge 「確認」 and the desktop notification are unchanged, and clicking the
+- A waiting item still reaches him on an outside tab: the red badge with
+  the count and the desktop notification are shown there too, and clicking the
   notification or the toolbar icon takes him to the group tab with the panel.
 
 Only his click on the toolbar icon or on that notification activates a tab or
@@ -297,9 +353,10 @@ Loading new extension code is the owner's decision, every time:
 
 - It ALWAYS raises the yes/no question in the panel, with the badge and the
   notification: 「アドインを再読み込みして更新しますか？（現在 v0.4.1 → フォルダーの版 v0.4.2）」.
-- Nothing answers it for him: not "この会話では確認しない", not the timer,
-  not an unlock window. It is not a page command and never passes
-  `authorize()`. No answer in 120 s, or いいえ, means nothing happens.
+- Nothing answers it for him: not the timer, not an unlock window. It is
+  not a page command and never passes `authorize()`. It waits in the
+  queue as its own item; いいえ, or no answer within 24 hours, means
+  nothing happens.
 - It needs `--allow-write`, is refused while paused, and is written to the
   audit log like every command.
 
@@ -324,13 +381,16 @@ itself. So:
    「現在 v0.4.1 → フォルダーの版 v0.4.2」「照合コード: f7ef-1a00-3419」.
    The extension asks nothing without a well-formed hash from the relay; an
    agent cannot supply one (the relay drops the agent's arguments).
-4. After his はい the extension does not reload by itself. The relay hashes
-   the folder once more and only if it is unchanged sends `reload-go`; the
-   extension reloads on that message, for that hash, within 15 seconds, once.
-5. Audit (`audit.jsonl` on the browser host): his answer, with the running
-   version, the staged version and the full staged hash, the agent and the
-   time; then a line `stage: go` or `stage: refused` with the staged and
-   pinned hashes.
+4. After his はい the extension does not reload by itself. It tells the
+   relay (`reload-approved`, with the hash his item showed). The relay
+   hashes the folder THEN, which may be hours after the request, and sends
+   `reload-go` only if that hash is its pin and is the hash he was shown;
+   otherwise `reload-refused`. The extension reloads on `reload-go`, for
+   that hash, within 15 seconds, once.
+5. Audit (`audit.jsonl` on the browser host): the queued request, with the
+   running version, the staged version and the full staged hash, the agent
+   and the time; his answer; then a line `stage: go` or `stage: refused`
+   with the staged and pinned hashes.
 
 **What this does not protect against.** Both the relay and its pin are put on
 the laptop by `scitex-browser-bridge setup`, over the same SSH login that
@@ -506,9 +566,21 @@ Not requested: `debugger`, `<all_urls>`, `host_permissions`, `cookies`,
   origin (no other host is read or clicked), his own eyes on the items,
   total and address in the question, and the caps he set, which refuse
   what exceeds them. It is not removed.
-- Rule C is a heuristic over words, addresses and form methods. A control
-  whose label, address and form say nothing (an icon-only button wired with
-  script) is not asked about.
+- **Rule C is a best-effort backstop, not a guarantee.** It reads words,
+  addresses, form methods and whether the control sits in a dialog. A button
+  wired with script that has no dialog ancestor, no form and a harmless label
+  can still commit something without a question. On 2026-12-06 a change of
+  domain holder was committed by a dialog's 「確認」 button that nothing
+  asked about; that case is now asked (dialog rule, 「確認」 on a button) and
+  that site is denied until he unlocks it, but the class is not closed. A
+  flow with high consequences needs structural recognition and an unlock,
+  as the merchant order gate has: the generic rule alone is not enough.
+- Inside a dialog a button labelled exactly 閉じる / 戻る / いいえ / やめる /
+  close / back / no is not asked. A site that puts its commit behind such a
+  label is not caught by the dialog rule. キャンセル / cancel are asked
+  everywhere, as before.
+- The approvals queue binds a yes to a fingerprint of the control, the form
+  and the order, not to the whole page (see "The approvals queue").
 - The denylist is host-based and cannot name every bank or payment site.
   Rules B and C still apply on a site it misses.
 - If the panel is closed when a question is asked, the badge shows `?`; an
@@ -544,12 +616,19 @@ scitex-browser-bridge open URL
 scitex-browser-bridge --allow-write click SELECTOR
 scitex-browser-bridge --allow-write fill SELECTOR VALUE
 scitex-browser-bridge --allow-write reload-extension
+scitex-browser-bridge approvals list | wait ID | cancel ID
 scitex-browser-bridge inbox
 scitex-browser-bridge reply TEXT
 ```
 
 An answer with `signInRequired: true` means the site has signed the operator
 out: stop and wait for him.
+
+An answer with `pending: <id>` means the action waits for the owner's yes
+and nothing was done. Go on with other work; `approvals wait <id>
+--timeout N` returns the action's own result once he has answered, or
+`pending` again after N seconds. Do not send the command again: that
+adds a second item.
 
 A dropped SSH connection is retried (after 1 s and 3 s) for `status`, `list`,
 `snapshot`, `wait` and `inbox` only. Commands that act are sent once; if the

@@ -29,6 +29,26 @@ versions follow [Semantic Versioning](https://semver.org/).
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
+- Bridge (extension 0.4.8), **approvals queue**: a command that needs the
+  owner's yes no longer blocks for 120 s and dies; it returns `pending: <id>`
+  and waits in the side panel (who, origin, kind, question, since when, the
+  item's hash), each item with its own はい / いいえ. New CLI:
+  `approvals list | wait ID | cancel ID`. On his yes the stored command runs
+  again from the top and must arrive at the same question (fingerprint of
+  control, form, order or staged hash) in the same tab, else nothing is done.
+  Items end after 24 h, on tab close, on leaving the page, on pause, new
+  conversation and new pairing. Badge = count; one notification for the
+  queue. `reload-extension`: the relay hashes the staged folder when the yes
+  arrives (`reload-approved`) and only then sends `reload-go`.
+- Bridge (0.4.8), **removed**: 「この会話中は聞かない」 and its memory
+  (`skipApplies`, the `ask-always` message, the menu item). The audit value
+  `confirmed: "not asked this conversation"` can no longer occur. There is no
+  "approve all".
+- Bridge (0.4.8), **asked more often**: any button inside a dialog
+  (role=dialog / alertdialog, aria-modal, open `<dialog>`) unless it is
+  labelled exactly as a way out; 「確認」 on a button.
+- Bridge (0.4.8): `navi.onamae.com` is denied by default as
+  "domain management" (tier 1: the owner's 30-minute unlock per tab).
 - Bridge (extension 0.4.7): owner-confirmed purchases on a merchant site
   (`www.amazon.co.jp`, a reviewed list in `purchase.js`). The final order
   button is asked every time with items, quantities, total and address

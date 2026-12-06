@@ -213,19 +213,20 @@ test("QUESTION: always asked, no skip, no timer, no site permission answers it; 
   const bg = cache["background.js"];
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   const block = handle.slice(handle.indexOf("} else if (buy) {"), handle.indexOf("} else if (confirmReason("));
-  assert.match(block, /const yes = await askOperator\(purchaseQuestion\(agent, buy\.merchant, buy\.order, buy\.caps, buy\.spent\), agent, true\);/);
-  assert.match(block, /if \(!yes\) return \{ ok: false, error: "denied: the operator did not say yes to this action" \};\s*confirmed = "asked";/);
+  assert.match(block, /const wait = await queued\(msg, approved, t\.tab, purchaseQuestion\(agent, buy\.merchant, buy\.order, buy\.caps, buy\.spent\), "purchase",\s*\[buy\.merchant, orderKey\(buy\.order\)\]\);/);
+  assert.match(block, /if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*confirmed = "asked";/);
   for (const bad of ["skipNow", "skipApplies", "unlocked", "actUntil", "timerState", "confirmReason", "args."]) assert.equal(block.includes(bad), false, bad);
   // `buy` comes from one place, the gate, which reads the page itself
   assert.equal([...handle.matchAll(/buy = /g)].length, 2); // `let buy = null` and the gate's result
   assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject \}\);\s*if \(g\.refuse\) return \{ ok: false, error: "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
   // the gate runs before any question, so a refusal is never a question
-  assert.ok(handle.indexOf("purchaseGate(") < handle.indexOf("askOperator(", handle.indexOf("let buy = null;")));
+  assert.ok(handle.indexOf("purchaseGate(") < handle.indexOf("queued(", handle.indexOf("let buy = null;")));
   // the host decision (pause, timer, group, denylist, --allow-write) comes first and again after his answer
   assert.ok(handle.indexOf("let t = await check(msg, args);") < handle.indexOf("purchaseGate("));
   assert.ok(handle.lastIndexOf("t = await check(msg, args);") > handle.indexOf("purchaseQuestion("));
   // the question text goes to the panel's chat only: never over the socket
-  const ask = bg.slice(bg.indexOf("async function askOperator("), bg.indexOf("function denyAllConfirms("));
+  const ask = bg.slice(bg.indexOf("async function queued("), bg.indexOf("async function settled("));
+  assert.ok(ask.length > 200);
   assert.equal(/ws\.send|sock\.send/.test(ask), false);
 });
 
