@@ -24,7 +24,7 @@ const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "images.js", "attach.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://navi.onamae.com/domain", ...extra });
 
@@ -260,7 +260,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.5");
+  assert.equal(m.version, "0.4.6");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -650,7 +650,7 @@ test("panel: operator controls are accepted only from the extension's own panel 
 test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no grant buttons", async () => {
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(ids, ["askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
+  assert.deepEqual(ids, ["askAlways", "askSep", "attachBtn", "attachFile", "attached", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
     "menu", "micSetup", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "title", "toggle", "unlock", "voice"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
@@ -671,11 +671,11 @@ test("panel: nothing is ever inserted as HTML, and no page content reaches the c
   }
   // the only source of an operator message is the panel's own input box
   assert.equal([...panel.matchAll(/type: "chat-send"/g)].length, 1);
-  assert.match(panel, /const text = \$\("chatText"\)\.value;[\s\S]{0,80}send\(\{ type: "chat-send", text \}\)/);
+  assert.match(panel, /const text = \$\("chatText"\)\.value;[\s\S]{0,80}send\(\{ type: "chat-send", text, images: await attachments\.take\(\) \}\)/);
   const bg = await code("background.js");
   assert.equal([...bg.matchAll(/type: "chat"/g)].length, 1); // one place sends operator text to the bridge
   const chatSend = bg.slice(bg.indexOf("async function chatSend("), bg.indexOf("async function paint("));
-  assert.match(chatSend, /ws\.send\(JSON\.stringify\(\{ type: "chat", text \}\)\)/);
+  assert.match(chatSend, /const line = \{ type: "chat", text \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
   assert.equal(/inject\(|pageSnapshot|pageAct|tab\.title|\.url/.test(chatSend), false);
   const html = await src("panel.html");
   assert.equal(/<script(?![^>]*src="panel\.js")/.test(html), false); // no inline script

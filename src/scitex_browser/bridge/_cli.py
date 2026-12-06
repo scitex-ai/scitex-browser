@@ -379,6 +379,7 @@ def setup(cfg, stage):
             "--exclude=__pycache__",
             "_server.py",
             "_pin.py",
+            "_files.py",
             "extension.sha256",
             "extension",
             "laptop",
@@ -568,6 +569,8 @@ def main(argv=None):
                 "[%s] from: %s | to: %s\n%s\n"
                 % (m["ts"], m["from"], m["to"] or "(default)", m["text"])
             )
+            for path in m.get("files") or []:
+                _out("image (on the browser host): %s" % path)
     else:
         for line in unlocked_lines(res.get("unlocked")):
             _out(line)
