@@ -10,13 +10,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `scitex_browser.bridge` and the `scitex-browser-bridge` command: named
-  agents read and, with per-action approval, operate pages in the tab group
-  "SciTeX Agents" of the operator's own Chrome. MV3 extension with a side
-  panel (approvals, per-site access added by the operator, a fixed denylist
+  agents operate pages in the tab group "SciTeX Agents" of the operator's own
+  Chrome. The group is the grant: a tab he places in it is read, navigated,
+  clicked and filled without a question per action. Fixed floor: a denylist
   for banking, payment, password-manager, webmail, cloud-console and sign-in
-  sites, a time-boxed navigation grant capped at 2 hours, operator-to-agent
-  chat), a loopback-only relay, and an SSH-based CLI with retry for read-only
-  calls. See `src/scitex_browser/bridge/README.md`.
+  sites; password, one-time-code and card fields never read or filled; one
+  yes/no line in the chat before money and irreversible actions. MV3
+  extension (0.3.0) with a chat-only side panel, a loopback-only relay that
+  writes the audit log, and an SSH-based CLI with retry for read-only calls.
+  See `src/scitex_browser/bridge/README.md`.
 - New dependency `websockets` (the bridge relay).
 - `python -m scitex_browser` runs the bridge command.
 

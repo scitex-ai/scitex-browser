@@ -232,6 +232,57 @@ async def test_make_handler_relays_and_forwards_write_flag_strictly(paired):
     )
 
 
+async def test_make_handler_writes_audit_line_privately_and_keeps_it_from_agent(
+    paired,
+):
+    # Arrange
+    d, port, ext = paired
+    rec = {"ts": "t", "cmd": "click", "ok": True, "agent": "kkj", "confirmed": "asked"}
+
+    async def answer_one():
+        msg = json.loads(await ext.recv())
+        await ext.send(json.dumps({"id": msg["id"], "ok": True, "audit": rec}))
+
+    task = asyncio.create_task(answer_one())
+    # Act
+    res, _ = await _agent(port, {"cmd": "click", "args": {}, "agent": "kkj"})
+    await task
+    # Assert
+    path = d / "audit.jsonl"
+    assert (json.loads(path.read_text()), path.stat().st_mode & 0o777, res) == (
+        rec,
+        0o600,
+        {"ok": True},
+    )
+
+
+async def test_make_handler_gives_agents_no_way_to_answer_the_operators_question(
+    paired,
+):
+    # Arrange
+    d, port, ext = paired
+    req = {"cmd": "confirm-answer", "id": 1, "approve": True, "skip": True}
+
+    async def frames():
+        got = []
+        try:
+            while True:
+                got.append(json.loads(await asyncio.wait_for(ext.recv(), 0.6)))
+        except TimeoutError:
+            return got
+
+    task = asyncio.create_task(frames())
+    # Act
+    await _agent(port, {**req, "type": "confirm-answer", "timeout": 0.3})
+    got = await task
+    # Assert
+    # It reaches the extension only as an agent command, which the scope guard
+    # refuses as unknown; operator controls are taken from the panel page only.
+    assert [(m.get("type"), m.get("cmd"), sorted(m)) for m in got] == [
+        (None, "confirm-answer", ["agent", "allowWrite", "args", "cmd", "id"])
+    ]
+
+
 async def test_make_handler_tells_agent_when_no_extension(live):
     # Arrange
     d, port = live

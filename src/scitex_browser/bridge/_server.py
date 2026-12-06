@@ -14,9 +14,10 @@ pairing window is open (he opens it himself with the pairing launcher); the
 bridge then stores only a SHA-256 of the secret (ext.token.sha256, mode 0600).
 While one extension is connected, no other connection can take its place.
 
-The bridge only relays. Scope (tab group, granted sites, hard denylist,
-read-only, pause, operator prompts, time-boxed grant) is enforced inside the
-extension.
+The bridge only relays. Scope (tab group, hard denylist, secret fields, the
+yes/no question for money and irreversible actions, pause) is enforced inside
+the extension. Each command's audit line (url, action, time, agent; never a
+typed value) is appended to audit.jsonl (mode 0600) in the state directory.
 
 Chat: the operator types in the extension's side panel. Such a message is
 accepted ONLY on the paired extension connection, is stored in inbox.jsonl
@@ -193,6 +194,14 @@ def make_handler(state_dir, agent_token, state=None):
                     if msg.get("type") == "chat":
                         inbox_put(state_dir, msg.get("text"), next(state["ids"]))
                         continue
+                    # The audit line is written here, on the browser host, where
+                    # no agent command can reach it. It is not sent on.
+                    rec = msg.pop("audit", None)
+                    if isinstance(rec, dict):
+                        _append_private(
+                            state_dir / "audit.jsonl",
+                            json.dumps(rec, ensure_ascii=False)[:2000],
+                        )
                     fut = state["pending"].pop(msg.get("id"), None)
                     if fut is not None and not fut.done():
                         fut.set_result(msg)

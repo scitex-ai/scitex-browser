@@ -85,9 +85,23 @@ def test_main_refuses_writes_without_the_flag(tmp_path, args):
     assert proc.returncode == 1 and "needs --allow-write" in proc.stderr
 
 
-def test_main_has_no_command_to_start_a_grant_or_pair(tmp_path):
+def test_main_has_no_command_for_operator_controls(tmp_path):
     # Arrange
-    forbidden = ["grant", "grant-start", "pair", "pause", "resume", "chat"]
+    forbidden = [
+        "pair",
+        "pause",
+        "resume",
+        "chat",
+        "enable",
+        "timer",
+        "confirm",
+        "answer",
+        "yes",
+        "skip",
+        "never-ask",
+        "newtab",
+        "group",
+    ]
     # Act
     codes = [_run(tmp_path, [word])[0].returncode for word in forbidden]
     # Assert

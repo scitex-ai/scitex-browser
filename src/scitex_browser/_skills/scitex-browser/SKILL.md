@@ -61,7 +61,7 @@ rule and empirical verification table.
 * [13_interaction](13_interaction.md) — Resilient click/fill, popup handling
 * [14_auth-stealth-remote](14_auth-stealth-remote.md) — OAuth, stealth, ZenRows, CAPTCHA
 * [15_flows-dedicated-profile](15_flows-dedicated-profile.md) — Dedicated-profile launcher; GitHub fine-grained token flow (value to a callback only)
-* [16_bridge](16_bridge.md) — `scitex-browser-bridge`: agents operate the operator's own Chrome, tab group "SciTeX Agents" only, with approvals in a side panel
+* [16_bridge](16_bridge.md) — `scitex-browser-bridge`: agents operate the operator's own Chrome, tab group "SciTeX Agents" only, with a chat side panel and a fixed safety floor
 
 
 ## Environment

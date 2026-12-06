@@ -1,31 +1,38 @@
-// SciTeX Browser Bridge - service worker.
+// SciTeX Browser Bridge (v3) - service worker.
 //
 // Connects OUT to the local bridge on the loopback interface, using a pairing
 // secret this worker generates itself and keeps in chrome.storage, and runs
-// agent commands. Every command passes authorize() in guard.js, against tab,
-// group and granted-site data read fresh from the browser, both when it
-// arrives and again immediately before it acts. This worker never creates,
-// moves, groups, activates or closes tabs, and never opens a window: the
-// operator places tabs in the group by hand and answers prompts in the side
-// panel.
+// agent commands on the tabs the operator has placed in the agent tab group.
+// Every command passes authorize() in guard.js, against tab and group data
+// read fresh from the browser, when it arrives and again immediately before it
+// acts. This worker never creates, moves, groups, activates or closes tabs and
+// never opens a window: the operator places tabs in the group by hand.
 //
-// Operator-only controls (pairing, pause, time-boxed grant, chat, answers to
-// prompts) arrive as runtime messages and are accepted only from the side
-// panel page of this extension (isPanelSender). No agent command reaches them.
+// Operator-only controls (pairing, pause, timer, chat, yes/no answers) arrive
+// from the side panel page of this extension only (isPanelSender). No agent
+// command reaches them.
+//
+// What is kept where:
+//   chrome.storage.local    pairing secret, paused, the optional timer's end
+//   chrome.storage.session  the chat of the current conversation (chat.js)
+//   memory only             "don't ask again in this conversation"
+// There is no key, anywhere, that turns the yes/no question off for good.
 
 import {
-  GROUP_TITLE, WRITE_COMMANDS, hostsFromPatterns, resolvePinnedGroup, soleTab,
-  authorize, needsConfirm, auditRecord, safeFieldsFor, originOf, makeGrant,
-  grantValid, grantCovers, isPanelSender, cleanChatText, hostAllowed,
+  GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, resolvePinnedGroup, authorize,
+  accessGranted, actDeadline, actExpired, confirmReason, skipApplies, sensitiveField,
+  isLoginUrl, auditRecord, isPanelSender, cleanChatText,
 } from "./guard.js";
 import { deniedCategory } from "./denylist.js";
 import { pageSnapshot, pageAct } from "./page.js";
 import { BRIDGE_PORT } from "./config.js";
+import {
+  pageOf, conversationId, chatAppend, chatPatch, loginNotice, scanGroup, resetConversation,
+} from "./chat.js";
+import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js";
 
 const KEEPALIVE_MS = 20000;
 const CONFIRM_MS = 120000;
-const LOG_MAX = 50;
-const CHAT_KEEP = 60;
 const PANEL_URL = chrome.runtime.getURL("panel.html");
 let lastLink = "never connected";
 
@@ -34,12 +41,9 @@ let keepalive = null;
 let connected = false;
 let busy = 0;
 let killGen = 0; // bumped when the operator pauses: in-flight actions stop
-let confirmSeq = 0;
-const confirms = new Map(); // id -> { details, deadline, resolve }
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-class Stopped extends Error {}
+let skip = null; // { conversationId }: memory only, see guard.js
+const panels = new Set(); // open side panel ports
+const confirms = new Map(); // id -> { deadline, resolve }
 
 // Clicking the toolbar icon opens the side panel (the operator's gesture).
 if (chrome.sidePanel) chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -49,10 +53,15 @@ async function isPaused() {
   return s.paused !== false;
 }
 
-// The allowlist is what Chrome says the operator granted, read each time.
-async function allowedHosts() {
+async function timerState() {
+  const s = await chrome.storage.local.get({ actUntil: null });
+  return { actUntil: s.actUntil, expired: actExpired(s.actUntil, Date.now()) };
+}
+
+// Host access is what Chrome says the operator enabled, read each time.
+async function hasAccess() {
   const p = await chrome.permissions.getAll();
-  return hostsFromPatterns(p.origins);
+  return accessGranted(p.origins);
 }
 
 // The pairing secret is generated here, on the operator's click, and lives only
@@ -67,58 +76,27 @@ async function startPairing() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const secret = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
   await chrome.storage.local.set({ pairSecret: secret });
-  await clearGrant("pairing changed");
   if (ws) ws.close();
   ws = null;
   await connect(true);
 }
 
-// ------------------------------------------------------- time-boxed grant
-// Lives in chrome.storage.session: gone when Chrome restarts.
-async function readTab(tabId) {
-  const tab = await chrome.tabs.get(Number(tabId)).catch(() => null);
-  let group = null;
-  if (tab && Number.isInteger(tab.groupId) && tab.groupId >= 0) {
-    group = await chrome.tabGroups.get(tab.groupId).catch(() => null);
-  }
-  const pinnedGroupId = resolvePinnedGroup(await chrome.tabGroups.query({}));
-  return { tab, group, pinnedGroupId };
+async function newConversation() {
+  skip = null;
+  denyAllConfirms();
+  await resetConversation();
+  await scanGroup().catch(() => {});
 }
 
-async function clearGrant(why) {
-  const { grant } = await chrome.storage.session.get({ grant: null });
-  if (!grant) return;
-  await chrome.storage.session.remove("grant");
-  await logLine({ ts: new Date().toISOString(), cmd: "grant-end", ok: true, url: grant.origin, error: why });
-  paint().catch(() => {});
-}
-
-// Returns the grant when it is still valid, else clears it and returns null.
-async function liveGrant() {
-  const { grant } = await chrome.storage.session.get({ grant: null });
-  if (!grant) return null;
-  const t = await readTab(grant.tabId);
-  const ok = !(await isPaused()) && grantValid({
-    grant, now: Date.now(), tab: t.tab, group: t.group, pinnedGroupId: t.pinnedGroupId,
-    allowedHosts: await allowedHosts(),
-  });
-  if (ok) return grant;
-  await clearGrant("expired, paused, or the tab left the site or the group");
-  return null;
-}
-
-async function startGrant(choice, tabId) {
-  if (await isPaused()) return { ok: false, error: "paused" };
-  const t = await readTab(tabId);
-  const grant = makeGrant({
-    choice, tab: t.tab, group: t.group, pinnedGroupId: t.pinnedGroupId,
-    allowedHosts: await allowedHosts(), now: Date.now(),
-  });
-  if (!grant) return { ok: false, error: "that tab is not a granted site inside the agent group" };
-  await chrome.storage.session.set({ grant });
-  await logLine({ ts: new Date().toISOString(), cmd: "grant-start", ok: true, url: grant.origin, error: choice });
-  paint().catch(() => {});
-  return { ok: true, grant };
+// Operator -> agents. The text comes from the panel's own input box and from
+// nowhere else; it is sent only over the paired connection.
+async function chatSend(raw) {
+  const text = cleanChatText(raw);
+  if (!text) return { ok: false, error: "empty" };
+  if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return { ok: false, error: "bridge not connected" };
+  ws.send(JSON.stringify({ type: "chat", text }));
+  await chatAppend({ kind: "out", text });
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------- indicator
@@ -126,150 +104,132 @@ async function paint() {
   const paused = await isPaused();
   const acting = busy > 0;
   const asking = confirms.size > 0;
-  const { grant } = await chrome.storage.session.get({ grant: null });
-  const left = grant ? Math.max(0, Math.ceil((grant.expiresAt - Date.now()) / 60000)) : 0;
   let text = "";
   let badge = "#1E293B";
   if (asking) { text = "?"; badge = "#D93025"; }
   else if (acting) { text = "AGT"; badge = "#D93025"; }
   else if (paused) { text = "II"; badge = "#5F6368"; }
   else if (!connected) { text = "off"; badge = "#5F6368"; }
-  else if (grant && left > 0) { text = left + "m"; badge = "#B45309"; }
   await chrome.action.setBadgeBackgroundColor({ color: badge });
   await chrome.action.setBadgeText({ text });
   const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
   if (pinned != null) {
-    const color = asking || acting ? "red" : paused ? "grey" : grant && left > 0 ? "orange" : "blue";
+    const color = asking || acting ? "red" : paused ? "grey" : "blue";
     await chrome.tabGroups.update(pinned, { color }).catch(() => {});
   }
 }
 
-async function logLine(rec) {
-  const { log } = await chrome.storage.local.get({ log: [] });
-  log.push(rec);
-  await chrome.storage.local.set({ log: log.slice(-LOG_MAX) });
+// ----------------------------------------------------------- yes/no question
+// One line in the chat. No window is created, so nothing takes the keyboard or
+// the pointer away from what he is doing. Unanswered = no.
+async function skipNow() {
+  return skipApplies({
+    skip, conversationId: await conversationId(), panelOpen: panels.size > 0, paused: await isPaused(),
+  });
 }
 
-// ------------------------------------------------------- operator confirmation
-// Shown in the side panel. No window is created, so nothing takes the
-// keyboard or the pointer away from what he is doing. Unanswered = refused.
-function askOperator(details) {
-  return new Promise((resolve) => {
-    const id = ++confirmSeq;
+async function askOperator(text, agent) {
+  const id = Date.now() * 100 + Math.floor(Math.random() * 100);
+  const deadline = Date.now() + CONFIRM_MS;
+  await chatAppend({ kind: "ask", id, agent, text, deadline, answer: "" });
+  const answer = await new Promise((resolve) => {
     const done = (v) => {
       if (!confirms.has(id)) return;
       confirms.delete(id);
-      paint().catch(() => {});
       resolve(v);
     };
-    confirms.set(id, { details, deadline: Date.now() + CONFIRM_MS, resolve: done });
+    confirms.set(id, { deadline, resolve: done });
     paint().catch(() => {});
-    setTimeout(() => done(false), CONFIRM_MS);
+    setTimeout(() => done("timeout"), CONFIRM_MS);
   });
+  await chatPatch(id, { answer });
+  paint().catch(() => {});
+  return answer === "yes";
 }
 
 function denyAllConfirms() {
-  for (const entry of [...confirms.values()]) entry.resolve(false);
+  for (const entry of [...confirms.values()]) entry.resolve("no");
 }
 
-// ------------------------------------------------------------------ helpers
-// Read the target tab and its group from the browser. The agent supplies at
-// most a tab id; group membership is never taken from the agent.
-async function resolveTarget(args) {
-  const pinnedGroupId = resolvePinnedGroup(await chrome.tabGroups.query({}));
-  let tab = null;
-  let group = null;
-  const explicit = args.tabId != null;
-  if (explicit) {
-    tab = await chrome.tabs.get(Number(args.tabId)).catch(() => null);
-  } else if (pinnedGroupId != null) {
-    tab = soleTab(await chrome.tabs.query({ groupId: pinnedGroupId }));
-  }
-  if (tab && Number.isInteger(tab.groupId) && tab.groupId >= 0) {
-    group = await chrome.tabGroups.get(tab.groupId).catch(() => null);
-  }
-  return { pinnedGroupId, tab, group, explicit };
-}
-
-async function check(msg, args) {
-  const t = await resolveTarget(args);
-  const hosts = await allowedHosts();
-  const decision = authorize({
-    cmd: msg.cmd, allowWrite: msg.allowWrite === true, paused: await isPaused(),
-    tab: t.tab, group: t.group, pinnedGroupId: t.pinnedGroupId,
-    allowedHosts: hosts, targetUrl: args.url,
-  });
-  return { ...t, hosts, decision };
-}
-
-async function waitComplete(tabId, timeoutMs, stopped) {
-  const end = Date.now() + timeoutMs;
-  await sleep(150);
-  for (;;) {
-    if (stopped()) throw new Stopped();
-    const t = await chrome.tabs.get(tabId).catch(() => null);
-    if (!t) throw new Error("tab closed");
-    if (t.status === "complete" || Date.now() >= end) return t;
-    await sleep(200);
-  }
-}
-
-async function inject(tabId, func, args) {
-  const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
-  return res ? res.result : null;
+function question(cmd, agent, args, element) {
+  if (cmd === "open") return agent + ": " + pageOf(args.url) + " を開いてよいですか？";
+  const what = element.kind === "link" ? "リンク" : "ボタン";
+  return agent + ": " + what + "「" + (element.label || String(args.selector || "").slice(0, 60)) + "」を押してよいですか？";
 }
 
 // ----------------------------------------------------------------- dispatch
+async function check(msg, args) {
+  const t = await resolveTarget(args);
+  const decision = authorize({
+    cmd: msg.cmd, allowWrite: msg.allowWrite === true, paused: await isPaused(),
+    expired: (await timerState()).expired, access: await hasAccess(),
+    tab: t.tab, group: t.group, pinnedGroupId: t.pinnedGroupId, targetUrl: args.url,
+  });
+  return { ...t, decision };
+}
+
+const SIGN_IN = "denied: sign-in page; the operator signs in himself, agents never touch a sign-in form";
+
+// What the agent gets back after an action that may have landed on a sign-in page.
+async function landed(tab, extra) {
+  const out = { ok: true, tabId: tab.id, url: tab.url || "", title: tab.title || "", ...extra };
+  if (isLoginUrl(tab.url || "")) {
+    await loginNotice(tab);
+    out.signInRequired = true;
+  }
+  return out;
+}
+
 async function handle(msg, stopped) {
   const cmd = msg.cmd;
   const args = msg.args || {};
+  const agent = String(msg.agent || "unknown").slice(0, 60);
 
   let t = await check(msg, args);
   if (!t.decision.ok) return { ok: false, error: "denied: " + t.decision.reason };
 
-  let elementLabel = "";
-  let elementHref = "";
-  const safeNames = t.tab && t.tab.url ? safeFieldsFor(t.tab.url, t.hosts) : [];
+  const describe = () => inject(t.tab.id, pageAct, ["describe", String(args.selector || ""), "", FIELD_RULES]);
+  let element = null;
   if (WRITE_COMMANDS.includes(cmd)) {
-    const d = await inject(t.tab.id, pageAct, ["describe", String(args.selector || ""), "", safeNames]);
-    if (!d || !d.ok) return { ok: false, error: (d && d.error) || "element not found" };
-    if (cmd === "fill" && d.sensitive) {
-      return { ok: false, error: "denied: credential/payment fields are never written by agents (" + d.sensitive + ")" };
+    if (isLoginUrl(t.tab.url)) {
+      await loginNotice(t.tab);
+      return { ok: false, error: SIGN_IN, signInRequired: true };
     }
-    if (cmd === "fill" && !d.safe) {
-      return { ok: false, error: "denied: field \"" + d.field + "\" is not on the reviewed safe-field list" };
+    element = await describe();
+    if (!element || !element.ok) return { ok: false, error: (element && element.error) || "element not found" };
+    if (element.signIn) {
+      await loginNotice(t.tab);
+      return { ok: false, error: SIGN_IN, signInRequired: true };
     }
-    elementLabel = d.label;
-    elementHref = d.href;
+    if (cmd === "fill") {
+      if (!element.isField) return { ok: false, error: "element is not a form field" };
+      const secret = element.secret || sensitiveField(element.field);
+      if (secret) return { ok: false, error: "denied: credential, one-time-code and payment fields are never written by agents (" + secret + ")" };
+    }
   }
 
-  // Floor first, grant second: needsConfirm() decides, the grant can only
-  // remove the prompt of a non-sensitive navigation inside its own origin.
-  const grant = await liveGrant();
-  const covered = grantCovers({ grantOk: grant != null, grant, cmd, tab: t.tab, targetUrl: args.url });
-  const why = needsConfirm({ cmd, tabUrl: t.tab && t.tab.url, targetUrl: args.url, covered });
-  if (why) {
-    const approved = await askOperator({
-      why, cmd, kind: cmd === "open" ? "navigation" : "action", href: elementHref,
-      agent: String(msg.agent || "unknown").slice(0, 60),
-      page: t.tab && t.tab.url ? t.tab.url.split("?")[0] : "", target: args.url || "",
-      element: elementLabel, selector: String(args.selector || "").slice(0, 200),
-      value: cmd === "fill" ? String(args.value ?? "") : "",
-    });
-    if (stopped()) throw new Stopped();
-    if (!approved) return { ok: false, error: "denied: the operator did not approve this action" };
+  // Money and irreversible actions: one yes/no line, unless he said "not in
+  // this conversation" and that still holds at this moment.
+  let confirmed = "";
+  if (confirmReason({ cmd, targetUrl: args.url, element })) {
+    if (await skipNow()) {
+      confirmed = "not asked this conversation";
+    } else {
+      const yes = await askOperator(question(cmd, agent, args, element), agent);
+      if (stopped()) throw new Stopped();
+      if (!yes) return { ok: false, error: "denied: the operator did not say yes to this action" };
+      confirmed = "asked";
+    }
   }
-  // Decide again on fresh data immediately before acting, prompted or not.
+  // Decide again on fresh data immediately before acting, asked or not.
   t = await check(msg, args);
   if (!t.decision.ok) return { ok: false, error: "denied: " + t.decision.reason };
   if (stopped()) throw new Stopped();
-  const auto = covered && !why;
-  if (auto) {
-    // Unprompted only while the grant still stands at the moment of acting.
-    const now = await liveGrant();
-    if (!grantCovers({ grantOk: now != null, grant: now, cmd, tab: t.tab, targetUrl: args.url })) {
-      return { ok: false, error: "denied: the time-boxed grant ended; send the command again to ask the operator" };
-    }
+  if (element && confirmed === "asked") {
+    // He said yes to what the page showed then: it must still be that.
+    const now = await describe();
+    const same = now && now.ok && ["label", "kind", "href", "formAction", "formMethod", "submits"].every((k) => now[k] === element[k]);
+    if (!same || now.signIn) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
   }
 
   const tab = t.tab;
@@ -278,38 +238,40 @@ async function handle(msg, stopped) {
     case "list": {
       const tabs = [];
       for (const x of await chrome.tabs.query({ groupId: t.pinnedGroupId })) {
-        tabs.push({ tabId: x.id, url: x.url || "(site not granted: hidden)", title: x.title || "" });
+        const c = x.url ? deniedCategory(x.url) : "";
+        tabs.push({ tabId: x.id, url: c ? "(hard-denied: " + c + ")" : x.url || "(not readable)", title: c ? "" : x.title || "" });
       }
-      return { ok: true, group: GROUP_TITLE, tabs, allowedHosts: t.hosts, grant: grant ? { origin: grant.origin, expiresAt: grant.expiresAt } : null };
+      const timer = await timerState();
+      return { ok: true, group: GROUP_TITLE, tabs, enabled: await hasAccess(), actUntil: timer.actUntil };
     }
     case "open": {
       await chrome.tabs.update(tab.id, { url: args.url });
-      const after = await waitComplete(tab.id, timeout, stopped);
-      await liveGrant(); // a redirect off the site ends the grant at once
-      return { ok: true, tabId: tab.id, url: after.url || "", title: after.title || "", auto };
+      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed });
     }
     case "snapshot": {
-      const snap = await inject(tab.id, pageSnapshot, [Number(args.maxText) || 20000, safeNames]);
-      return { ok: true, tabId: tab.id, ...snap };
+      const snap = await inject(tab.id, pageSnapshot, [Number(args.maxText) || 20000, FIELD_RULES]);
+      if (!snap) return { ok: false, error: "the page could not be read" };
+      const out = { ok: true, tabId: tab.id, ...snap };
+      delete out.signIn;
+      if (snap.signIn || isLoginUrl(snap.url)) {
+        await loginNotice({ id: tab.id, url: snap.url });
+        out.signInRequired = true;
+      }
+      return out;
     }
     case "click":
     case "fill": {
-      const r = await inject(tab.id, pageAct, [cmd, String(args.selector || ""), String(args.value ?? ""), safeNames]);
+      const r = await inject(tab.id, pageAct, [cmd, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES]);
       if (!r || !r.ok) return { ok: false, error: (r && r.error) || "page action failed" };
       await sleep(500);
-      const after = await waitComplete(tab.id, timeout, stopped);
-      await liveGrant();
-      return { ok: true, tabId: tab.id, url: after.url || "", title: after.title || "" };
+      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed });
     }
     case "wait": {
-      if (!args.selector) {
-        const after = await waitComplete(tab.id, timeout, stopped);
-        return { ok: true, tabId: tab.id, url: after.url || "", title: after.title || "" };
-      }
+      if (!args.selector) return landed(await waitComplete(tab.id, timeout, stopped));
       const end = Date.now() + timeout;
       while (Date.now() < end) {
         if (stopped()) throw new Stopped();
-        const r = await inject(tab.id, pageAct, ["exists", String(args.selector), "", []]).catch(() => null);
+        const r = await inject(tab.id, pageAct, ["exists", String(args.selector), "", FIELD_RULES]).catch(() => null);
         if (r && r.ok && r.count > 0) return { ok: true, tabId: tab.id, count: r.count, url: tab.url };
         await sleep(300);
       }
@@ -333,30 +295,16 @@ async function run(msg) {
       ? { ok: false, error: "stopped by the operator (pause)" }
       : { ok: false, error: String((e && e.message) || e).slice(0, 300) };
   }
-  await logLine(auditRecord(msg.cmd, msg.args, result, result && result.url, msg.agent));
+  if (!result.confirmed) delete result.confirmed;
+  // The audit record travels with the answer and is written to disk outside
+  // the browser. Nothing of it is kept or shown here.
+  result.audit = auditRecord(msg.cmd, msg.args, result, result && result.url, msg.agent);
+  scanGroup().catch(() => {});
   setTimeout(() => {
     busy = Math.max(0, busy - 1);
     paint().catch(() => {});
   }, 1200);
   return result;
-}
-
-// ---------------------------------------------------------------------- chat
-async function chatAppend(entry) {
-  const { chat } = await chrome.storage.session.get({ chat: [] });
-  chat.push(entry);
-  await chrome.storage.session.set({ chat: chat.slice(-CHAT_KEEP) });
-}
-
-// Operator -> agents. The text comes from the panel's own input box and from
-// nowhere else; it is sent only over the paired connection.
-async function chatSend(raw) {
-  const text = cleanChatText(raw);
-  if (!text) return { ok: false, error: "empty" };
-  if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return { ok: false, error: "bridge not connected" };
-  ws.send(JSON.stringify({ type: "chat", text }));
-  await chatAppend({ dir: "out", text, ts: Date.now() });
-  return { ok: true };
 }
 
 // --------------------------------------------------------------- connection
@@ -394,7 +342,7 @@ async function connect(pairing) {
     }
     if (msg.type === "chat-reply") {
       const text = cleanChatText(msg.text);
-      if (text) await chatAppend({ dir: "in", agent: String(msg.agent || "agent").slice(0, 60), text, ts: Date.now() });
+      if (text) await chatAppend({ kind: "in", agent: String(msg.agent || "agent").slice(0, 60), text });
       return;
     }
     if (msg.id == null || typeof msg.cmd !== "string") return;
@@ -419,70 +367,90 @@ chrome.alarms.create("reconnect", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== "reconnect") return;
   connect(false);
-  liveGrant().then(() => paint()).catch(() => {});
+  scanGroup().then(() => paint()).catch(() => {});
 });
-chrome.runtime.onStartup.addListener(() => {
-  chrome.storage.session.remove("grant").catch(() => {});
+chrome.runtime.onStartup.addListener(() => connect(false));
+chrome.runtime.onInstalled.addListener(() => {
+  // Left over from earlier versions: the in-browser log and the timed grant.
+  chrome.storage.local.remove(["log"]).catch(() => {});
+  chrome.storage.session.remove(["grant"]).catch(() => {});
   connect(false);
 });
-chrome.runtime.onInstalled.addListener(() => connect(false));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.paused) {
     if (changes.paused.newValue !== false) {
       killGen++;
+      skip = null;
       denyAllConfirms();
-      clearGrant("paused").catch(() => {});
     }
     paint().catch(() => {});
   }
 });
-// The grant ends the moment its tab navigates away, leaves the group or closes,
-// or the site is removed from the granted list.
-chrome.tabs.onUpdated.addListener(() => { liveGrant().catch(() => {}); });
-chrome.tabs.onRemoved.addListener(() => { liveGrant().catch(() => {}); });
-chrome.permissions.onRemoved.addListener(() => { liveGrant().catch(() => {}); });
+chrome.tabs.onUpdated.addListener((id, info) => {
+  if (info.url || info.groupId != null || info.status === "complete") scanGroup().catch(() => {});
+});
+chrome.tabs.onRemoved.addListener(() => { scanGroup().catch(() => {}); });
+
+// The side panel holds a port open while it is open. When the last one
+// closes, "don't ask again in this conversation" ends.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "panel" || !isPanelSender(port.sender, chrome.runtime.id, PANEL_URL)) {
+    port.disconnect();
+    return;
+  }
+  panels.add(port);
+  port.onDisconnect.addListener(() => {
+    panels.delete(port);
+    if (panels.size === 0) skip = null;
+  });
+});
 
 async function panelState() {
   const cfg = await loadConfig();
-  const hosts = await allowedHosts();
   const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
-  const tabs = [];
-  if (pinned != null) {
-    for (const x of await chrome.tabs.query({ groupId: pinned })) {
-      const origin = originOf(x.url || "");
-      tabs.push({
-        tabId: x.id, title: (x.title || "").slice(0, 80), origin,
-        granted: !!origin && hostAllowed(x.url, hosts), denied: origin ? deniedCategory(x.url) : "",
-      });
-    }
-  }
-  const grant = await liveGrant();
-  const s = await chrome.storage.local.get({ paused: false, log: [] });
+  const tabCount = await scanGroup().catch(() => 0);
+  const timer = await timerState();
   const { chat } = await chrome.storage.session.get({ chat: [] });
   return {
-    connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null,
-    paused: s.paused !== false, hosts, tabs, grant, now: Date.now(),
-    confirms: [...confirms.entries()].map(([id, e]) => ({ id, deadline: e.deadline, ...e.details })),
-    chat, log: s.log.slice(-20),
+    connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
+    paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
+    skipping: await skipNow(), now: Date.now(), open: [...confirms.keys()], chat,
   };
+}
+
+async function setTimer(choice) {
+  if (choice === "off") {
+    await chrome.storage.local.set({ actUntil: null });
+    return { ok: true };
+  }
+  const until = actDeadline(choice, Date.now());
+  if (until == null) return { ok: false, error: "unknown choice" };
+  await chrome.storage.local.set({ actUntil: until });
+  return { ok: true };
+}
+
+async function answer(m) {
+  const entry = confirms.get(Number(m.id));
+  if (!entry) return { ok: false, error: "no longer open" };
+  // "Not in this conversation" is taken only together with a yes, from the open panel.
+  if (m.approve === true && m.skip === true && panels.size > 0) skip = { conversationId: await conversationId() };
+  entry.resolve(m.approve === true ? "yes" : "no");
+  return { ok: true };
 }
 
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   // Operator controls: only the side panel page of this extension.
   if (!m || !isPanelSender(sender, chrome.runtime.id, PANEL_URL)) return false;
-  const answer = (p) => { p.then(reply, (e) => reply({ ok: false, error: String((e && e.message) || e) })); return true; };
-  if (m.type === "state") return answer(panelState());
-  if (m.type === "pair") return answer(startPairing().then(() => ({ ok: true })));
-  if (m.type === "pause") return answer(chrome.storage.local.set({ paused: m.value !== false }).then(() => ({ ok: true })));
-  if (m.type === "grant-start") return answer(startGrant(String(m.choice), Number(m.tabId)));
-  if (m.type === "grant-stop") return answer(clearGrant("stopped by the operator").then(() => ({ ok: true })));
-  if (m.type === "chat-send") return answer(chatSend(m.text));
-  if (m.type === "confirm-answer") {
-    const entry = confirms.get(Number(m.id));
-    if (entry) entry.resolve(m.approve === true);
-    reply({ ok: true });
-    return false;
-  }
+  const send = (p) => { p.then(reply, (e) => reply({ ok: false, error: String((e && e.message) || e) })); return true; };
+  const done = () => ({ ok: true });
+  if (m.type === "state") return send(panelState());
+  if (m.type === "pair") return send(startPairing().then(done));
+  if (m.type === "pause") return send(chrome.storage.local.set({ paused: m.value !== false }).then(done));
+  if (m.type === "timer") return send(setTimer(String(m.choice)));
+  if (m.type === "new-conversation") return send(newConversation().then(done));
+  if (m.type === "ask-always") { skip = null; reply(done()); return false; }
+  if (m.type === "chat-send") return send(chatSend(m.text));
+  if (m.type === "confirm-answer") return send(answer(m));
   return false;
 });
 connect(false);
