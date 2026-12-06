@@ -5,7 +5,7 @@ import {
   GROUP_TITLE, READ_COMMANDS, WRITE_COMMANDS, BROAD_ORIGIN, FIELD_RULES, ACT_CHOICES,
   accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, actDeadline, actExpired,
   isLoginUrl, siteName, isMoneyUrl, confirmReason, skipApplies, sensitiveField, authorize,
-  isPanelSender, cleanChatText, CHAT_MAX, auditRecord,
+  isPanelSender, cleanChatText, CHAT_MAX, auditRecord, panelTitle,
   UNLOCK_MS, PANEL_GESTURE_TIERS, OWNER_HINT, denialReason, unlockCovers,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
 import {
@@ -258,7 +258,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.0");
+  assert.equal(m.version, "0.4.1");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -614,7 +614,7 @@ test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no 
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(ids, ["askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
-    "menu", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "toggle", "unlock"]);
+    "menu", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "title", "toggle", "unlock"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
   }
@@ -666,4 +666,25 @@ test("audit record never carries a typed value or a query string, and says how a
   assert.equal(auditRecord("click", { selector: "text=解約" }, { ok: true, confirmed: "not asked this conversation" }, "").confirmed, "not asked this conversation");
   assert.equal(auditRecord("snapshot", {}, { ok: true }, "https://example.com/").confirmed, undefined);
   assert.equal(auditRecord("click", {}, { ok: false, error: "denied: x" }, "").error, "denied: x");
+});
+
+// ============================================================ panel: version
+test("panel: the header shows the loaded extension's version, read from its manifest", async () => {
+  const m = JSON.parse(await src("manifest.json"));
+  assert.equal(panelTitle(m.version), "SciTeX Agents (v" + m.version + ")");
+  assert.equal(panelTitle("0.4.1"), "SciTeX Agents (v0.4.1)");
+  assert.equal(panelTitle("12.0.3.4"), "SciTeX Agents (v12.0.3.4)");
+  // anything that is not a plain version shows the name alone, never odd text
+  for (const v of [undefined, null, "", 5, "v1", "1", "1.2.3-beta", "<b>1.0</b>", "1.2.3.4.5", {}]) {
+    assert.equal(panelTitle(v), "SciTeX Agents", String(v));
+  }
+  // built at runtime from the manifest, as text; no version number is written in the panel's files
+  const panel = await code("panel.js");
+  assert.match(panel, /\$\("title"\)\.textContent = panelTitle\(chrome\.runtime\.getManifest\(\)\.version\);/);
+  const html = await src("panel.html");
+  assert.match(html, /<span class="title" id="title">SciTeX Agents<\/span>/);
+  for (const text of [panel, html, await code("guard.js")]) assert.equal(/\d+\.\d+\.\d+/.test(text), false);
+  // one line at the panel's narrow width: the title does not wrap or shrink; the status gives way
+  assert.match(html, /header \.title \{ font-weight: 600; white-space: nowrap; flex: none; \}/);
+  assert.match(html, /#status \{ flex: 1; min-width: 0;[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
 });

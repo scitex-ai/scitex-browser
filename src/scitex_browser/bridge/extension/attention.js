@@ -2,7 +2,10 @@
 //
 // A question the owner never sees is answered "no" after 120 seconds, every
 // time, and the confirm model is then useless. So while one is open the
-// worker raises a desktop notification that says what is being asked.
+// worker raises a desktop notification. Its title carries the first line of
+// the question (who asks, and which control); its body is the same fixed
+// sentence every time. What would be sent - field names and values - is shown
+// in the side panel only and never goes to the OS notification centre.
 //
 // Safety, same as for every operator control:
 //   - The notification has NO buttons. It cannot answer the question. The
@@ -12,21 +15,21 @@
 //     in the window that holds the agent group. chrome.sidePanel.open is
 //     called from that click and from nowhere else; without his click the
 //     panel is never opened and nothing takes focus from what he is doing.
-//   - The text is the question the worker built itself; it is shown as plain
-//     text by the system.
+//   - The title is the first line of the question the worker built itself,
+//     shown as plain text by the system; the body is a constant.
 // This file is the only one that uses chrome.notifications or
 // chrome.sidePanel.open (guard.test.mjs holds every other file to that).
 
 const PREFIX = "ask-";
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
+export const NOTICE_BODY = "サイドパネルで内容を確認して「はい／いいえ」を押してください（答えないと実行しません）";
+
 // Pure. text: the question as shown in the panel (first line = what is asked).
+// Nothing after the first line reaches the notification.
 export function attentionNotice(text) {
-  const lines = String(text == null ? "" : text).split("\n").map((l) => l.trim()).filter(Boolean);
-  return {
-    title: cut("エージェントが確認を待っています: " + (lines[0] || ""), 120),
-    message: cut(lines.slice(1).concat(["サイドパネルで「はい／いいえ」を答えてください（答えないと実行しません）"]).join("\n"), 400),
-  };
+  const first = String(text == null ? "" : text).split("\n").map((l) => l.trim()).filter(Boolean)[0] || "";
+  return { title: cut("エージェントが確認を待っています: " + first, 120), message: NOTICE_BODY };
 }
 
 export function raise(id, text) {

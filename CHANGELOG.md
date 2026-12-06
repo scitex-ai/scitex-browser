@@ -29,6 +29,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
+- Bridge (extension 0.4.1): the side panel's header shows the version of the
+  loaded extension, `SciTeX Agents (v0.4.1)`, read from its manifest. The
+  desktop notification for a pending question now has a fixed body
+  (「サイドパネルで内容を確認して「はい／いいえ」を押してください」); the field names and
+  values of what would be sent are shown in the side panel only.
 - Bridge: owner-unlocked hosts (extension 0.4.0). The denylist now has two
   tiers. Tier 1 (webmail, mail/account consoles, cloud and developer
   consoles) stays denied by default, and the owner can allow one exact host

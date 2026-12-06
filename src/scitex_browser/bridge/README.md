@@ -141,6 +141,9 @@ What that means:
 
 ## The panel
 
+The header reads `SciTeX Agents (vN.N.N)`: the version of the extension that
+is loaded, read from its manifest.
+
 Chat only: his messages on the right, agent replies on the left with the
 agent's name, a text box and a send button. One status line and a pause
 button in the header. The 「…」 menu holds: new conversation, the optional

@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { attentionNotice, raise, lower, listen } from "../../../src/scitex_browser/bridge/extension/attention.js";
+import { attentionNotice, NOTICE_BODY, raise, lower, listen } from "../../../src/scitex_browser/bridge/extension/attention.js";
 import { unlockedQuestion } from "../../../src/scitex_browser/bridge/extension/unlock.js";
 
 const ALL = "../../../src/scitex_browser/bridge/";
@@ -23,19 +23,29 @@ function fakeChrome() {
   return c;
 }
 
-test("notice: the title says what is being asked; the body tells him where to answer", () => {
+test("notice: the title says what is being asked; the body is one fixed sentence, never the fields", () => {
   const n = attentionNotice("kkj: ボタン「確定」を押してよいですか？");
   assert.equal(n.title, "エージェントが確認を待っています: kkj: ボタン「確定」を押してよいですか？");
-  assert.ok(n.message.includes("サイドパネルで「はい／いいえ」を答えてください"));
-  // an unlocked-host question: the first line in the title, the fields below
+  assert.equal(n.message, "サイドパネルで内容を確認して「はい／いいえ」を押してください（答えないと実行しません）");
+  assert.equal(NOTICE_BODY, n.message);
+  // an unlocked-host question: the first line in the title; the fields stay in the panel
   const q = unlockedQuestion({ cmd: "click", agent: "kkj", host: "cp.onamae.ne.jp", element: { label: "保存", formFields: [
     { label: "許可する差出人", value: "info@example.co.jp", field: { type: "text", name: "wl" }, secret: "" }] } });
   const u = attentionNotice(q);
   assert.equal(u.title, "エージェントが確認を待っています: kkj: [cp.onamae.ne.jp] ボタン「保存」を押してよいですか？");
-  assert.ok(u.message.startsWith("送信される内容:\n・許可する差出人: info@example.co.jp\n"));
+  assert.equal(u.message, NOTICE_BODY);
+  assert.equal(JSON.stringify(u).includes("info@example.co.jp") || JSON.stringify(u).includes("許可する差出人") || JSON.stringify(u).includes("送信される内容"), false);
+  // a fill: the typed value is on the question's second line, so it stays in the panel too
+  const f = attentionNotice(unlockedQuestion({ cmd: "fill", agent: "kkj", host: "cp.onamae.ne.jp", value: "typed-VALUE@example.jp", selector: "#wl",
+    element: { label: "許可する差出人", field: { type: "text", name: "whitelist" }, secret: "" } }));
+  assert.equal(f.message, NOTICE_BODY);
+  assert.equal(JSON.stringify(f).includes("typed-VALUE"), false);
+  // whatever the question holds, the body is that sentence
+  for (const t of ["a\nb\nc", "", undefined, "x".repeat(9000) + "\nsecret-in-line-2"]) assert.equal(attentionNotice(t).message, NOTICE_BODY);
+  assert.equal(JSON.stringify(attentionNotice("q\nsecret-in-line-2")).includes("secret-in-line-2"), false);
   // bounded, whatever the page said
   const big = attentionNotice("x".repeat(5000) + "\n" + "y".repeat(5000));
-  assert.ok(big.title.length <= 120 && big.message.length <= 400);
+  assert.ok(big.title.length <= 120 && big.message === NOTICE_BODY);
   for (const v of [undefined, null, "", 5]) assert.equal(typeof attentionNotice(v).title, "string");
 });
 
