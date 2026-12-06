@@ -24,7 +24,7 @@ const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://navi.onamae.com/domain", ...extra });
 
@@ -137,6 +137,8 @@ test("AGENTS CANNOT ADD TABS: no source creates, moves or groups a tab, a group 
       "chrome.debugger", "chrome.cookies", "chrome.history", "chrome.downloads", "chrome.webRequest",
       "chrome.management", "connectNative", "sendNativeMessage", "captureVisibleTab", "active: true",
       "eval(", "chrome.sidePanel.open", "chrome.notifications"]) {
+      // attention.js alone raises the button-less notification for a pending question (attention.test.mjs)
+      if (name === "attention.js" && (api === "chrome.sidePanel.open" || api === "chrome.notifications")) continue;
       assert.equal(text.includes(api), false, name + ": " + api);
     }
     // tabGroups.update is used for the colour indicator only: never title, never collapsed
@@ -239,7 +241,7 @@ test("only plain https pages: no http, file, chrome, credentials-in-URL, port or
 
 test("manifest: minimal permissions, nothing granted at install", async () => {
   const m = JSON.parse(await src("manifest.json"));
-  assert.deepEqual([...m.permissions].sort(), ["alarms", "scripting", "sidePanel", "storage", "tabGroups"]);
+  assert.deepEqual([...m.permissions].sort(), ["alarms", "notifications", "scripting", "sidePanel", "storage", "tabGroups"]);
   const banned = ["debugger", "cookies", "history", "webRequest", "webRequestBlocking", "declarativeNetRequest",
     "downloads", "management", "nativeMessaging", "tabs", "activeTab", "<all_urls>", "clipboardRead", "tabCapture"];
   for (const b of banned) {
@@ -612,7 +614,7 @@ test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no 
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(ids, ["askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
-    "menu", "more", "newChat", "pair", "setup", "setupText", "status", "statusText", "timerOff", "toggle", "unlock"]);
+    "menu", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "toggle", "unlock"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
   }

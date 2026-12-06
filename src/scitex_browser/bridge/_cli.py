@@ -69,6 +69,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 import scitex_logging as slogging
@@ -235,6 +236,31 @@ def unlocked_lines(unlocked):
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             continue
     return out
+
+
+CONFIRM_SECONDS = 120  # CONFIRM_MS in the extension
+NOTICE_AFTER = 5.0
+
+
+def waiting_notice(action, emit, after=NOTICE_AFTER):
+    """Say on stderr that a slow click/fill/open is probably waiting for him.
+
+    A page action normally answers within a few seconds. One that has not is
+    almost always sitting on the owner's yes/no line, which nothing here can
+    answer: the agent should tell him to look at the side panel. Returns the
+    started timer (cancel it when the answer arrives), or None for actions
+    that never ask.
+    """
+    if action not in WRITE_ACTIONS | {"open"}:
+        return None
+    text = (
+        "waiting for the owner's yes/no in the side panel (up to %d s); "
+        "no answer means no" % CONFIRM_SECONDS
+    )
+    timer = threading.Timer(after, emit, args=(text,))
+    timer.daemon = True
+    timer.start()
+    return timer
 
 
 def ssh_argv(host):
@@ -452,10 +478,14 @@ def main(argv=None):
                 "agent": agent,
                 "timeout": a.timeout,
             }
+        notice = waiting_notice(a.action, lambda text: _out(text, stream=sys.stderr))
         try:
             res = call(cfg, a.action, req, a.timeout)
         except subprocess.TimeoutExpired:
             res = {"ok": False, "error": "timeout after %ss" % a.timeout}
+        finally:
+            if notice is not None:
+                notice.cancel()
         if a.action == "inbox" and res.get("ok"):
             res["messages"] = unseen(
                 res.get("messages") or [], LOCAL / ("inbox.seen." + agent)

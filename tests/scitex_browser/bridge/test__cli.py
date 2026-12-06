@@ -367,3 +367,50 @@ def test_setup_ships_extension_whose_owner_unlock_suite_passes():
     )
     # Assert
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+# ------------------------------------------------ "waiting for the owner" line
+@pytest.mark.parametrize("action", ["click", "fill", "open"])
+def test_waiting_notice_tells_the_agent_when_an_action_sits_on_the_question(action):
+    # Arrange
+    said = []
+    # Act
+    timer = cli.waiting_notice(action, said.append, after=0.05)
+    time.sleep(0.4)
+    timer.cancel()
+    # Assert
+    assert said == [
+        "waiting for the owner's yes/no in the side panel (up to 120 s); "
+        "no answer means no"
+    ]
+
+
+def test_waiting_notice_stays_silent_when_the_answer_comes_quickly():
+    # Arrange
+    said = []
+    # Act
+    timer = cli.waiting_notice("click", said.append, after=0.3)
+    timer.cancel()
+    time.sleep(0.5)
+    # Assert
+    assert said == []
+
+
+@pytest.mark.parametrize("action", ["status", "list", "snapshot", "wait", "inbox"])
+def test_waiting_notice_is_not_started_for_actions_that_never_ask(action):
+    # Arrange / Act
+    timer = cli.waiting_notice(action, print, after=0.01)
+    # Assert
+    assert timer is None
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_attention_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "attention.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]

@@ -13,6 +13,7 @@ const el = (tag, cls, text) => {
 };
 let lastKey = "";
 let unlockKey = "";
+let pendingKey = "";
 
 // While this page is open the service worker knows the panel is open.
 function hold() {
@@ -62,6 +63,38 @@ function line(m, open) {
     return d;
   }
   return el("div", "msg sys", m.text);
+}
+
+// Questions waiting for his answer, pinned at the top with the time left, so
+// one is never missed below the fold of the chat. Same answers as the chat line.
+function renderPending(st) {
+  const open = st.chat.filter((m) => m.kind === "ask" && !m.answer && st.open.includes(m.id));
+  const left = (m) => "確認待ち・残り " + Math.max(0, Math.ceil((m.deadline - st.now) / 1000)) + " 秒（答えないと実行しません）";
+  const box = $("pending");
+  box.hidden = !open.length;
+  const key = JSON.stringify(open.map((m) => m.id));
+  if (key === pendingKey) {
+    // same questions: only the clock moves, so a click never lands on a replaced button
+    for (const m of open) {
+      const span = box.querySelector('[data-left="' + m.id + '"]');
+      if (span) span.textContent = left(m);
+    }
+    return;
+  }
+  pendingKey = key;
+  box.replaceChildren(...open.map((m) => {
+    const q = el("div", "q");
+    const clock = el("span", "left", left(m));
+    clock.dataset.left = String(m.id);
+    q.append(clock, el("div", "t", m.text));
+    const choices = [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]];
+    for (const [label, cls, approve, skip] of m.noSkip ? choices.slice(0, 2) : choices) {
+      const b = el("button", cls, label);
+      b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve, skip }).then(render));
+      q.append(b);
+    }
+    return q;
+  }));
 }
 
 // Mail and console tabs in the group: one button allows the agent on that
@@ -120,6 +153,7 @@ async function render() {
   $("timerOff").textContent = (st.actUntil ? "" : "✓ ") + "タイマーなし（グループ内は常に）";
   $("askSep").hidden = $("askAlways").hidden = !st.skipping;
   renderUnlock(st);
+  renderPending(st);
 
   // The list is rebuilt only when it changes, so a click never lands on a
   // button that has just been replaced.

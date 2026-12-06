@@ -27,6 +27,7 @@ import {
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
 import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
 import { liveUnlocks, addUnlock, dropUnlock, auditKeep, auditTake } from "./unlockstore.js";
+import { raise, lower, listen } from "./attention.js";
 import { pageSnapshot, pageAct } from "./page.js";
 import { BRIDGE_PORT } from "./config.js";
 import {
@@ -165,7 +166,7 @@ async function paint() {
   const asking = confirms.size > 0;
   let text = "";
   let badge = "#1E293B";
-  if (asking) { text = "?"; badge = "#D93025"; }
+  if (asking) { text = "確認"; badge = "#D93025"; }
   else if (acting) { text = "AGT"; badge = "#D93025"; }
   else if (paused) { text = "II"; badge = "#5F6368"; }
   else if (!connected) { text = "off"; badge = "#5F6368"; }
@@ -180,7 +181,9 @@ async function paint() {
 
 // ----------------------------------------------------------- yes/no question
 // One line in the chat. No window is created, so nothing takes the keyboard or
-// the pointer away from what he is doing. Unanswered = no.
+// the pointer away from what he is doing. Unanswered = no. So that he cannot
+// miss it: a red badge, a desktop notification without buttons (attention.js;
+// clicking it opens this panel), and the question pinned at the top of the panel.
 async function skipNow(unlocked) {
   return skipApplies({
     skip, conversationId: await conversationId(), panelOpen: panels.size > 0, paused: await isPaused(),
@@ -202,8 +205,10 @@ async function askOperator(text, agent, noSkip) {
     };
     confirms.set(id, { deadline, resolve: done, noSkip: noSkip === true });
     paint().catch(() => {});
+    raise(id, text);
     setTimeout(() => done("timeout"), CONFIRM_MS);
   });
+  lower(id);
   await chatPatch(id, { answer });
   paint().catch(() => {});
   return answer === "yes";
@@ -552,5 +557,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "unlock-host") return send(unlockHost(m, sender));
   if (m.type === "relock-host") return send(relockHost(m));
   return false;
+});
+listen(async () => {
+  const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
+  const tabs = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
+  return tabs.length ? tabs[0].windowId : null;
 });
 connect(false);

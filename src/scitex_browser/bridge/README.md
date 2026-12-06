@@ -48,6 +48,25 @@ closing the panel, a new conversation, pause, the menu item
 「確認を毎回きくに戻す」, a restart of Chrome or of the service worker. There is
 no lasting "never ask". It never applies on a host he has unlocked.
 
+### A pending question cannot be missed
+
+An unanswered question is a "no" after 120 seconds, so one he does not see
+makes every confirmed action fail. While a question is open:
+
+- the toolbar badge is red and reads 「確認」;
+- a desktop notification says what is being asked
+  (「エージェントが確認を待っています: …」) and stays until it is answered. It
+  has **no buttons and cannot answer**: clicking it only opens the side panel
+  (`attention.js`, the only file that uses `chrome.notifications` or
+  `chrome.sidePanel.open`). The panel is never opened without that click;
+- the panel pins the question at the top, in red, with the seconds left and
+  the same はい / いいえ buttons as the chat line;
+- the CLI prints, on stderr, after 5 seconds without an answer:
+  `waiting for the owner's yes/no in the side panel (up to 120 s); no answer means no`,
+  so the agent can tell him.
+
+The answer is still accepted from the side panel page only.
+
 ## Owner-unlocked hosts (mail and console sites)
 
 The denylist is the default against an agent that a web page has talked into
@@ -56,7 +75,7 @@ something. It is not a ceiling on the owner. It has two tiers:
 | Tier | Sites | Who can lift it |
 |---|---|---|
 | 1 | webmail, mail/account consoles (e.g. `cp.onamae.ne.jp`), cloud and developer consoles | The owner, for one exact host on one tab, for 30 minutes, with a button in the side panel |
-| 2 | banking, payments, password managers, sign-in providers; any address that cannot be parsed; any host that matches a rule of both tiers | Nobody. The tier-1 button does not offer it and a record written for it covers nothing. A later opt-in for tier 2 would be a separate control with its own warning and its own review (`PANEL_GESTURE_TIERS` in `guard.js`). |
+| 2 | banking, payments, password managers, sign-in providers and identity administration (`entra.microsoft.com`); any address that cannot be parsed; any host that matches a rule of both tiers | Nobody. The tier-1 button does not offer it and a record written for it covers nothing. A later opt-in for tier 2 would be a separate control with its own warning and its own review (`PANEL_GESTURE_TIERS` in `guard.js`). |
 
 What the owner sees:
 

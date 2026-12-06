@@ -56,7 +56,7 @@ export const DENY_SUFFIXES = {
   "cloud or developer console": [
     "aws.amazon.com", "amazonaws.com", "awsapps.com", "cloud.google.com",
     "console.firebase.google.com", "azure.com", "portal.azure.com", "dev.azure.com",
-    "entra.microsoft.com", "github.com", "gitlab.com", "bitbucket.org", "cloudflare.com",
+    "github.com", "gitlab.com", "bitbucket.org", "cloudflare.com",
     "vercel.com", "netlify.com", "heroku.com", "digitalocean.com", "npmjs.com", "pypi.org",
     "hub.docker.com",
   ],
@@ -64,6 +64,10 @@ export const DENY_SUFFIXES = {
     "accounts.google.com", "myaccount.google.com", "login.microsoftonline.com",
     "login.live.com", "account.microsoft.com", "appleid.apple.com", "account.apple.com",
     "okta.com", "auth0.com",
+    // identity and directory administration: the same class as signing in
+    "entra.microsoft.com",
+    // identity and directory administration: the same class as signing in
+    "entra.microsoft.com",
   ],
 };
 

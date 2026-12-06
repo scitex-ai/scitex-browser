@@ -15,7 +15,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `denied: <category> — the owner can allow it for 30 min from the side panel`
   and `list` shows the same words for such a tab. Hosts with a `signin` label
   are classed as "sign-in provider" (tier 2) instead of "cloud or developer
-  console".
+  console", and so is `entra.microsoft.com` (identity administration).
 
 ### Added
 
@@ -42,6 +42,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   unfilled. Tier 2 (banking, payments, password managers, sign-in providers)
   stays denied for everybody. Unlock and relock are audited; `list` and
   `status` print `unlocked: <host> until HH:MM`.
+- Bridge: a pending yes/no question cannot be missed. Red 「確認」 badge, a
+  desktop notification that names the question (new `notifications`
+  permission; no buttons, it cannot answer, clicking it opens the side
+  panel), the question pinned at the top of the panel with the seconds left,
+  and a CLI line on stderr when a click, fill or open has waited 5 seconds:
+  `waiting for the owner's yes/no in the side panel (up to 120 s); no answer means no`.
 - New dependency `websockets` (the bridge relay).
 - `python -m scitex_browser` runs the bridge command.
 

@@ -606,3 +606,21 @@ test("H: the panel's words, and what it offers", async () => {
   const chat = await code("chat.js");
   assert.ok(chat.includes("は、上の「このサイトをエージェントに操作させる（30分）」を押すまでエージェントが操作しません"));
 });
+
+test("F: entra.microsoft.com (identity administration) is tier 2 - denied, and not unlockable by the panel gesture", () => {
+  for (const url of ["https://entra.microsoft.com/", "https://entra.microsoft.com/#view/Microsoft_AAD_IAM", "https://portal.entra.microsoft.com/"]) {
+    assert.deepEqual({ category: urlDenial(url).category, tier: urlDenial(url).tier }, { category: "sign-in provider", tier: 2 }, url);
+    const tab = { id: 100, groupId: PIN, url };
+    for (const cmd of TAB_COMMANDS) {
+      assert.deepEqual(authorize({ ...base, cmd, tab, targetUrl: url, now: NOW }), { ok: false, reason: "hard-denied site (sign-in provider): agents never operate it" }, cmd);
+    }
+    const d = ask({ tab }); // the owner's own panel gesture
+    assert.deepEqual(d, { ok: false, reason: "hard-denied site (sign-in provider): it cannot be allowed from the side panel" });
+    assert.deepEqual(unlockable([tab], [], NOW), []);
+    const forged = [rec({ host: new URL(url).hostname })];
+    assert.equal(unlockCovers(forged, 100, url, NOW), "");
+    assert.equal(authorize({ ...base, cmd: "snapshot", tab, unlocks: forged, now: NOW }).ok, false);
+  }
+  // the two that stay tier 1
+  for (const h of ["github.com", "portal.azure.com"]) assert.equal(hostDenial(h).tier, 1, h);
+});
