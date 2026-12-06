@@ -17,8 +17,9 @@ import subprocess
 
 import pytest
 
-HERE = pathlib.Path(__file__).resolve().parent
-EXT = HERE.parents[2] / "src" / "scitex_browser" / "bridge" / "extension"
+REPO = pathlib.Path(__file__).resolve().parents[2]
+HERE = REPO / "tests" / "scitex_browser" / "bridge"  # where the stand lives
+EXT = REPO / "src" / "scitex_browser" / "bridge" / "extension"
 E2E_SH = HERE / "e2e.sh"
 
 
