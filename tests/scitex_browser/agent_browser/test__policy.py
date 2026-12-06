@@ -37,7 +37,8 @@ BRIDGE_JS = policy.BRIDGE_DENYLIST
         ("https://github.com/settings/tokens", "cloud or developer console"),
         ("https://console.aws.amazon.com/", "cloud or developer console"),
         # domain and DNS management
-        ("https://navi.onamae.com/", policy.DNS),
+        ("https://navi.onamae.com/", "domain management"),
+        ("https://www.amazon.co.jp/dp/B000000000", "merchant"),
         ("https://www.onamae.com/", policy.DNS),
         ("https://dns.example.net/zones", policy.DNS),
         ("https://secure.sakura.ad.jp/", policy.DNS),
@@ -223,4 +224,27 @@ def test_reason_names_the_host_not_a_brand():
     # Act
     reason = policy.decide(url).reason
     # Assert
-    assert reason == "navi.onamae.com: domain or DNS management"
+    assert reason == "navi.onamae.com: domain management"
+
+
+@pytest.mark.parametrize(
+    "category",
+    [
+        "banking",
+        "payments",
+        "password manager",
+        "sign-in provider",
+        "webmail",
+        "mail/account console",
+        "domain management",
+        "merchant",
+        "cloud or developer console",
+    ],
+)
+def test_current_bridge_list_is_read_with_category(category):
+    # Arrange
+    data = policy.load_bridge_denylist()
+    # Act
+    hosts = data["suffixes"].get(category, ())
+    # Assert
+    assert len(hosts) >= 1

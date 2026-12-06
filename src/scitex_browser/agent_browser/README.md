@@ -50,8 +50,8 @@ would cost a password reset).
 | Class | Source of the host list |
 |---|---|
 | Banks and brokers; payment and card sites; password managers; sign-in providers and identity administration | the bridge's list, tier 2 |
-| Webmail, mail and account consoles; cloud and developer consoles | the bridge's list, tier 1 |
-| Domain and DNS management (for example `navi.onamae.com`, and `cp.onamae.ne.jp` from the bridge's list) | added here |
+| Webmail, mail and account consoles; domain management (for example `navi.onamae.com`); cloud and developer consoles; listed shops as a whole | the bridge's list, tier 1 |
+| Further domain and DNS management hosts (other registrars, hosts with a `dns` label) | added here |
 | Merchant checkout pages (a checkout step in the address, on any host) | added here |
 | Literal network addresses (`127.0.0.1`, `192.168.…`), single-word hosts, and anything that is not `http` or `https` (`file:`, `chrome:` …) | added here |
 
