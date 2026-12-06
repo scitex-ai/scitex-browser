@@ -18,6 +18,9 @@ everything from the side panel.
   scitex-browser-bridge --allow-write fill SELECTOR VALUE
   scitex-browser-bridge --allow-write reload-extension
                                             ask the owner to load the staged extension again
+  scitex-browser-bridge approvals list      this agent's actions waiting for the owner's yes
+  scitex-browser-bridge approvals wait ID   the outcome, once he has answered (--timeout seconds)
+  scitex-browser-bridge approvals cancel ID withdraw one
   scitex-browser-bridge inbox               operator messages typed in the side panel
   scitex-browser-bridge reply TEXT          answer, shown in his side panel
   scitex-browser-bridge setup [--stage-windows]
@@ -28,8 +31,10 @@ SELECTOR is CSS (use the `sel` printed by snapshot) or text=Visible label.
 A tab in the group is read, navigated, clicked and filled without a question
 per action (click and fill need --allow-write on that run). Money and
 irreversible actions (pay, buy, apply, confirm, cancel, delete, transfer,
-renew, POST form submits) put one yes/no line in his chat; no answer in 120 s
-means no. There is no command or flag that answers it or turns it off.
+renew, POST form submits, buttons in a dialog) are queued for his yes: the
+command answers `pending: ID` at once and nothing was done; `approvals wait
+ID` gives the outcome once he has answered in the side panel. There is no
+command or flag that answers for him or turns the asking off.
 Password, one-time-code and card fields are never read or written. An answer
 with signInRequired means the site signed him out: stop, he signs in himself.
 The one thing possible on a sign-in page is `--allow-write click` on its own
@@ -42,8 +47,8 @@ screenshot command.
 
 `reload-extension` asks the extension to load itself again from its folder
 (after `setup --stage-windows` staged a new version). It ALWAYS puts a yes/no
-line in the owner's side panel; nothing answers it for him, and with no answer
-in 120 s nothing happens. The bridge first hashes the staged folder and
+item in the owner's side panel (`pending: ID`); nothing answers it for him,
+and without his yes nothing happens. The bridge first hashes the staged folder and
 refuses unless it is the reviewed version pinned in the bridge; no flag names
 or overrides that hash. On yes the extension restarts, connects again with
 the same pairing, and the command prints the version before and the version
@@ -100,6 +105,7 @@ RELOAD = "reload-extension"
 WRITE_ACTIONS = {"click", "fill", RELOAD}
 RELOAD_TRIES = 12
 RELOAD_WAIT = 3.0
+APPROVAL_POLL = 5.0  # seconds between two looks at a queued item
 # After a lost SSH connection only these are sent again: none of them changes
 # anything or raises a prompt, so running one twice is harmless. Every other
 # action is sent once and its parked answer is collected (see call()).
@@ -259,29 +265,60 @@ def unlocked_lines(unlocked):
     return out
 
 
-CONFIRM_SECONDS = 120  # CONFIRM_MS in the extension
 NOTICE_AFTER = 5.0
 
 
 def waiting_notice(action, emit, after=NOTICE_AFTER):
-    """Say on stderr that a slow click/fill/open is probably waiting for him.
+    """Say on stderr that a click/fill/open has not been answered yet.
 
-    A page action normally answers within a few seconds. One that has not is
-    almost always sitting on the owner's yes/no line, which nothing here can
-    answer: the agent should tell him to look at the side panel. Returns the
-    started timer (cancel it when the answer arrives), or None for actions
-    that never ask.
+    A page action answers within a few seconds, also when it needs the
+    owner's yes: it is then queued and answers `pending`. One that has not
+    answered is slow or lost, not waiting for him. Returns the started
+    timer (cancel it when the answer arrives), or None for read actions.
     """
     if action not in WRITE_ACTIONS | {"open"}:
         return None
     text = (
-        "waiting for the owner's yes/no in the side panel (up to %d s); "
-        "no answer means no" % CONFIRM_SECONDS
+        "no answer from the extension yet; an action that needs the owner's "
+        "yes answers `pending` and waits in his side panel"
     )
     timer = threading.Timer(after, emit, args=(text,))
     timer.daemon = True
     timer.start()
     return timer
+
+
+def approval_wait(cfg, agent, ident, timeout, ask=None, sleep=time.sleep):
+    """Ask for a queued item until the owner has answered it, or `timeout` s.
+
+    Returns the action's own result once it ran or was refused (with
+    "approval": its final status), or {"ok": False, "pending": id} while he
+    has not answered. Nothing here can answer for him.
+    """
+    ask = ask or (lambda req: call(cfg, "approvals", req, 30))
+    req = {
+        "cmd": "approvals",
+        "args": {"op": "status", "id": ident},
+        "agent": agent,
+        "timeout": 30,
+    }
+    end = time.monotonic() + timeout
+    while True:
+        res = ask(req)
+        item = res.get("approval") if res.get("ok") else None
+        if item is None:
+            return res
+        if item.get("status") not in ("pending", "running"):
+            out = dict(item.get("result") or {"ok": False, "error": "no result"})
+            out["approval"] = item.get("status")
+            return out
+        if time.monotonic() >= end:
+            return {
+                "ok": False,
+                "pending": ident,
+                "error": "still waiting for the owner's answer in the side panel",
+            }
+        sleep(APPROVAL_POLL)
 
 
 def version_after_reload(cfg, timeout, ask=None, sleep=time.sleep):
@@ -450,6 +487,7 @@ def main(argv=None):
             "fill",
             "inbox",
             "reply",
+            "approvals",
             RELOAD,
         ],
     )
@@ -457,7 +495,13 @@ def main(argv=None):
     a = p.parse_args(argv)
 
     need = {"open": 1, "click": 1, "fill": 2, "reply": 1}.get(a.action, 0)
-    if len(a.args) < need or (len(a.args) > need and a.action != "wait"):
+    if a.action == "approvals":
+        ops = {"list": 1, "wait": 2, "cancel": 2}
+        if not a.args or ops.get(a.args[0]) != len(a.args):
+            p.error("approvals takes: list | wait ID | cancel ID")
+        if len(a.args) == 2 and not a.args[1].isdigit():
+            p.error("approvals: ID is the number a command returned as `pending`")
+    elif len(a.args) < need or (len(a.args) > need and a.action != "wait"):
         p.error("%s takes %d argument(s)" % (a.action, need))
 
     cfg = load_config()
@@ -479,9 +523,13 @@ def main(argv=None):
     elif a.action == "reply":
         log["text_len"] = len(a.args[0])
 
-    if a.action in WRITE_ACTIONS | {"open"} and a.timeout < 150:
-        a.timeout = 150  # room for the operator's confirmation prompt
-        args["timeoutMs"] = 20000
+    if a.action in WRITE_ACTIONS | {"open"}:
+        args["timeoutMs"] = min(args["timeoutMs"], 20000)
+    if a.action == "approvals":
+        args = {"op": "status" if a.args[0] == "wait" else a.args[0]}
+        if len(a.args) == 2:
+            args["id"] = int(a.args[1])
+            log["approval"] = args["id"]
     if not cfg["ssh_host"]:
         res = {
             "ok": False,
@@ -521,13 +569,16 @@ def main(argv=None):
             }
         notice = waiting_notice(a.action, lambda text: _out(text, stream=sys.stderr))
         try:
-            res = call(cfg, a.action, req, a.timeout)
+            if a.action == "approvals" and a.args[0] == "wait":
+                res = approval_wait(cfg, agent, args["id"], a.timeout)
+            else:
+                res = call(cfg, a.action, req, a.timeout)
         except subprocess.TimeoutExpired:
             res = {"ok": False, "error": "timeout after %ss" % a.timeout}
         finally:
             if notice is not None:
                 notice.cancel()
-        if a.action == RELOAD and res.get("ok") and res.get("reloading"):
+        if res.get("ok") and res.get("reloading"):
             res["version_before"] = res.pop("version", "")
             now = version_after_reload(cfg, 20)
             res["version_now"] = now or "(not connected again yet; run status)"
@@ -540,8 +591,10 @@ def main(argv=None):
             log["messages"] = len(res["messages"])
 
     log.update({"ok": res.get("ok"), "url": strip_query(res.get("url"))})
+    if res.get("pending"):
+        log["pending"] = res["pending"]  # queued for the owner's yes
     if res.get("confirmed"):
-        log["confirmed"] = res["confirmed"]  # asked | not asked this conversation
+        log["confirmed"] = res["confirmed"]  # asked: the owner said yes to this action
     if res.get("signInRequired"):
         log["signInRequired"] = True
     if res.get("retried"):

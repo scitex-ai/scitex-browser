@@ -236,14 +236,14 @@ test("RELOAD: the worker asks every time, arms on yes, and reloads in one place 
     assert.equal(block.includes(bad), false, bad);
   }
   assert.match(block, /const d = reloadDecision\(\{\s*allowWrite: msg\.allowWrite === true, paused: await isPaused\(\), expired: \(await timerState\(\)\)\.expired, staged: args\.staged,\s*\}\);\s*if \(!d\.ok\) return \{ ok: false, error: "denied: " \+ d\.reason \};/);
-  // noSkip = true: this answer can never become "do not ask in this conversation"
-  assert.match(block, /const yes = await askOperator\(reloadQuestion\(agent, VERSION, args\.staged, args\.stagedVersion\), agent, true\);/);
-  assert.match(block, /if \(!yes\) return \{ ok: false, error: "denied: the operator did not say yes to this action" \};\s*reloadArmed = \{ staged: args\.staged, until: Date\.now\(\) \+ RELOAD_GO_MS \};/);
-  assert.ok(block.indexOf("askOperator(") < block.indexOf("reloadArmed = {"));
+  // asked through the queue, like every question; the item shows the staged hash
+  assert.match(block, /const wait = await queued\(msg, approved, null, reloadQuestion\(agent, VERSION, args\.staged, args\.stagedVersion\), "reload",\s*\[String\(args\.staged\), String\(args\.stagedVersion\)\]\);/);
+  assert.match(block, /if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*reloadArmed = \{ staged: args\.staged, until: Date\.now\(\) \+ RELOAD_GO_MS \};/);
+  assert.ok(block.indexOf("queued(") < block.indexOf("reloadArmed = {"));
   // armed in that one place; disarmed by the go itself and by a pause
   assert.deepEqual([...bg.matchAll(/\breloadArmed = ([^;]+);/g)].map((m) => m[1]).sort(),
-    ["null", "null", "null", "{ staged: args.staged, until: Date.now() + RELOAD_GO_MS }"]);
-  assert.match(bg, /killGen\+\+;\s*skip = null;\s*reloadArmed = null;/);
+    ["null", "null", "null", "null", "{ staged: args.staged, until: Date.now() + RELOAD_GO_MS }"]); // go, refused by the relay, pause (twice)
+  assert.match(bg, /killGen\+\+;\s*reloadArmed = null;/);
   // the go: used once, checked by reloadGo(), then every unlock is ended and the extension reloads
   assert.match(bg, /if \(msg\.type === "reload-go"\) \{\s*const armed = reloadArmed;\s*reloadArmed = null;\s*if \(!reloadGo\(armed, msg, Date\.now\(\), await isPaused\(\)\)\) return;\s*await relock\("extension reloaded"\);\s*setTimeout\(\(\) => chrome\.runtime\.reload\(\), RELOAD_AFTER_MS\);\s*return;\s*\}/);
   // one reload in the whole extension, and it is that one
@@ -255,7 +255,7 @@ test("RELOAD: the worker asks every time, arms on yes, and reloads in one place 
   }
   // the panel cannot say go, and the answer is the panel's, as for every question
   assert.equal((await code("panel.js")).includes("reload"), false);
-  assert.equal([...bg.matchAll(/entry\.resolve\(m\.approve === true \? "yes" : "no"\)/g)].length, 1);
+  assert.equal([...bg.matchAll(/claimApproval\(id\)/g)].length, 1);
   assert.match(bg, /result\.audit = auditRecord\(msg\.cmd, msg\.args, result, result && result\.url, msg\.agent\);/);
   // the running version comes from the manifest and is what the relay is told
   assert.match(bg, /const VERSION = chrome\.runtime\.getManifest\(\)\.version;/);

@@ -33,8 +33,8 @@ RELOAD_REQ = {
     "timeout": 5,
     "args": {"staged": "f" * 64, "stagedVersion": "9.9.9"},
 }
-YES = {"ok": True, "reloading": True, "version": "0.4.1", "confirmed": "asked"}
-NO = {"ok": False, "error": "denied: the operator did not say yes to this action"}
+# What the extension answers at once: the request is queued for the owner.
+QUEUED = {"ok": True, "pending": 7, "kind": "reload"}
 
 
 def _free_port():
@@ -59,19 +59,31 @@ async def _agent(port, req):
     return json.loads(await asyncio.wait_for(ws.recv(), timeout=8))
 
 
-async def _reload(port, ext, answer, meanwhile=None):
-    """Send reload-extension and play the extension: (asked, reply, later)."""
+async def _reload(port, ext, approve, meanwhile=None, shown=None):
+    """Send reload-extension and play the extension: (asked, reply, later).
+
+    The extension queues the request and answers `pending` at once. With
+    ``approve`` it then reports the owner's yes (`reload-approved`, with the
+    hash his question showed, or ``shown``); ``meanwhile`` runs just before.
+    """
     task = asyncio.create_task(_agent(port, RELOAD_REQ))
     try:
         asked = json.loads(await asyncio.wait_for(ext.recv(), timeout=2))
     except asyncio.TimeoutError:
         asked = None
     if asked is not None:
+        rec = {"ts": "t", "cmd": "reload-extension", "ok": True, "agent": "kkj"}
+        await ext.send(json.dumps({"id": asked["id"], **QUEUED, "audit": rec}))
+    reply = await task
+    if asked is not None and approve:
         if meanwhile is not None:
             meanwhile()
-        rec = {"ts": "t", "cmd": "reload-extension", "ok": answer["ok"], "agent": "kkj"}
-        await ext.send(json.dumps({"id": asked["id"], **answer, "audit": rec}))
-    reply = await task
+        yes = {
+            "type": "reload-approved",
+            "staged": shown or asked["args"]["staged"],
+            "agent": "kkj",
+        }
+        await ext.send(json.dumps(yes))
     later = []
     try:
         while True:
@@ -222,23 +234,22 @@ async def test_reload_check_in_the_relay_sends_its_own_hash_and_then_go(staged):
     # Arrange
     d, port, ext, folder = staged
     # Act
-    asked, reply, later = await _reload(port, ext, YES)
-    seen = (asked["args"], reply["ok"], reply["staged_sha256"], later)
+    asked, reply, later = await _reload(port, ext, True)
+    seen = (asked["args"], reply, later)
     # Assert: the agent's own "staged" and "stagedVersion" never reach the extension
     assert seen == (
         {"staged": PIN, "stagedVersion": STAGED_VERSION},
-        True,
-        PIN,
+        QUEUED,
         [{"type": "reload-go", "staged": PIN}],
     )
 
 
-async def test_reload_record_is_written_for_his_answer_and_for_the_go(staged):
+async def test_reload_record_is_written_for_the_request_and_for_the_go(staged):
     # Arrange
     d, port, ext, folder = staged
     keys = ("stage", "ok", "agent", "version", "staged_version", "staged_sha256")
     # Act
-    await _reload(port, ext, YES)
+    await _reload(port, ext, True)
     answered, go = _audit(d)
     seen = [tuple(rec.get(k) for k in keys) for rec in (answered, go)]
     # Assert
@@ -255,7 +266,7 @@ async def test_reload_check_refuses_a_staged_folder_that_is_not_the_pin(staged):
         f.write("\n// added after review\n")
     changed = pin.tree_sha256(folder)
     # Act
-    asked, reply, later = await _reload(port, ext, YES)
+    asked, reply, later = await _reload(port, ext, True)
     rec = _audit(d)[-1]
     seen = (asked, later, reply["ok"], rec["stage"], rec["staged_sha256"] != PIN)
     # Assert: the extension is never asked, so the owner is never shown a question
@@ -272,7 +283,7 @@ async def test_reload_check_ignores_a_pin_file_placed_inside_the_staged_folder(s
     (folder / "extension.sha256").write_text(pin.tree_sha256(folder) + "\n")
     (folder.parent / "extension.sha256").write_text(pin.tree_sha256(folder) + "\n")
     # Act
-    asked, reply, later = await _reload(port, ext, YES)
+    asked, reply, later = await _reload(port, ext, True)
     seen = (asked, later, reply["ok"], "pinned %s" % PIN[:12] in reply["error"])
     # Assert: the relay's own pin decides
     assert seen == (None, [], False, True)
@@ -290,7 +301,7 @@ async def test_reload_check_refuses_when_the_relay_has_no_pin_of_its_own(tmp_pat
     # Act
     async with serve(handler, "127.0.0.1", port):
         ext = await _extension(d, port)
-        asked, reply, later = await _reload(port, ext, YES)
+        asked, reply, later = await _reload(port, ext, True)
         await ext.close()
     # Assert
     assert (asked, later, reply) == (
@@ -308,7 +319,7 @@ async def test_reload_check_refuses_when_no_folder_is_staged(staged):
     d, port, ext, folder = staged
     shutil.rmtree(folder)
     # Act
-    asked, reply, later = await _reload(port, ext, YES)
+    asked, reply, later = await _reload(port, ext, True)
     # Assert
     assert (asked, later, reply) == (
         None,
@@ -322,7 +333,8 @@ async def test_reload_check_refuses_when_no_folder_is_staged(staged):
 
 
 async def test_reload_check_sends_no_go_when_the_folder_changed_meanwhile(staged):
-    # Arrange: the folder is the pin when he is asked, and is changed before his yes
+    # Arrange: the folder is the pin when he is asked, and is changed before his yes,
+    # which may come hours later
     d, port, ext, folder = staged
 
     def swap():
@@ -330,19 +342,31 @@ async def test_reload_check_sends_no_go_when_the_folder_changed_meanwhile(staged
             f.write("\n// swapped while he was deciding\n")
 
     # Act
-    asked, reply, later = await _reload(port, ext, YES, swap)
+    asked, reply, later = await _reload(port, ext, True, swap)
     rec = _audit(d)[-1]
-    seen = (asked["args"]["staged"], later, reply["ok"], rec["stage"], rec["ok"])
+    types = [m["type"] for m in later]
+    seen = (asked["args"]["staged"], types, rec["stage"], rec["ok"])
     # Assert
-    assert seen == (PIN, [], False, "refused", False)
+    assert seen == (PIN, ["reload-refused"], "refused", False)
 
 
 async def test_reload_check_sends_no_go_when_the_owner_says_no(staged):
     # Arrange
     d, port, ext, folder = staged
     # Act
-    asked, reply, later = await _reload(port, ext, NO)
+    asked, reply, later = await _reload(port, ext, False)
     recs = _audit(d)
     seen = (reply, later, len(recs), recs[0]["ok"], recs[0]["staged_sha256"])
-    # Assert: one line, his answer, with what he was shown
-    assert seen == (NO, [], 1, False, PIN)
+    # Assert: one line, the queued request, with what he is shown; no go
+    assert seen == (QUEUED, [], 1, True, PIN)
+
+
+async def test_reload_check_at_his_yes_refuses_a_hash_he_was_not_shown(staged):
+    # Arrange: the yes names another hash than the folder has now
+    d, port, ext, folder = staged
+    # Act
+    asked, reply, later = await _reload(port, ext, True, shown="e" * 64)
+    rec = _audit(d)[-1]
+    seen = ([m["type"] for m in later], rec["stage"], rec["ok"])
+    # Assert
+    assert seen == (["reload-refused"], "refused", False)
