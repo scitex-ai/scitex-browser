@@ -303,16 +303,20 @@ def test_setup_ships_extension_whose_guard_suite_passes():
     "word", ["unlock", "relock", "unlock-host", "allow", "allow-host", "owner-unlock"]
 )
 def test_main_has_no_command_that_unlocks_a_site(tmp_path, word):
-    # Arrange / Act
-    proc, _ = _run(tmp_path, [word, "cp.onamae.ne.jp"])
+    # Arrange
+    argv = [word, "cp.onamae.ne.jp"]
+    # Act
+    proc, _ = _run(tmp_path, argv)
     # Assert
     assert proc.returncode == 2  # argparse: not a known action
 
 
 @pytest.mark.parametrize("flag", ["--unlock", "--allow-denied", "--owner", "--force"])
 def test_main_has_no_flag_that_unlocks_a_site(tmp_path, flag):
-    # Arrange / Act
-    proc, _ = _run(tmp_path, [flag, "snapshot"])
+    # Arrange
+    argv = [flag, "snapshot"]
+    # Act
+    proc, _ = _run(tmp_path, argv)
     # Assert
     assert proc.returncode == 2  # argparse: not a known option
 
@@ -330,8 +334,10 @@ def test_unlocked_lines_names_host_and_local_end_time():
     "value", [None, [], "x", [None], [{"host": "a.example"}], [{"until": 5}]]
 )
 def test_unlocked_lines_prints_nothing_for_no_or_unreadable_unlocks(value):
-    # Arrange / Act
-    lines = cli.unlocked_lines(value)
+    # Arrange
+    reported = value
+    # Act
+    lines = cli.unlocked_lines(reported)
     # Assert
     assert lines == []
 
@@ -398,8 +404,10 @@ def test_waiting_notice_stays_silent_when_the_answer_comes_quickly():
 
 @pytest.mark.parametrize("action", ["status", "list", "snapshot", "wait", "inbox"])
 def test_waiting_notice_is_not_started_for_actions_that_never_ask(action):
-    # Arrange / Act
-    timer = cli.waiting_notice(action, print, after=0.01)
+    # Arrange
+    said = []
+    # Act
+    timer = cli.waiting_notice(action, said.append, after=0.01)
     # Assert
     assert timer is None
 

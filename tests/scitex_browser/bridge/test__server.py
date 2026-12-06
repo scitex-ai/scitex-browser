@@ -547,8 +547,10 @@ async def test_make_handler_writes_owner_unlock_audit_line_from_the_extension(pa
     ],
 )
 def test_clean_unlocks_drops_what_is_not_a_host_and_an_end(value):
-    # Arrange / Act
-    cleaned = bridge.clean_unlocks(value)
+    # Arrange
+    reported = value
+    # Act
+    cleaned = bridge.clean_unlocks(reported)
     # Assert
     assert cleaned == []
 
