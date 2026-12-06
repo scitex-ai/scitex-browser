@@ -268,3 +268,16 @@ async def test_call_resends_a_harmless_action_and_parks_nothing(tmp_path):
     # Assert
     parked = (tmp_path / "results").exists()
     assert (reply.get("ok"), reply.get("retried"), parked) == (True, True, False)
+
+
+# ------------------------------------------------ the extension the CLI ships
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_guard_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "guard.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]

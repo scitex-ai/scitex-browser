@@ -17,7 +17,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   sites, a time-boxed navigation grant capped at 2 hours, operator-to-agent
   chat), a loopback-only relay, and an SSH-based CLI with retry for read-only
   calls. See `src/scitex_browser/bridge/README.md`.
-- Optional extra `bridge` (`websockets`).
+- New dependency `websockets` (the bridge relay).
+- `python -m scitex_browser` runs the bridge command.
 
 ## [0.1.17] - 2026-12-03
 
