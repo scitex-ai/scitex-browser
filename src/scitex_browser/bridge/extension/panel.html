@@ -18,7 +18,7 @@
   button:disabled { opacity: 0.5; cursor: default; }
   header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); position: relative; }
   header img { width: 20px; height: 20px; }
-  header .title { font-weight: 600; }
+  header .title { font-weight: 600; white-space: nowrap; flex: none; }
   #status { flex: 1; min-width: 0; color: var(--mute); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mute); margin-right: 4px; }
   #dot.on { background: var(--ok); }
@@ -64,7 +64,7 @@
 <body>
   <header>
     <img src="icons/icon-32.png" alt="">
-    <span class="title">SciTeX Agents</span>
+    <span class="title" id="title">SciTeX Agents</span>
     <span id="status"><span id="dot"></span><span id="statusText"></span></span>
     <button id="toggle"></button>
     <button id="more" title="メニュー" aria-label="メニュー">…</button>

@@ -38,6 +38,13 @@ import { urlDenial } from "./denylist.js";
 
 export const GROUP_TITLE = "SciTeX Agents";
 
+// The panel's header: the name and the version of the extension that is
+// actually loaded (from its manifest), so the owner can see what is running.
+export function panelTitle(version) {
+  const v = typeof version === "string" && /^\d+(\.\d+){1,3}$/.test(version) ? version : "";
+  return v ? GROUP_TITLE + " (v" + v + ")" : GROUP_TITLE;
+}
+
 export const READ_COMMANDS = ["list", "open", "snapshot", "wait"];
 export const WRITE_COMMANDS = ["click", "fill"];
 

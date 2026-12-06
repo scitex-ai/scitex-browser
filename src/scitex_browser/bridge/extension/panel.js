@@ -1,7 +1,7 @@
 // Side panel: a chat, a pause button and one status line. Everything shown
 // here is written with textContent; nothing from a web page is ever inserted
 // as HTML. The input box is the only source of operator -> agent messages.
-import { BROAD_ORIGIN } from "./guard.js";
+import { BROAD_ORIGIN, panelTitle } from "./guard.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (m) => chrome.runtime.sendMessage(m).catch(() => null);
@@ -12,6 +12,9 @@ const el = (tag, cls, text) => {
   return e;
 };
 let lastKey = "";
+
+// "SciTeX Agents (vN.N.N)": the version is the loaded manifest's, read here.
+$("title").textContent = panelTitle(chrome.runtime.getManifest().version);
 let unlockKey = "";
 let pendingKey = "";
 
