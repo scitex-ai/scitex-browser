@@ -415,3 +415,22 @@ export function reloadGo(armed, msg, now, paused) {
   if (typeof armed.staged !== "string" || !SHA256.test(armed.staged)) return false;
   return msg.staged === armed.staged && Number.isFinite(armed.until) && now < armed.until;
 }
+
+// ------------------------------------------------------ why it is not connected
+// What the panel tells the owner while the bridge is not connected, from the
+// worker's own account of the last attempt (LINK below). The pairing he has is
+// never thrown away by a button: a new secret is kept only once the bridge
+// has accepted it (connect() in background.js).
+export const LINK = {
+  unpaired: "refused by the bridge: not paired with it",
+  closed: "pairing refused: the pairing window is not open",
+  busy: "refused: another extension is already connected",
+};
+
+export function linkAdvice(link, configured) {
+  if (configured !== true) return "ブリッジとつなぎます。フォルダー scitex-browser-bridge の「ペアリング開始」を実行し、3分以内に「ペアリング」を押してください。";
+  if (link === LINK.closed) return "ペアリングの受付が開いていません。先に「ペアリング開始」を実行してから「ペアリング」を押してください。これまでの接続設定は残しています。";
+  if (link === LINK.unpaired) return "ブリッジがこの拡張を登録していません。フォルダー scitex-browser-bridge の「ペアリング開始」を実行し、3分以内に「ペアリング」を押してください。";
+  if (link === LINK.busy) return "別の拡張がすでにブリッジに接続しています。";
+  return "ブリッジに接続できません（起動していないか、再起動中です）。30秒以内に自動で再接続します。ペアリングのやり直しは不要です。";
+}

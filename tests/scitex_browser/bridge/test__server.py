@@ -618,3 +618,29 @@ async def test_make_handler_forgets_the_version_when_the_extension_disconnects(l
     res, _ = await _agent(port, {"cmd": "bridge-status"})
     # Assert
     assert (res["extension_connected"], res["extension_version"]) == (False, "")
+
+
+# ------------------------------------------------- refusals leave a line behind
+async def test_note_says_in_the_log_why_an_extension_was_refused(live, capsys):
+    # Arrange
+    d, port = live
+    # Act
+    await _hello(port, EXT_HELLO, EXT_ORIGIN)
+    await asyncio.sleep(0.1)
+    logged = capsys.readouterr().err
+    # Assert: the reason, and nothing of the secret it sent
+    assert "extension refused: not paired with this bridge" in logged and SECRET not in logged
+
+
+async def test_note_says_in_the_log_when_an_extension_connects(live, capsys):
+    # Arrange
+    d, port = live
+    _open_window(d)
+    hello = {**EXT_HELLO, "pair": True, "version": "0.4.3"}
+    # Act
+    ext, _, _ = await _hello(port, hello, EXT_ORIGIN)
+    await ext.close()
+    await asyncio.sleep(0.1)
+    logged = capsys.readouterr().err
+    # Assert
+    assert "extension connected (v0.4.3, paired now)" in logged and SECRET not in logged
