@@ -2,8 +2,8 @@
 // when Chrome restarts), and the two system lines the bridge says by itself:
 // why a hard-denied tab is not operated, and that a site needs signing in.
 
-import { resolvePinnedGroup, isLoginUrl, siteName } from "./guard.js";
-import { deniedCategory, CATEGORY_JA } from "./denylist.js";
+import { resolvePinnedGroup, isLoginUrl, siteName, unlockCovers, PANEL_GESTURE_TIERS } from "./guard.js";
+import { urlDenial, CATEGORY_JA } from "./denylist.js";
 
 const CHAT_KEEP = 200;
 
@@ -63,10 +63,15 @@ export async function scanGroup() {
   const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
   const tabs = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
   const live = new Map();
+  const { unlocks } = await chrome.storage.session.get({ unlocks: [] });
   for (const t of tabs) {
     if (typeof t.url !== "string" || !t.url.startsWith("http")) continue;
-    const c = deniedCategory(t.url);
-    if (c) {
+    const d = urlDenial(t.url);
+    const c = d.category && !unlockCovers(unlocks, t.id, t.url, Date.now()) ? d.category : "";
+    if (c && PANEL_GESTURE_TIERS.includes(d.tier)) {
+      // Tier 1: denied until he allows it himself, with the button in this panel.
+      live.set("deny:" + t.id + ":" + c, { text: "このタブ（" + (CATEGORY_JA[c] || c) + "）は、上の「このサイトをエージェントに操作させる（30分）」を押すまでエージェントが操作しません", mark: "" });
+    } else if (c) {
       live.set("deny:" + t.id + ":" + c, { text: "このタブ（" + (CATEGORY_JA[c] || c) + "）はエージェントが操作しません", mark: "" });
     } else if (isLoginUrl(t.url)) {
       live.set("login:" + t.id, { text: siteName(t.url) + "にログインし直してください", mark: pageOf(t.url) });

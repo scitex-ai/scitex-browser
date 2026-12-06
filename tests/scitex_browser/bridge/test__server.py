@@ -440,3 +440,137 @@ async def test_make_handler_reply_without_extension_is_an_error(live):
     res, _ = await _agent(port, {"cmd": "reply", "agent": "kkj", "text": "hello"})
     # Assert
     assert res["ok"] is False
+
+
+# ------------------------------------------------- owner-unlocked hosts (status)
+UNTIL = int((time.time() + 1800) * 1000)
+
+
+async def test_make_handler_reports_unlocks_told_by_the_extension_in_status(paired):
+    # Arrange
+    d, port, ext = paired
+    told = [{"host": "cp.onamae.ne.jp", "until": UNTIL, "tabId": 5, "extra": "x"}]
+    # Act
+    await ext.send(json.dumps({"type": "unlocks", "unlocks": told}))
+    await asyncio.sleep(0.2)
+    res, _ = await _agent(port, {"cmd": "bridge-status"})
+    # Assert
+    assert res["unlocked"] == [{"host": "cp.onamae.ne.jp", "until": UNTIL}]
+
+
+async def test_make_handler_status_reports_no_unlock_by_default(paired):
+    # Arrange
+    d, port, _ = paired
+    # Act
+    res, _ = await _agent(port, {"cmd": "bridge-status"})
+    # Assert
+    assert res["unlocked"] == []
+
+
+@pytest.mark.parametrize(
+    "req",
+    [
+        {"type": "unlocks", "unlocks": [{"host": "www.mufg.jp", "until": UNTIL}]},
+        {"cmd": "unlocks", "unlocks": [{"host": "www.mufg.jp", "until": UNTIL}]},
+        {"cmd": "unlock", "args": {"host": "www.mufg.jp"}},
+        {"cmd": "unlock-host", "args": {"tabId": 1}},
+        {"cmd": "bridge-status", "unlocks": [{"host": "www.mufg.jp", "until": UNTIL}]},
+    ],
+)
+async def test_make_handler_gives_agents_no_way_to_report_or_make_an_unlock(live, req):
+    # Arrange
+    d, port = live
+    # Act
+    await _agent(port, req)
+    res, _ = await _agent(port, {"cmd": "bridge-status"})
+    # Assert
+    assert res["unlocked"] == []
+
+
+async def test_make_handler_relays_an_agent_unlock_command_as_a_plain_command(paired):
+    # Arrange: the relay adds nothing; the extension answers "unknown command".
+    d, port, ext = paired
+    task = asyncio.create_task(_agent(port, {"cmd": "unlock", "args": {"tabId": 1}}))
+    # Act
+    seen = json.loads(await asyncio.wait_for(ext.recv(), timeout=5))
+    await ext.send(
+        json.dumps({"id": seen["id"], "ok": False, "error": "denied: unknown command"})
+    )
+    res, _ = await task
+    # Assert
+    assert (seen["cmd"], sorted(seen), res["ok"]) == (
+        "unlock",
+        ["agent", "allowWrite", "args", "cmd", "id"],
+        False,
+    )
+
+
+async def test_make_handler_forgets_unlocks_when_the_extension_disconnects(paired):
+    # Arrange
+    d, port, ext = paired
+    told = [{"host": "cp.onamae.ne.jp", "until": UNTIL}]
+    await ext.send(json.dumps({"type": "unlocks", "unlocks": told}))
+    await asyncio.sleep(0.2)
+    # Act
+    await ext.close()
+    await asyncio.sleep(0.2)
+    res, _ = await _agent(port, {"cmd": "bridge-status"})
+    # Assert
+    assert (res["extension_connected"], res["unlocked"]) == (False, [])
+
+
+async def test_make_handler_writes_owner_unlock_audit_line_from_the_extension(paired):
+    # Arrange
+    d, port, ext = paired
+    rec = {"cmd": "owner-unlock", "host": "cp.onamae.ne.jp", "by": "owner (side panel)"}
+    # Act
+    await ext.send(json.dumps({"type": "audit", "audit": rec}))
+    await asyncio.sleep(0.2)
+    # Assert
+    lines = (d / "audit.jsonl").read_text().splitlines()
+    assert [json.loads(line) for line in lines] == [rec]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "cp.onamae.ne.jp",
+        {"host": "cp.onamae.ne.jp"},
+        [None, 5, "x", {}],
+        [{"host": "cp.onamae.ne.jp"}],
+        [{"host": "cp.onamae.ne.jp", "until": "later"}],
+        [{"host": "cp.onamae.ne.jp", "until": True}],
+        [{"host": "not a host", "until": UNTIL}],
+        [{"host": "Evil.Example\nunlocked: x", "until": UNTIL}],
+        [{"host": 5, "until": UNTIL}],
+    ],
+)
+def test_clean_unlocks_drops_what_is_not_a_host_and_an_end(value):
+    # Arrange
+    reported = value
+    # Act
+    cleaned = bridge.clean_unlocks(reported)
+    # Assert
+    assert cleaned == []
+
+
+def test_clean_unlocks_keeps_a_bounded_number():
+    # Arrange
+    many = [{"host": "h%d.example.com" % i, "until": UNTIL} for i in range(50)]
+    # Act
+    cleaned = bridge.clean_unlocks(many)
+    # Assert
+    assert len(cleaned) == bridge.UNLOCKS_KEEP
+
+
+def test_active_unlocks_leaves_out_the_ended_ones():
+    # Arrange
+    unlocks = [
+        {"host": "old.example.com", "until": 999_000},
+        {"host": "cp.onamae.ne.jp", "until": 1_001_000},
+    ]
+    # Act
+    active = bridge.active_unlocks(unlocks, now=1000)
+    # Assert
+    assert active == [{"host": "cp.onamae.ne.jp", "until": 1_001_000}]

@@ -14,9 +14,11 @@ pairing window is open (he opens it himself with the pairing launcher); the
 bridge then stores only a SHA-256 of the secret (ext.token.sha256, mode 0600).
 While one extension is connected, no other connection can take its place.
 
-The bridge only relays. Scope (tab group, hard denylist, secret fields, the
-yes/no question for money and irreversible actions, pause) is enforced inside
-the extension. Each command's audit line (url, action, time, agent; never a
+The bridge only relays. Scope (tab group, denylist and the owner's 30-minute
+unlock of a mail or console site, secret fields, the yes/no question for money
+and irreversible actions, pause) is enforced inside the extension. The bridge
+has no request that unlocks a site; it only reports the unlocks the extension
+tells it about, in `status`. Each command's audit line (url, action, time, agent; never a
 typed value) is appended to audit.jsonl (mode 0600) in the state directory.
 
 Chat: the operator types in the extension's side panel. Such a message is
@@ -47,6 +49,8 @@ PROVENANCE = "operator via browser chat"
 ROUTE = re.compile(
     r"^\s*(?:\[([A-Za-z0-9_-]{1,40})\]|@([A-Za-z0-9_-]{1,40}))[\s:：,、]*"
 )
+HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
+UNLOCKS_KEEP = 8
 CLOSE_DENIED = 4001
 CLOSE_BUSY = 4003
 
@@ -155,9 +159,36 @@ def inbox_take(state_dir, agent, take_default):
     return out[-INBOX_KEEP:]
 
 
+def clean_unlocks(value):
+    """The owner's unlocks as the extension reported them, reduced to host and end.
+
+    Only the extension, on the owner's click in its side panel, makes an
+    unlock. The bridge keeps this copy for `status` and decides nothing with
+    it: an agent connection has no request that writes it.
+    """
+    out = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        host, until = item.get("host"), item.get("until")
+        if not isinstance(host, str) or not HOST.match(host):
+            continue
+        if isinstance(until, bool) or not isinstance(until, (int, float)):
+            continue
+        out.append({"host": host, "until": int(until)})
+    return out[:UNLOCKS_KEEP]
+
+
+def active_unlocks(unlocks, now=None):
+    """Those of `unlocks` whose end (epoch milliseconds) is still ahead."""
+    now_ms = (time.time() if now is None else now) * 1000
+    return [u for u in unlocks if u["until"] > now_ms]
+
+
 def make_handler(state_dir, agent_token, state=None):
     state = state if state is not None else {}
     state.setdefault("ext", None)
+    state.setdefault("unlocks", [])
     state.setdefault("pending", {})
     state.setdefault("ids", itertools.count(1))
 
@@ -194,6 +225,10 @@ def make_handler(state_dir, agent_token, state=None):
                     if msg.get("type") == "chat":
                         inbox_put(state_dir, msg.get("text"), next(state["ids"]))
                         continue
+                    if msg.get("type") == "unlocks":
+                        # Shown by `status`. Nothing is decided with it here.
+                        state["unlocks"] = clean_unlocks(msg.get("unlocks"))
+                        continue
                     # The audit line is written here, on the browser host, where
                     # no agent command can reach it. It is not sent on.
                     rec = msg.pop("audit", None)
@@ -208,6 +243,7 @@ def make_handler(state_dir, agent_token, state=None):
             finally:
                 if state["ext"] is ws:
                     state["ext"] = None
+                    state["unlocks"] = []
             return
 
         if role == "agent":
@@ -231,6 +267,7 @@ def make_handler(state_dir, agent_token, state=None):
                             "extension_connected": ext is not None,
                             "paired": (state_dir / "ext.token.sha256").exists(),
                             "pairing_window_open": pairing_open(state_dir),
+                            "unlocked": active_unlocks(state["unlocks"]),
                         }
                     )
                 )
