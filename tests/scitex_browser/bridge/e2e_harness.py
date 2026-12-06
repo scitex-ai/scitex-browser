@@ -12,10 +12,17 @@ binary). In the TEST copy of the manifest the optional https access is made a
 granted one: the shipped manifest grants none, and Chrome's own permission
 dialog (raised by the enable button) cannot be clicked by automation.
 
-It plays the operator with the real panel page: pairs, answers the yes/no
-line, pauses, types chat, uses the menu, closes the panel. It puts tabs into
-tab groups "by hand" (through the service worker context; the shipped code
-never groups tabs). Agents are driven separately, through the real CLI.
+It plays the operator with the real panel page: pairs, answers queued
+approvals, pauses, types chat, uses the menu, closes the panel. It puts tabs
+into tab groups "by hand" (through the service worker context; the shipped
+code never groups tabs). Agents are driven separately, through the real CLI.
+
+Approvals (0.4.8): a command that needs his yes returns `pending: <id>` at
+once and the item waits in the panel. Each item has exactly two buttons,
+はい and いいえ; the third answer, 「この会話中は聞かない」, was removed in
+0.4.8 together with the menu item that reset it, and nothing answers several
+items or stops the asking. The agent collects the outcome with
+`approvals wait <id>` and may withdraw its own item (`approvals cancel <id>`).
 
 Control: write {"do": ...} to <ctl>/in.json; the reply appears in
 <ctl>/out.json.
@@ -32,6 +39,11 @@ import time
 from playwright.sync_api import sync_playwright
 
 GROUP = "SciTeX Agents"
+
+# The panel's answer buttons (panel.js renderMessage): two, per item.
+ANSWERS = ("yes", "no")
+ASK_ANY = ".msg.ask:has(button[data-answer])"
+ASK_LINE = '.msg.ask[data-ask="%s"]:has(button[data-answer])'
 
 ALL_TABS = """async () => {
   const tabs = await chrome.tabs.query({});
@@ -82,10 +94,14 @@ def stand_copy(ext, port):
     return work
 
 
-def panel_text(panel):
+def panel_text_of(panel, selector):
     return " | ".join(
-        t.strip() for t in panel.inner_text("body").split("\n") if t.strip()
+        t.strip() for t in panel.inner_text(selector).split("\n") if t.strip()
     )
+
+
+def panel_text(panel):
+    return panel_text_of(panel, "body")
 
 
 def act(do, req, ctx, sw, pages):
@@ -96,26 +112,41 @@ def act(do, req, ctx, sw, pages):
         page = pages[req.get("page", "agent")]
         page.screenshot(path=req["path"])
         return {"saved": req["path"], "url": page.url}
-    if do == "answer":  # yes | no | skip, on the one question line in the chat
+    if do == "answer":  # yes | no on one queued item (req "id"; else the first open one)
+        if req.get("answer") not in ANSWERS:
+            return {"error": "no such answer %r: an item has only %s" % (req.get("answer"), "/".join(ANSWERS))}
+        line_sel = ASK_LINE % req["id"] if req.get("id") is not None else ASK_ANY
         try:
-            panel.wait_for_selector(".msg.ask button", timeout=10000)
+            panel.wait_for_selector(line_sel, timeout=int(req.get("wait", 10)) * 1000)
         except Exception:
-            return {"error": "no question appeared in the chat"}
+            return {"error": "no open question in the chat", "id": req.get("id")}
         panel.wait_for_timeout(300)
-        line = panel.locator(".msg.ask:has(button)").first
+        line = panel.locator(line_sel).first
         text = " | ".join(t.strip() for t in line.inner_text().split("\n") if t.strip())
+        buttons = sorted(line.locator("button").evaluate_all("bs => bs.map(b => b.dataset.answer)"))
         if req.get("path"):
             panel.screenshot(path=req["path"])
         line.locator("button[data-answer=%s]" % req["answer"]).click()
         panel.wait_for_timeout(300)
-        return {"answered": req["answer"], "line": text, "pages_open": len(ctx.pages)}
+        return {
+            "answered": req["answer"],
+            "id": line.get_attribute("data-ask"),
+            "line": text,
+            "buttons": buttons,
+            "pages_open": len(ctx.pages),
+        }
+    if do == "pending":  # what waits for him: ids with buttons, and the pinned list
+        return {
+            "open": panel.locator(ASK_ANY).evaluate_all("ds => ds.map(d => Number(d.dataset.ask))"),
+            "list": panel_text_of(panel, "#pending"),
+        }
     if do == "pause":
         want = bool(req.get("value"))
         if (panel.get_attribute("#toggle", "data-paused") == "1") != want:
             panel.click("#toggle")
             panel.wait_for_timeout(600)
         return {"paused": panel.get_attribute("#toggle", "data-paused") == "1"}
-    if do == "menu":  # newChat | askAlways | timer:15m | timer:60m | timer:off
+    if do == "menu":  # newChat | timer:15m | timer:60m | timer:off
         panel.click("#more")
         item = req["item"]
         if item.startswith("timer:"):
