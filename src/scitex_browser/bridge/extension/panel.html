@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>SciTeX Browser Bridge</title>
+<style>
+  body { font: 13px/1.5 system-ui, "Yu Gothic UI", sans-serif; margin: 10px; color: #1E293B; }
+  h1 { font-size: 14px; margin: 0 0 4px; }
+  h2 { font-size: 12px; margin: 14px 0 4px; padding-bottom: 2px; border-bottom: 1px solid #CBD5E1; }
+  button { font: inherit; padding: 6px 8px; border: 0; border-radius: 6px; color: #fff; background: #1E293B; cursor: pointer; }
+  button.stop { background: #D93025; width: 100%; padding: 8px; }
+  button.quiet { background: #E5E7EB; color: #1E293B; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  input[type=text] { font: inherit; padding: 5px 6px; border: 1px solid #94A3B8; border-radius: 6px; min-width: 0; flex: 1; }
+  .muted { color: #5F6368; font-size: 12px; }
+  .row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+  .row > .grow { flex: 1; min-width: 0; word-break: break-all; }
+  .card { border: 2px solid #D93025; border-radius: 8px; padding: 8px; margin: 6px 0; background: #FEF2F2; }
+  .card .q { font-weight: 700; }
+  .card .main { font-size: 14px; word-break: break-all; margin: 2px 0; }
+  .card .small { color: #5F6368; font-size: 11px; word-break: break-all; }
+  .card .warn { color: #D93025; font-weight: 700; }
+  .grant { border: 2px solid #B45309; border-radius: 8px; padding: 8px; background: #FFFBEB; }
+  ul { padding: 0; margin: 4px 0 0; list-style: none; }
+  li { border-top: 1px solid #E5E7EB; padding: 3px 0; word-break: break-all; font-size: 12px; }
+  .bad { color: #D93025; }
+  #chat { max-height: 220px; overflow: auto; border: 1px solid #CBD5E1; border-radius: 6px; padding: 4px 6px; }
+  .msg { margin: 3px 0; white-space: pre-wrap; word-break: break-word; }
+  .msg.out { text-align: right; }
+  .msg .who { color: #5F6368; font-size: 11px; display: block; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <h1>SciTeX Browser Bridge</h1>
+  <div class="muted">エージェントが操作できるのはタブグループ「<b id="group"></b>」の中の、下で許可したサイトだけです。</div>
+  <div id="state" style="margin:6px 0"></div>
+  <button id="toggle" class="stop"></button>
+  <button id="pair" style="margin-top:6px;width:100%" hidden>ブリッジとペアリング</button>
+
+  <h2>承認待ち</h2>
+  <div id="confirms"></div>
+  <div id="noConfirms" class="muted">ありません。クリック・入力・重要なページは、ここで毎回たずねます（120秒で自動拒否）。</div>
+
+  <h2>自動許可（ページ移動と読み取りだけ）</h2>
+  <div id="grantOn" class="grant" hidden>
+    <div><b id="grantOrigin"></b></div>
+    <div>残り <b id="grantLeft"></b>　<span class="muted">一時停止・ペアリングし直し・別サイトへ移動・Chrome 再起動で終了</span></div>
+    <button id="grantStop" class="quiet" style="margin-top:6px">自動許可をやめる</button>
+  </div>
+  <div id="grantOff">
+    <div class="muted">グループ内のタブ 1 つ、そのサイトの中だけ。クリック・入力・重要なページはこれまでどおり毎回たずねます。最長 2 時間。</div>
+    <div id="grantTabs"></div>
+  </div>
+
+  <h2>許可サイト</h2>
+  <ul id="hosts"></ul>
+  <div class="row">
+    <input type="text" id="site" placeholder="例: navi.onamae.com" autocomplete="off" spellcheck="false">
+    <button id="siteAdd">追加</button>
+  </div>
+  <div id="siteMsg" class="muted"></div>
+  <div class="muted">銀行・決済・パスワード管理・Webメール・クラウド/開発コンソールは追加できません（固定の禁止リスト）。</div>
+
+  <h2>チャット（あなた → エージェント）</h2>
+  <div id="chat"></div>
+  <div class="row">
+    <input type="text" id="chatText" placeholder="指示を書く。[kkj] や @kkj で宛先を指定" autocomplete="off" maxlength="2000">
+    <button id="chatSend">送信</button>
+  </div>
+  <div id="chatMsg" class="muted"></div>
+
+  <h2>最近の操作（入力値は記録しません）</h2>
+  <ul id="log"></ul>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

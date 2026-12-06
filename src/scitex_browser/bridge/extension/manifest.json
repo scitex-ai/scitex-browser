@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "SciTeX Browser Bridge",
+  "version": "0.2.0",
+  "description": "Lets SciTeX fleet agents operate ONLY the tabs inside the tab group named \"SciTeX Agents\", on sites you add yourself. Everything else in this browser is invisible to them.",
+  "minimum_chrome_version": "116",
+  "permissions": ["tabGroups", "scripting", "storage", "alarms", "sidePanel"],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "panel.html" },
+  "action": { "default_title": "SciTeX Browser Bridge" }
+}
