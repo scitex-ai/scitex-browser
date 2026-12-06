@@ -115,33 +115,41 @@ is the one value anyone approves.
 The operator never reads, pastes or compares a hash (standing rule: no check
 codes to the operator). Agents and CI carry the hash; he runs a verb.
 
-- The release tarball is built by the repo's release workflow from a tag on
-  `main` and published with a GitHub artifact attestation (Sigstore build
-  provenance bound to that workflow, repo and commit). An agent cannot mint
-  that attestation without getting a change merged through review.
-- The security owner and the coordinator each rebuild the tarball from the
-  tagged commit and confirm to each other (agent to agent) that their SHA-256
-  equals the published asset ("two values, two senders", kept among agents).
-  Only after both confirm does the coordinator send him one plain line:
+- Anchor: a two-key signed release. At the A bootstrap he pins two release
+  public keys, root-owned, in `/etc/scitex-browser-bridge/`, one per
+  independent signer (the security owner and the coordinator). Each signer
+  rebuilds the tarball reproducibly from the reviewed, tagged commit and
+  publishes a detached signature over its SHA-256. A single compromised agent
+  cannot forge the second signature.
+- The release workflow also publishes a GitHub artifact attestation. That is
+  defence in depth only (it proves "built by CI from a tag", not "reviewed"):
+  an attacker who gets source merged gets a perfect attestation.
+- When both signatures exist, the coordinator sends him one plain line:
   「更新の準備ができました。ターミナルで sudo sbb-install 0.5.0 を実行してください（確認ずみ）」.
-  The security owner keeps a negative-only channel to him (「実行しないでください」).
+  The security owner keeps a negative-only channel (「実行しないでください」).
 - In his own WSL terminal (not over SSH) he runs `sudo sbb-install 0.5.0`.
 - `sbb-install` (root-owned, put there once at bootstrap and itself pinned)
-  downloads the release asset, refuses unless the attestation verifies for
-  this repo + release workflow + a tag on `main` and the version matches,
-  unpacks to `releases/<sha>/`, checks the extension tree hash equals the
-  release's own `extension.sha256`, copies the extension to the Windows
-  folder, flips `current`, restarts `sbb-relay`, and logs the hash to
+  downloads the asset and both signatures, refuses unless BOTH verify against
+  the two pinned keys and the attestation checks out, unpacks to
+  `releases/<sha>/`, checks the extension tree hash equals the release's own
+  `extension.sha256`, copies the extension to the Windows folder, flips
+  `current`, restarts `sbb-relay`, and logs the hash and both key IDs to
   `audit.jsonl`. It prints only "installed 0.5.0" or a plain refusal. The
-  panel reload question follows as today (one はい).
+  panel reload question follows as today (one はい): that is intent to load,
+  not byte integrity.
+- Signer key custody (open, Q8): the two private keys must not be readable by
+  each other's session. Today both agents run as the same Unix user on
+  scitex-compute-02, so one compromised session could read both keys and
+  "two signers" would be one. Each key needs a separate host or user (or a
+  hardware token) before the first signed release.
 - Operator cost: one-time bootstrap (about 15 minutes at the console). Per
   release: one plain mail, one command with no digits, one panel はい.
   Releases on this path are batched; target at most one a month.
 - Rollback: `sudo sbb-install --rollback` flips `current` to the previous
   release directory (the last three are kept) and re-stages its extension.
   No download: he approved it before.
-- Weakness: the root of trust is GitHub's attestation plus branch protection
-  and review on `main`, and the two agents' independent rebuild. It needs him
+- Weakness: the root of trust is the two pinned keys held apart plus review on
+  `main`; malicious merged source still needs both signers to sign it. It needs him
   at the laptop terminal for every release. It is void while the fleet login
   has passwordless sudo on the laptop (see Q1: confirmed yes on 2026-12-07).
 
@@ -203,8 +211,8 @@ codes to the operator). Agents and CI carry the hash; he runs a verb.
 1. Phase 0 = F1-F5 plus candidate A. It needs no new keys and no keeper,
    keeps "two values, two senders" among agents (he sees no digits), and gives
    P1-P5. All that stays agent-writable is source, CI and mail.
-2. Write `sbb-install` so that it accepts either a verified attestation (A) or a
-   valid keeper statement (B). When the keeper is deployed and its signing feature
+2. Write `sbb-install` so that it accepts either two valid signer signatures (A)
+   or a valid keeper statement (B), with the attestation checked in both. When the keeper is deployed and its signing feature
    is reviewed, switch to B: one TOTP reply per batched release, no terminal.
 3. Do not use C for now: store review latency and no rollback cost more than
    it adds once F stops agents from running Windows code.
@@ -238,7 +246,8 @@ through the gate plus his hands where marked.
 4. `python3 -I` with the vendored `websockets` runs the relay; nothing from
    `~/.local` is imported.
 5. `sbb-install`: wrong hash refused, truncated download refused, the
-   extension folder replaced, a release without a valid attestation refused,
+   extension folder replaced, a release missing either signature or the
+   attestation refused,
    rollback works and is audited.
 6. The unpacked extension keeps its ID (same folder path). Pairing moves from
    `~/.scitex/browser/bridge` to `/var/lib/sbb`; expect one re-pair (him).
@@ -292,7 +301,14 @@ Direction endorsed: F1-F5 + A as Phase 0, B later, C shelved. Each code PR
 - Q6: keep the panel reload question.
 - Q7: the two-agent reproducible rebuild is the primary control; GitHub
   attestations are defence in depth, not a Phase 0 blocker.
-  Open point back to the reviewer: A no longer has him type a hash (no check
-  codes to the operator), so the attestation becomes A's unforgeable anchor
-  and is required for A, not optional.
+  Follow-up ruling: with no digits for him, A's anchor is a two-key signed
+  release (two pinned signer keys, both signatures required), not the
+  attestation. Without signing, no-digits A has no sound anchor and fill
+  would have to wait for B.
+- Q8 (open): signer key custody, so the two keys are not reachable from one
+  compromised session (separate host/user or hardware token). Also: pinning
+  the two public keys at bootstrap must not ask him to compare fingerprints;
+  proposed: each signer's key is fetched over a separate channel by
+  `sbb-install --bootstrap` and both must agree with the keys published in
+  the repo at the reviewed tag.
 
