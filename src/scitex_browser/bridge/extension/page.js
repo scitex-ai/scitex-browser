@@ -1,18 +1,19 @@
 // Functions injected into agent-group pages with chrome.scripting.executeScript.
 // Each one is serialized on its own, so each must be fully self-contained.
+// `rules` is FIELD_RULES from guard.js: which fields are secret.
 
-export function pageSnapshot(maxText, safeNames) {
-  const safe = (el) => {
-    const t = (el.getAttribute("type") || "text").toLowerCase();
-    if (["password", "hidden", "file"].includes(t)) return false;
-    return [el.getAttribute("name"), el.id].some((v) => v && (safeNames || []).includes(v));
+export function pageSnapshot(maxText, rules) {
+  const labelOf = (el) => {
+    const lab = el.closest("label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
+    return lab ? (lab.innerText || "").replace(/\s+/g, " ").trim().slice(0, 80) : "";
   };
-  const sensitive = (el) => {
-    const t = (el.getAttribute("type") || "").toLowerCase();
+  const secret = (el) => {
+    const t = (el.getAttribute("type") || "text").toLowerCase();
+    if (rules.types.includes(t)) return true;
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-    const id = ((el.getAttribute("name") || "") + " " + (el.id || "")).toLowerCase();
-    return t === "password" || /^cc-|password|username|one-time-code|webauthn/.test(ac) ||
-      /passw|login|user.?(id|name)|card.?(no|num)|cardnumber|cvv|cvc|security.?code|secret|otp|passkey/.test(id);
+    if (ac && new RegExp(rules.autocomplete, "i").test(ac)) return true;
+    const ident = [el.getAttribute("name"), el.id, labelOf(el), el.getAttribute("placeholder")].map((v) => v || "").join(" ");
+    return new RegExp(rules.ident, "i").test(ident);
   };
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -54,7 +55,7 @@ export function pageSnapshot(maxText, safeNames) {
     if (text) o.text = text;
     if (tag === "a") o.href = el.href.split("#")[0];
     if (tag === "input" || tag === "textarea" || tag === "select") {
-      if (!safe(el) || sensitive(el)) o.value = "[HIDDEN]"; // only reviewed fields are readable
+      if (secret(el)) o.value = "[HIDDEN]";
       else if (type === "checkbox" || type === "radio") o.checked = el.checked;
       else o.value = clip(el.value, 80);
     }
@@ -65,33 +66,46 @@ export function pageSnapshot(maxText, safeNames) {
   return {
     url: location.href,
     title: document.title,
+    signIn: [...document.querySelectorAll("input[type=password]")].some(visible),
     // Account and member numbers printed next to their label are masked.
     text: (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n")
       .replace(/((?:ID|会員番号|お客様番号|顧客番号|契約者番号|アカウント番号|Account (?:No\.?|Number|ID)|Member (?:No\.?|ID)|Customer (?:No\.?|ID))\s*[:：]\s*)[A-Za-z0-9_-]{4,}/gi, "$1[HIDDEN]")
+      .replace(/\b(?:\d[ -]?){13,19}\b/g, "[HIDDEN]") // anything shaped like a card number
       .slice(0, maxText),
     elements,
   };
 }
 
 // action: "click" | "fill" | "exists" | "describe".  selector: CSS, or "text=Visible text".
-export function pageAct(action, selector, value, safeNames) {
-  const sensitiveWhy = (el) => {
-    const t = (el.getAttribute("type") || "").toLowerCase();
-    const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-    const id = ((el.getAttribute("name") || "") + " " + (el.id || "")).toLowerCase();
-    if (t === "password") return "password field";
-    if (/^cc-|password|username|one-time-code|webauthn/.test(ac)) return "autocomplete=" + ac;
-    if (/passw|login|user.?(id|name)|card.?(no|num)|cardnumber|cvv|cvc|security.?code|secret|otp|passkey/.test(id)) return "field " + id.trim();
-    return "";
+export function pageAct(action, selector, value, rules) {
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const signIn = () => [...document.querySelectorAll("input[type=password]")].some(shown);
+  const clip = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const labelOf = (el) => {
+    const lab = el.closest("label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
+    return lab ? clip(lab.innerText) : "";
+  };
+  const fieldInfo = (el) => ({
+    type: (el.getAttribute("type") || "text").toLowerCase(),
+    autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase(),
+    name: el.getAttribute("name") || "", id: el.id || "",
+    label: labelOf(el), placeholder: el.getAttribute("placeholder") || "",
+  });
+  const secretWhy = (el) => {
+    const f = fieldInfo(el);
+    if (rules.types.includes(f.type)) return f.type + " field";
+    if (f.autocomplete && new RegExp(rules.autocomplete, "i").test(f.autocomplete)) return "autocomplete=" + f.autocomplete;
+    const m = new RegExp(rules.ident, "i").exec([f.name, f.id, f.label, f.placeholder].join(" "));
+    return m ? "field named like a secret (" + m[0] + ")" : "";
   };
   let matches;
   if (selector.startsWith("text=")) {
     const want = selector.slice(5).replace(/\s+/g, " ").trim();
     const q = "a, button, input[type=submit], input[type=button], [role=button], [role=link], [role=tab], [role=menuitem], label, summary";
-    const all = [...document.querySelectorAll(q)].filter((el) => {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    });
+    const all = [...document.querySelectorAll(q)].filter(shown);
     const label = (el) => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
     matches = all.filter((el) => label(el) === want);
     if (!matches.length) matches = all.filter((el) => label(el).includes(want));
@@ -105,43 +119,46 @@ export function pageAct(action, selector, value, safeNames) {
   if (action === "exists") return { ok: true, count: matches.length };
   if (!matches.length) return { ok: false, error: "no element matches " + selector };
   if (matches.length > 1) return { ok: false, error: matches.length + " elements match " + selector + "; use the `sel` from snapshot" };
-  const el = matches[0];
-  const fieldSafe = (e) => {
-    const t = (e.getAttribute("type") || "text").toLowerCase();
-    if (["password", "hidden", "file"].includes(t)) return false;
-    return [e.getAttribute("name"), e.id].some((v) => v && (safeNames || []).includes(v));
-  };
+  // The control that acts when this is clicked: the button or link around it.
+  const el = matches[0].closest("button, a[href], input, select, textarea, [role=button]") || matches[0];
+  const tag = el.tagName;
+  const type = (el.getAttribute("type") || "").toLowerCase();
+  const isField = (tag === "INPUT" && !["submit", "button", "image", "reset", "checkbox", "radio"].includes(type)) ||
+    tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
   if (action === "describe") {
-    const clip = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 80);
-    const near = () => {
-      const lab = el.closest("label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
-      if (lab) return clip(lab.innerText);
-      const prev = el.previousElementSibling;
-      return prev ? clip(prev.innerText) : "";
-    };
-    const isField = "value" in el && el.tagName !== "BUTTON" && !["submit", "button"].includes(el.type);
+    const near = () => labelOf(el) || (el.previousElementSibling ? clip(el.previousElementSibling.innerText) : "");
     const human = clip(el.innerText) || clip(el.getAttribute("aria-label")) || near() ||
       clip(el.getAttribute("placeholder")) || clip(el.getAttribute("title")) || (isField ? "" : clip(el.value));
-    const kind = el.tagName === "A" ? "リンク" : isField ? "入力欄" : "ボタン";
+    const link = el.closest("a[href]");
+    const href = link ? link.href : "";
+    const isLink = !!link && /^https:/i.test(href) && !link.getAttribute("onclick") && !el.getAttribute("onclick");
+    const form = el.closest("form");
+    const submits = !!form && !isField && !link &&
+      ((tag === "BUTTON" && type !== "button" && type !== "reset") || (tag === "INPUT" && ["submit", "image"].includes(type)));
     return {
-      ok: true, label: kind + (human ? " 「" + human + "」" : ""),
-      field: el.getAttribute("name") || el.id || "", href: el.tagName === "A" ? el.href.split("?")[0] : "",
-      isField, safe: fieldSafe(el), sensitive: sensitiveWhy(el),
+      ok: true, label: human, kind: isLink ? "link" : isField ? "field" : "button",
+      href: isLink ? href.split("#")[0] : "", isLink, isField, submits,
+      formMethod: submits ? (el.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() : "",
+      formAction: submits ? (el.formAction || form.action || "") : "",
+      field: isField ? fieldInfo(el) : null, secret: isField ? secretWhy(el) : "",
+      signIn: signIn(),
     };
   }
+  // Signing in is the operator's: nothing on a page that shows a password box
+  // is clicked or filled.
+  if (signIn()) return { ok: false, error: "sign-in page: the operator signs in himself" };
   if (action === "click") {
     el.scrollIntoView({ block: "center" });
     el.click();
     return { ok: true };
   }
   if (action === "fill") {
-    const why = sensitiveWhy(el);
-    if (why) return { ok: false, error: "refusing to write a credential/payment field (" + why + ")" };
-    if (!fieldSafe(el)) return { ok: false, error: "field is not on the reviewed safe-field list" };
-    if (!("value" in el)) return { ok: false, error: "element is not a form field" };
+    if (!isField || !("value" in el)) return { ok: false, error: "element is not a form field" };
+    const why = secretWhy(el);
+    if (why) return { ok: false, error: "refusing to write a credential, one-time-code or payment field (" + why + ")" };
     el.focus();
-    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype
-      : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype
+      : tag === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
     setter.call(el, value); // works with React-controlled inputs too
     el.dispatchEvent(new Event("input", { bubbles: true }));

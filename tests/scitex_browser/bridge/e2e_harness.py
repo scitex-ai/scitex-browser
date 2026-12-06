@@ -8,12 +8,12 @@ uses its own bridge (own state directory, own port).
     e2e_harness.py <extension-dir> <control-dir> [lifetime-seconds]
 
 Environment: STX_E2E_PORT (the test bridge's port), STX_E2E_CHROME (browser
-binary), STX_E2E_GRANTED (comma list of hosts granted at install in the TEST
-copy of the manifest; the shipped manifest grants none, and Chrome's own
-permission dialog cannot be clicked by automation).
+binary). In the TEST copy of the manifest the optional https access is made a
+granted one: the shipped manifest grants none, and Chrome's own permission
+dialog (raised by the enable button) cannot be clicked by automation.
 
-It plays the operator with the real panel page: pairs, answers prompts, starts
-and stops a grant, pauses, types chat, tries to add a site. It puts tabs into
+It plays the operator with the real panel page: pairs, answers the yes/no
+line, pauses, types chat, uses the menu, closes the panel. It puts tabs into
 tab groups "by hand" (through the service worker context; the shipped code
 never groups tabs). Agents are driven separately, through the real CLI.
 
@@ -49,19 +49,35 @@ GROUP_TAB = """async ([index, title]) => {
   return { tabId: t.id, groupId: gid };
 }"""
 
+CONTROLS = """
+<a id="plain" href="https://www.onamae.com/domain/">ドメイン</a>
+<button id="menu" onclick="document.title='MENU'">メニュー</button>
+<button id="kaiyaku" onclick="document.title='CANCELLED'">解約する</button>
+<a id="renew" href="https://www.onamae.com/domain/renew/">こちら</a>
+<input name="q" id="q"><input name="cardNumber" id="cc" value="4111111111111111">
+<input id="otp" autocomplete="one-time-code"><input id="memo" name="memo" value="visible note">
+<form method="post" action="https://www.onamae.com/x" onsubmit="document.title='POSTED';return false">
+<button id="next" type="submit">次へ</button></form>
+"""
+FIXTURES = {
+    "controls": CONTROLS,
+    "signin": CONTROLS
+    + '<form><input name="id"><input type="password" name="pw"><button id="go">ログイン</button></form>',
+}
+
 
 def write_json(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False))
 
 
-def stand_copy(ext, port, granted):
-    """A copy of the extension for the stand: test port, test-granted hosts."""
+def stand_copy(ext, port):
+    """A copy of the extension for the stand: test port, access enabled."""
     work = pathlib.Path(tempfile.mkdtemp(prefix="stx-bridge-e2e-ext-")) / "extension"
     shutil.copytree(ext, work)
     cfg = work / "config.js"
     cfg.write_text(cfg.read_text().replace("9344", str(port)))
     man = json.loads((work / "manifest.json").read_text())
-    man["host_permissions"] = ["https://%s/*" % h for h in granted]
+    man["host_permissions"] = man.pop("optional_host_permissions")
     (work / "manifest.json").write_text(json.dumps(man, indent=2))
     return work
 
@@ -78,45 +94,62 @@ def act(do, req, ctx, sw, pages):
         return sw.evaluate(ALL_TABS)
     if do == "shot":
         page = pages[req.get("page", "agent")]
-        page.screenshot(path=req["path"], full_page=req.get("page") == "panel")
+        page.screenshot(path=req["path"])
         return {"saved": req["path"], "url": page.url}
-    if do == "confirm":
+    if do == "answer":  # yes | no | skip, on the one question line in the chat
         try:
-            panel.wait_for_selector("#confirms .card", timeout=10000)
+            panel.wait_for_selector(".msg.ask button", timeout=10000)
         except Exception:
-            return {"error": "no confirmation prompt appeared in the panel"}
+            return {"error": "no question appeared in the chat"}
         panel.wait_for_timeout(300)
-        card = panel.locator("#confirms .card").first
-        text = " | ".join(t.strip() for t in card.inner_text().split("\n") if t.strip())
+        line = panel.locator(".msg.ask:has(button)").first
+        text = " | ".join(t.strip() for t in line.inner_text().split("\n") if t.strip())
         if req.get("path"):
-            panel.screenshot(path=req["path"], full_page=True)
-        which = "approve" if req.get("approve") else "deny"
-        card.locator("button[data-act=%s]" % which).click()
-        return {"answered": which, "prompt": text, "pages_open": len(ctx.pages)}
+            panel.screenshot(path=req["path"])
+        line.locator("button[data-answer=%s]" % req["answer"]).click()
+        panel.wait_for_timeout(300)
+        return {"answered": req["answer"], "line": text, "pages_open": len(ctx.pages)}
     if do == "pause":
         want = bool(req.get("value"))
         if (panel.get_attribute("#toggle", "data-paused") == "1") != want:
             panel.click("#toggle")
             panel.wait_for_timeout(600)
         return {"paused": panel.get_attribute("#toggle", "data-paused") == "1"}
-    if do == "grant":
-        panel.wait_for_selector("button[data-grant='%s']" % req["choice"], timeout=5000)
-        panel.click("button[data-grant='%s']" % req["choice"])
-        panel.wait_for_timeout(1500)
-    if do == "grant-stop":
-        panel.click("#grantStop")
+    if do == "menu":  # newChat | askAlways | timer:15m | timer:60m | timer:off
+        panel.click("#more")
+        item = req["item"]
+        if item.startswith("timer:"):
+            panel.click("[data-timer='%s']" % item[6:])
+        else:
+            panel.click("#" + item)
         panel.wait_for_timeout(1200)
-    if do in ("grant", "grant-stop", "grant-state"):
         return {
-            "grant": sw.evaluate(
-                "async () => (await chrome.storage.session.get({grant: null})).grant"
-            ),
-            "badge": sw.evaluate("() => chrome.action.getBadgeText({})"),
-            "panel_shows_grant": panel.is_visible("#grantOn"),
-            "left": panel.inner_text("#grantLeft")
-            if panel.is_visible("#grantOn")
-            else "",
+            "status": panel.inner_text("#status"),
+            "chat": panel.inner_text("#chat"),
         }
+    if do == "panel-reopen":  # he closes the side panel and opens it again
+        url = panel.url
+        panel.close()
+        agent.wait_for_timeout(800)
+        fresh = ctx.new_page()
+        fresh.set_viewport_size({"width": 400, "height": 720})
+        fresh.goto(url)
+        fresh.wait_for_timeout(1500)
+        pages["panel"] = fresh
+        return {"reopened": True, "status": fresh.inner_text("#status")}
+    if do == "expire-timer":  # move the clock: the timer he started has run out
+        sw.evaluate("() => chrome.storage.local.set({ actUntil: Date.now() - 1000 })")
+        panel.wait_for_timeout(1200)
+        return {"status": panel.inner_text("#status")}
+    if do == "fixture":  # the page shows these controls (stands in for a site's pages)
+        agent.evaluate(
+            "html => { document.body.innerHTML = html; document.title = 'fixture'; }",
+            FIXTURES[req["name"]],
+        )
+        agent.wait_for_timeout(300)
+        return {"fixture": req["name"], "url": agent.url}
+    if do == "title":
+        return {"title": agent.title(), "url": agent.url}
     if do == "chat":
         panel.fill("#chatText", req["text"])
         panel.click("#chatSend")
@@ -125,20 +158,9 @@ def act(do, req, ctx, sw, pages):
     if do == "chat-read":
         panel.wait_for_timeout(1500)
         return {"chat": panel.inner_text("#chat")}
-    if do == "site-add":
-        panel.fill("#site", req["site"])
-        panel.click("#siteAdd")
-        panel.wait_for_timeout(500)
-        return {
-            "site": req["site"],
-            "panel_says": panel.inner_text("#siteMsg"),
-            "granted_now": sw.evaluate(
-                "async () => (await chrome.permissions.getAll()).origins"
-            ),
-        }
     if do == "panel":
         if req.get("path"):
-            panel.screenshot(path=req["path"], full_page=True)
+            panel.screenshot(path=req["path"])
         return {"text": panel_text(panel)[:1500]}
     if do == "goto":  # the operator navigates his own tab
         agent.goto(req["url"], wait_until="domcontentloaded")
@@ -149,13 +171,14 @@ def act(do, req, ctx, sw, pages):
             "() => ({ chromeRuntime: typeof chrome !== 'undefined' && !!chrome.runtime,"
             " sendMessage: typeof chrome !== 'undefined' && !!(chrome.runtime && chrome.runtime.sendMessage) })"
         )
-    if do == "badge":
-        return {
-            "badge": sw.evaluate("() => chrome.action.getBadgeText({})"),
-            "log": sw.evaluate(
-                "async () => (await chrome.storage.local.get({log: []})).log"
-            ),
-        }
+    if do == "state":  # what the extension keeps, and where
+        return sw.evaluate(
+            """async () => ({
+              badge: await chrome.action.getBadgeText({}),
+              local: Object.keys(await chrome.storage.local.get(null)).sort(),
+              session: Object.keys(await chrome.storage.session.get(null)).sort(),
+              origins: (await chrome.permissions.getAll()).origins })"""
+        )
     if do == "ungroup":
         sw.evaluate("id => chrome.tabs.ungroup(id)", int(req["tabId"]))
         agent.wait_for_timeout(800)
@@ -196,11 +219,10 @@ def main():
     ctl = pathlib.Path(sys.argv[2]).expanduser().resolve()
     lifetime_s = int(sys.argv[3]) if len(sys.argv) > 3 else 900
     port = int(os.environ.get("STX_E2E_PORT", "9346"))
-    granted = [h for h in os.environ.get("STX_E2E_GRANTED", "").split(",") if h]
     ctl.mkdir(parents=True, exist_ok=True)
     for f in ("in.json", "out.json", "ready.json"):
         (ctl / f).unlink(missing_ok=True)
-    work = stand_copy(ext, port, granted)
+    work = stand_copy(ext, port)
     profile = tempfile.mkdtemp(prefix="stx-bridge-e2e-profile-")
     launch = (
         {"executable_path": os.environ["STX_E2E_CHROME"]}
@@ -239,13 +261,13 @@ def main():
             outside = ctx.pages[0]  # index 0: the operator's own tab, ungrouped
             outside.goto("https://www.onamae.com/", wait_until="domcontentloaded")
             panel = ctx.new_page()  # index 1: the operator's panel page
-            panel.set_viewport_size({"width": 420, "height": 900})
+            panel.set_viewport_size({"width": 400, "height": 720})
             panel.goto("chrome-extension://%s/panel.html" % ext_id)
             panel.wait_for_timeout(1200)
-            before = panel.inner_text("#state")
+            before = panel.inner_text("#status")
             panel.click("#pair")  # the operator's pairing click
             panel.wait_for_timeout(3500)
-            after = panel.inner_text("#state")
+            after = panel.inner_text("#status")
             agent = ctx.new_page()  # index 2: he puts this one into "SciTeX Agents"
             agent.goto("https://www.onamae.com/", wait_until="domcontentloaded")
             work_tab = ctx.new_page()  # index 3: a tab in his own group "Work"

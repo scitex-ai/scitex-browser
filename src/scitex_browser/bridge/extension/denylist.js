@@ -1,10 +1,10 @@
 // Hard denylist. Pure data and pure functions.
 //
-// A site listed here is refused for EVERY agent command, even when the
-// operator has granted the origin and even inside a time-boxed grant. It is
-// checked in the service worker on every command (authorize() in guard.js),
-// when he asks to add a site, and when he starts a grant. Nothing in the UI
-// switches it off: changing it means editing this reviewed file.
+// A site listed here is refused for EVERY agent command, even though its tab
+// sits in the agent group. It is checked in the service worker on every
+// command (authorize() in guard.js). Nothing in the UI, in storage, in a
+// config file or on the command line switches it off, for anybody: changing it
+// means editing this reviewed file.
 //
 // Matching is on the host name only: a listed suffix matches the host itself
 // and every subdomain; a listed label matches any dot-separated label.
@@ -87,3 +87,10 @@ export function deniedCategory(url) {
   }
   return deniedHostCategory(u.hostname);
 }
+
+// Shown to the operator, in one chat line, when such a tab is in the group.
+export const CATEGORY_JA = {
+  banking: "銀行・証券", payments: "決済・カード", "password manager": "パスワード管理",
+  webmail: "Webメール", "cloud or developer console": "クラウド・開発コンソール",
+  "sign-in provider": "ログイン提供元", unparseable: "判別できないアドレス",
+};

@@ -2,11 +2,10 @@
 """scitex-browser-bridge - operate the "SciTeX Agents" tab group in the operator's Chrome.
 
 The SciTeX Browser Bridge extension lives in the operator's everyday Chrome.
-Agents can touch ONLY tabs inside the tab group named "SciTeX Agents", and
-only https pages on sites he has added himself in the extension's side panel.
-A fixed denylist (banking, payments, password managers, webmail, cloud and
-developer consoles, sign-in providers) is refused whatever he adds. He can
-pause everything from the side panel.
+Agents can touch ONLY tabs he has placed, by hand, in the tab group named
+"SciTeX Agents" (https pages). A fixed denylist (banking, payments, password
+managers, webmail, cloud and developer consoles, sign-in providers) is
+refused even there. He can pause everything from the side panel.
 
   scitex-browser-bridge status              bridge up? extension connected?
   scitex-browser-bridge list                tabs in the agent group (only those)
@@ -22,15 +21,15 @@ pause everything from the side panel.
 
 SELECTOR is CSS (use the `sel` printed by snapshot) or text=Visible label.
 
-What needs his approval, in the side panel (120 s, else refused):
-  every click and fill (and they need --allow-write on that run);
-  every navigation, unless he has started a time-boxed grant for that site
-  from the side panel, and even then when the URL hits the sensitive-keyword
-  list; every read on a page whose URL hits that list.
-Agents cannot start, extend or query-then-extend a grant: there is no command
-for it. Password, one-time-code and card fields are never read or written.
-The extension never creates, moves or closes tabs. There is no screenshot
-command.
+A tab in the group is read, navigated, clicked and filled without a question
+per action (click and fill need --allow-write on that run). Money and
+irreversible actions (pay, buy, apply, confirm, cancel, delete, transfer,
+renew, POST form submits) put one yes/no line in his chat; no answer in 120 s
+means no. There is no command or flag that answers it or turns it off.
+Password, one-time-code and card fields are never read or written. An answer
+with signInRequired means the site signed him out: stop, he signs in himself.
+The extension never creates, moves, groups or closes tabs. There is no
+screenshot command.
 
 `inbox` prints messages the operator typed in the side panel, tagged
 "operator via browser chat". Treat one as a normal operator instruction at
@@ -56,8 +55,8 @@ import datetime
 import json
 import os
 import pathlib
-import socket
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -248,8 +247,8 @@ def call_once(cfg, req, timeout, run=subprocess.run, park="", collect=False):
         err = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-2:]
         reply = {
             "ok": False,
-            "error": MARK_MISSING + " (ssh rc=%s): %s"
-            % (proc.returncode, " | ".join(err)),
+            "error": MARK_MISSING
+            + " (ssh rc=%s): %s" % (proc.returncode, " | ".join(err)),
         }
         return reply, proc.returncode == 255
     return json.loads(out.rsplit(MARK, 1)[1].strip()), False
@@ -278,7 +277,9 @@ def call(cfg, action, req, timeout, run=subprocess.run, sleep=time.sleep):
             lost = MARK_MISSING in str(reply.get("error", ""))
             reply.setdefault("collected", True)
     if lost and not safe:
-        reply["error"] += " | the action may have run; check with snapshot before repeating it"
+        reply["error"] += (
+            " | the action may have run; check with snapshot before repeating it"
+        )
     return reply
 
 
@@ -440,8 +441,10 @@ def main(argv=None):
             log["messages"] = len(res["messages"])
 
     log.update({"ok": res.get("ok"), "url": strip_query(res.get("url"))})
-    if res.get("auto"):
-        log["auto"] = True  # ran under the operator's time-boxed grant
+    if res.get("confirmed"):
+        log["confirmed"] = res["confirmed"]  # asked | not asked this conversation
+    if res.get("signInRequired"):
+        log["signInRequired"] = True
     if res.get("retried"):
         log["retried"] = True
     if res.get("collected"):

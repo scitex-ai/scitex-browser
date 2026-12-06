@@ -1,15 +1,13 @@
 # scitex_browser.bridge
 
-Lets named agents on another machine read (and, with the operator's approval,
-operate) web pages in the operator's **own Chrome**, limited to the tabs he
-has put into the tab group **`SciTeX Agents`**.
+Lets named agents on another machine operate web pages in the operator's
+**own Chrome**, limited to the tabs he has put into the tab group
+**`SciTeX Agents`**.
 
 ```
 agent host                         browser host (loopback only)            Chrome
 scitex-browser-bridge  --ssh-->    _server.py  127.0.0.1:9344  <--ws--     extension (side panel)
 ```
-
-Three parts:
 
 | Part | File | Runs on |
 |---|---|---|
@@ -20,63 +18,70 @@ Three parts:
 Nothing listens on a network interface. The agent host reaches the relay by
 running a short client over SSH on the browser host.
 
-## What the operator sees
+## The model: the tab group is the grant
 
-Clicking the toolbar icon opens the **side panel**. Everything he controls is
-there: pairing, pause, the list of sites, the time-boxed grant, the approval
-cards, and the chat. No pop-up window is ever opened, so the pointer and the
-keyboard stay where they are.
+A tab the operator has placed, by hand, in the group `SciTeX Agents` may be
+read, navigated, clicked and filled by a named agent, with no question per
+action and no list of sites. Taking the tab out of the group, or pressing
+pause, ends that at once: every command is checked against the browser's own
+tab and group data when it arrives and again immediately before it acts.
 
-## Rules that hold in every state (the floor)
+The extension has no code that creates, moves or groups a tab, a group or a
+window, and there is no agent command for it.
 
-1. Every click and every fill is shown to the operator and runs only after he
-   approves it. A grant does not change this.
-2. Every URL that matches the sensitive keyword list (payment, renewal,
-   transfer, cancel, delete, whois, settings, …; Japanese and romanised verbs
-   included) is shown to him first. A grant does not change this.
-3. Password, card, one-time-code and similar fields are never read and never
-   filled. Their values are absent from snapshots and from every log.
+## What nothing switches off (the floor)
 
-An unanswered approval is refused after 120 seconds.
+| | Rule | Where |
+|---|---|---|
+| A | **Hard denylist.** Banking, payment, password-manager, webmail, cloud/developer-console and sign-in-provider sites are refused on every command, though the tab sits in the group. The chat shows one line with the reason. | `denylist.js`, `authorize()` in `guard.js` |
+| B | **Secret fields.** Password, one-time-code and payment-card fields are never read and never filled; their values are `[HIDDEN]` in snapshots. Card-shaped numbers and labelled account numbers are masked in page text. On a page that shows a password box nothing is clicked or filled: the chat says 「（サイト名）にログインし直してください」 and the operator signs in himself. | `FIELD_RULES`, `sensitiveField()`, `page.js` |
+| C | **Money and irreversible actions** (pay, buy, apply, confirm, cancel, delete, transfer, renew, change of holder, any POST form submit, …; Japanese and English words on the element, and the address behind a link or a navigation) are asked with **one yes/no line in the chat**. Unanswered for 120 seconds means no. | `confirmReason()` |
 
-## Sites
+There is no setting, storage key, configuration entry or command-line flag
+that removes A or B, for anybody.
 
-The extension is installed with access to **no site**. The operator adds one
-site at a time in the panel (type the host, press 追加, accept Chrome's own
-permission dialog). The list is shown in the panel and each entry has a 削除
-button. Access is per exact `https://host/` origin; subdomains are separate
-entries.
+For C the operator may answer 「この会話中は聞かない」. That is held in the
+service worker's memory only, for the current conversation only, and ends on:
+closing the panel, a new conversation, pause, the menu item
+「確認を毎回きくに戻す」, a restart of Chrome or of the service worker. There is
+no lasting "never ask".
 
-### Sites that can never be added
+## Host access, stated plainly
 
-`extension/denylist.js` holds a fixed list. The service worker checks it on
-**every command**, for both the tab's current URL and the navigation target,
-before the allowlist is consulted. A normal grant cannot switch it off;
-changing it means editing reviewed code.
+For the group to be the grant, Chrome has to let the extension see and script
+whatever site a grouped tab shows. The extension therefore asks **once**, on
+the operator's click on 「有効にする」 in the panel, for the optional host
+permission `https://*/*`. Chrome's own dialog words this as reading and
+changing data on all websites.
 
-| Category | Examples |
-|---|---|
-| banking | online banking of Japanese and international banks; any host label containing `bank` |
-| payments | Stripe, PayPal, Square, card company portals; labels such as `pay`, `checkout`, `card` |
-| password manager | 1Password, Bitwarden, LastPass, Dashlane, Keeper, browser password pages |
-| webmail | Gmail, Outlook, Yahoo Mail, Proton, Fastmail, registrar webmail; labels `mail`, `webmail` |
-| cloud or developer console | AWS, Google Cloud, Azure, GitHub, GitLab, Cloudflare; label `console` |
-| sign-in provider | Google, Microsoft and Apple account sign-in pages |
+What that means:
 
-## Time-boxed grant
+- Technically, after that click Chrome lets this extension read the address
+  and title of every https tab and inject script into any https page.
+- The code does so only for tabs in the pinned group, after the denylist and
+  field rules above. The guard tests assert the single decision point and the
+  absence of tab-creating, tab-moving, cookie, history, download, debugger and
+  network APIs.
+- Nothing is granted by installing or updating; the manifest has no
+  `host_permissions`. He can take the access back at any time in
+  `chrome://extensions` → the extension → site access.
+- A compromise of the extension's own files on disk would have that access.
+  The folder is written only by `setup --stage-windows`.
 
-Started only by the operator's click in the panel. There is no agent command
-for it, and the service worker accepts the request only from the panel page.
+## The panel
 
-- Covers: navigation (GET) to a non-sensitive URL **inside one origin**, in
-  the one tab the grant was started on. Reads were already unprompted.
-- Choices: 10 minutes, 1 hour, "until I pause or Chrome restarts". The last
-  one also ends after 2 hours; nothing lasts longer.
-- Ends on: pause, pairing change, the tab leaving the origin, the tab leaving
-  the group or closing, the site being removed, expiry, Chrome restart
-  (it lives in `chrome.storage.session`).
-- Shown as: minutes left on the toolbar badge, an orange tab group, and a
-  countdown in the panel.
+Chat only: his messages on the right, agent replies on the left with the
+agent's name, a text box and a send button. One status line and a pause
+button in the header. The 「…」 menu holds: new conversation, the optional
+timer, and (only while it is on) the way back to "ask every time".
+
+There is no log, approval queue, site list or grant button in the panel.
+
+### Optional timer
+
+A stricter mode: 「15分だけ動かす」 / 「60分だけ動かす」. When it runs out, every
+command is refused until he starts it again or chooses 「タイマーなし」
+(the default: agents may act while the tab is in the group and not paused).
 
 ## Chat
 
@@ -84,28 +89,38 @@ The operator types in the panel; the text goes extension → relay → a queue
 file on the browser host (`inbox.jsonl`, mode 0600). Agents read it with
 `scitex-browser-bridge inbox` and answer with `scitex-browser-bridge reply`.
 
-- The relay accepts chat only on the paired extension connection (the one
-  authenticated with the extension secret). Agents have no command that
-  writes to the queue.
-- The service worker accepts a chat message only from the panel page itself
-  (extension id, panel URL, top frame). Content scripts and web pages cannot
-  post into it, and no page content is copied into the channel.
+- The relay accepts chat only on the paired extension connection. Agents have
+  no command that writes to the queue.
+- The service worker accepts operator controls (chat, pause, yes/no, timer,
+  pairing) only from the panel page itself (extension id, panel URL, top
+  frame). Content scripts and web pages cannot post into it, and no page
+  content is copied into the channel.
 - Each message is tagged `from: "operator via browser chat"`. Agents treat it
   as an ordinary operator instruction with his normal authority. It is not a
   way around any other gate.
 - Routing: a leading `[name]` or `@name` sends the message to that agent;
   otherwise it goes to the configured default agent.
 
+## Audit
+
+On disk only, never in the panel, never a typed value or chat text:
+
+- browser host: `audit.jsonl` (mode 0600) in the relay's state directory, one
+  line per command, written by the relay from the extension's answer (time,
+  agent, action, URL without query string, result, and for a money action
+  whether he was asked);
+- agent host: the CLI's own `audit.jsonl` (mode 0600).
+
 ## Permissions
 
 | Permission | Why |
 |---|---|
 | `tabGroups` | find the `SciTeX Agents` group and read which tabs are in it |
-| `scripting` | read or act on a page in an approved tab |
-| `storage` | pairing secret, pause flag, grant, short activity log |
-| `alarms` | reconnect and expiry timers |
+| `scripting` | read or act on a page in a grouped tab |
+| `storage` | pairing secret, pause flag, timer end (local); the current chat (session) |
+| `alarms` | reconnect |
 | `sidePanel` | the operator's panel |
-| `optional_host_permissions: https://*/*` | lets the panel **ask** Chrome for one origin at a time; grants nothing by itself |
+| `optional_host_permissions: https://*/*` | see "Host access" above; granted only by his click |
 
 Not requested: `debugger`, `<all_urls>`, `host_permissions`, `cookies`,
 `history`, `webRequest`, `downloads`, `management`, `nativeMessaging`,
@@ -113,15 +128,17 @@ Not requested: `debugger`, `<all_urls>`, `host_permissions`, `cookies`,
 
 ## Known limits
 
-- A state-changing GET whose URL contains no sensitive keyword can run without
-  a prompt while a grant is active. The operator accepts this by starting the
-  grant; the keyword list is kept broad to narrow it.
-- `optional_host_permissions` must be `https://*/*` for per-site requests to
-  work. Access exists only after the operator accepts Chrome's dialog.
-- If the panel is closed when an approval is needed, the badge shows `?` and
-  he has to click the icon; an extension cannot open the panel by itself.
-- The denylist is host-based. It cannot name every bank or payment site in
-  the world; rules 1–3 above still apply on any site it misses.
+- **Injection inside a site he placed in the group.** Text on a logged-in,
+  non-denylisted page can try to steer an agent that reads it. The floor
+  bounds the damage (no secrets, no denylisted sites, a question before money
+  and irreversible actions); it does not remove the risk.
+- Rule C is a heuristic over words, addresses and form methods. A control
+  whose label, address and form say nothing (an icon-only button wired with
+  script) is not asked about.
+- The denylist is host-based and cannot name every bank or payment site.
+  Rules B and C still apply on a site it misses.
+- If the panel is closed when a question is asked, the badge shows `?`; an
+  extension cannot open the panel by itself.
 
 ## Setup
 
@@ -140,8 +157,10 @@ scitex-browser-bridge setup                  # copy relay + extension to the bro
 scitex-browser-bridge setup --stage-windows  # also copy the extension and launchers to the Windows folder
 ```
 
-The operator loads `extension/` as an unpacked extension, opens the panel and
-pairs once, inside a 3-minute window that only he opens (`laptop/pair.sh`).
+The operator loads `extension/` as an unpacked extension, opens the panel,
+presses 「有効にする」 once, and pairs once inside a 3-minute window that only
+he opens (`laptop/pair.sh`). Upgrading from an earlier version: reload the
+extension, then press 「有効にする」 once. The pairing is kept.
 
 ## Commands
 
@@ -154,12 +173,13 @@ scitex-browser-bridge inbox
 scitex-browser-bridge reply TEXT
 ```
 
-A dropped SSH connection is retried (after 1 s and 3 s) for `status`, `list`,
-`snapshot`, `wait` and `inbox` only. Commands that act or prompt are never
-repeated automatically.
+An answer with `signInRequired: true` means the site has signed the operator
+out: stop and wait for him.
 
-Every call is appended to an audit log (mode 0600): time, agent, action, URL
-without query string, result. Typed values and chat text are not logged.
+A dropped SSH connection is retried (after 1 s and 3 s) for `status`, `list`,
+`snapshot`, `wait` and `inbox` only. Commands that act are sent once; if the
+connection drops while one runs, its answer is parked on the browser host
+(mode 0600, one hour) and collected, so it is never repeated.
 
 ## Tests
 

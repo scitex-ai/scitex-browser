@@ -1,83 +1,55 @@
-// Scope guard for the SciTeX Browser Bridge. Pure functions, no chrome.* calls,
-// so every rule is unit-tested with plain data (guard.test.mjs).
+// Scope guard for the SciTeX Browser Bridge (v3). Pure functions, no chrome.*
+// calls, so every rule is unit-tested with plain data (guard.test.mjs).
 // Fail-closed: anything that cannot be positively confirmed is refused.
 //
+// MODEL: the tab group is the grant. A tab the operator has placed, by hand,
+// in the group titled GROUP_TITLE may be read, navigated, clicked and filled
+// by a named agent without a prompt per action. Leaving the group or pausing
+// ends that at once. This extension never puts a tab into a group.
+//
 // An agent command is allowed only if
-//   1. the operator has not paused the bridge,
+//   1. the operator has not paused the bridge and his optional timer has not run out,
 //   2. the command is known (there is no eval, cookie, download or tab-create command),
-//   3. a write command carries the per-run allowWrite flag,
+//   3. a write command carries the agent's per-run allowWrite flag,
 //   4. exactly one tab group is titled GROUP_TITLE (the pinned group) and the
 //      target tab's groupId, as reported by the browser, is that group,
-//   5. no URL involved is on the hard denylist (denylist.js), and
-//   6. the page, and any URL it is asked to navigate to, is https on a host the
-//      operator has granted (chrome.permissions, read from the browser).
+//   5. the page, and any URL it is asked to navigate to, is plain https, and
+//   6. no URL involved is on the hard denylist (denylist.js).
 //
-// FLOOR, which no grant changes (needsConfirm):
-//   (i)   every click and fill is confirmed by the operator, one by one;
-//   (ii)  every URL that hits the sensitive-keyword list is confirmed;
-//   (iii) credential, payment and one-time-code fields are never read or filled.
-// A time-boxed grant removes exactly one prompt: a navigation (GET) inside the
-// granted origin to a URL that does not hit the sensitive-keyword list.
+// FLOOR, which nothing switches off, not even the operator:
+//   (A) the hard denylist, checked on every command (authorize);
+//   (B) credential, one-time-code and payment-card fields are never read or
+//       filled, and a page showing a password box is never clicked or filled
+//       (sensitiveField, FIELD_RULES; applied in page.js and background.js);
+//   (C) money and irreversible actions are confirmed by him with one yes/no
+//       line in the chat (confirmReason). He may silence that for the current
+//       conversation only (skipApplies); there is no lasting "never ask".
 
-import { deniedCategory, deniedHostCategory } from "./denylist.js";
+import { deniedCategory } from "./denylist.js";
 
 export const GROUP_TITLE = "SciTeX Agents";
 
 export const READ_COMMANDS = ["list", "open", "snapshot", "wait"];
 export const WRITE_COMMANDS = ["click", "fill"];
 
-// ------------------------------------------------------------------ allowlist
-// The allowlist IS the set of origins Chrome reports as granted to this
-// extension (chrome.permissions.getAll). Chrome itself hides every other
-// site's URL and content from it. One pattern form is accepted: https://host/*
-export function hostsFromPatterns(patterns) {
-  const out = new Set();
-  for (const p of patterns || []) {
-    const m = /^https:\/\/([a-z0-9-]+(\.[a-z0-9-]+)+)\/\*$/.exec(String(p).toLowerCase());
-    if (m) out.add(m[1]);
-  }
-  return [...out];
+// -------------------------------------------------------------- host access
+// Requested once, by the operator's click in the panel. Chrome then lets this
+// extension see and script https pages; which pages agents may touch is
+// decided here, by the group and the denylist, on every command.
+export const BROAD_ORIGIN = "https://*/*";
+
+export function accessGranted(origins) {
+  return Array.isArray(origins) && origins.includes(BROAD_ORIGIN);
 }
 
-export function hostAllowed(url, allowedHosts) {
+export function webUrl(url) {
   let u;
   try {
     u = new URL(url);
   } catch {
     return false;
   }
-  if (u.protocol !== "https:") return false;
-  if (u.username || u.password) return false;
-  if (u.port) return false;
-  const host = u.hostname.toLowerCase();
-  return (allowedHosts || []).some((s) => host === String(s).toLowerCase());
-}
-
-// What the operator typed in the "add a site" box -> the one origin to ask
-// Chrome for. Accepts a host name or an https URL. Refuses hard-denied sites
-// before Chrome is even asked.
-export function parseSite(input) {
-  let text = String(input || "").trim().toLowerCase();
-  if (!text) return { error: "empty" };
-  if (/^[a-z][a-z0-9+.-]*:\/\//.test(text)) {
-    if (!text.startsWith("https://")) return { error: "https only" };
-  } else {
-    text = "https://" + text;
-  }
-  let u;
-  try {
-    u = new URL(text);
-  } catch {
-    return { error: "not a host name" };
-  }
-  if (u.username || u.password || u.port) return { error: "plain https host only" };
-  const host = u.hostname;
-  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) || /^[0-9.]+$/.test(host)) {
-    return { error: "not a host name" };
-  }
-  const category = deniedHostCategory(host);
-  if (category) return { error: "hard-denied (" + category + ")", denied: category };
-  return { host, pattern: "https://" + host + "/*" };
+  return u.protocol === "https:" && !u.username && !u.password && !u.port && u.hostname.includes(".");
 }
 
 // ---------------------------------------------------------------- tab group
@@ -105,129 +77,150 @@ export function soleTab(tabsInGroup) {
   return Array.isArray(tabsInGroup) && tabsInGroup.length === 1 ? tabsInGroup[0] : null;
 }
 
-// ------------------------------------------------------------ sensitive URLs
-// Pages where even reading is confirmed by the operator, action by action:
-// payment, card, billing, domain transfer, registrant/WHOIS, cancellation,
-// and every verb that names a change. Broadened with the verbs seen in the
-// Onamae Navi menus (名義変更, 移管, 付け替え, 解除, 申請, 廃止, 追加, 設定, ロック …).
-const SENSITIVE = new RegExp([
-  "pay|card|credit|billing|invoice|charge|price|transfer|registrant|whois|owner|contact",
-  "withdraw|cancel|del(ete)?\\b|delete|remove|destroy|drop|order|apply|submit|confirm|commit|execute|exec\\b",
-  "update|edit|change|modify|renew|regist|purchase|buy|cart|checkout|logout|signout|auth|token",
-  "create|\\badd\\b|\\bnew\\b|setting|\\bset\\b|lock|protect|release|revoke|reset|import|export|download|upload",
-  "send|post|publish|approve|accept|reject|invite|share|move|rename|restore|terminate|suspend|activate|enable|disable",
-  "kaiyaku|kounyu|kakutei|moushikomi|shiharai|seikyu|meigi|ikan|taikai|henkou|koushin|sakujo|touroku",
-  "kaijo|shinsei|haishi|tsuika|torikeshi|settei|tsukekae|shuppin|soushin|jikkou",
-  "申込|購入|確定|解約|削除|変更|更新|支払|請求|名義|移管|退会|注文",
-  "解除|申請|廃止|追加|取消|設定|付け替え|出品|送信|実行|ロック|登録",
-].join("|"), "i");
-export function isSensitiveUrl(url) {
+// ------------------------------------------------------------ optional timer
+// A stricter mode he can switch on: agents act for N minutes, then stop until
+// he starts it again. Off (null) means: while the tab is in the group.
+export const ACT_CHOICES = { "15m": 15 * 60 * 1000, "60m": 60 * 60 * 1000 };
+
+export function actDeadline(choice, now) {
+  if (!Object.prototype.hasOwnProperty.call(ACT_CHOICES, choice) || !Number.isFinite(now)) return null;
+  return now + ACT_CHOICES[choice];
+}
+
+// true = the timer is on and has run out (or is unreadable): refuse.
+export function actExpired(actUntil, now) {
+  if (actUntil == null) return false;
+  return !(Number.isFinite(actUntil) && Number.isFinite(now) && now < actUntil);
+}
+
+// ------------------------------------------------------------- sign-in pages
+// Signing in is the operator's alone. Used to tell him, in one chat line, that
+// a site has signed him out.
+export function isLoginUrl(url) {
   let u;
   try {
     u = new URL(url);
   } catch {
-    return true; // cannot tell: treat as sensitive
+    return false;
+  }
+  if (/(^|\.)(login|signin|sso|auth|idp)\d*\./i.test(u.hostname)) return true;
+  // a whole path segment: /login, /users/sign_in, /Login.aspx - not /blog/login-tips
+  return /(^|\/)(log[-_]?in|sign[-_]?in|logon|sso|authenticate|reauth)(\.[a-z0-9]+)?(\/|$)/i.test(u.pathname);
+}
+
+const SITE_NAMES = { "onamae.com": "お名前" };
+export function siteName(url) {
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+  for (const [site, name] of Object.entries(SITE_NAMES)) {
+    if (host === site || host.endsWith("." + site)) return name;
+  }
+  return host;
+}
+
+// ------------------------------------------- money and irreversible actions
+// MONEY: applies to everything, including a plain link and a navigation URL.
+const MONEY = new RegExp([
+  "pay(ment|ments)?\\b|purchase|\\bbuy|checkout|\\border|billing|\\bcharge|subscribe|unsubscribe",
+  "cancel|delete|\\bdel\\b|destroy|terminate|close.?account|withdraw|transfer|renew",
+  "kaiyaku|sakujo|ikan|koushin|shiharai|kounyu|moushikomi|kakutei|taikai|meigi|chumon|chuumon|kessai|haishi",
+  "支払|購入|申込|申し込|確定|解約|削除|移管|名義変更|注文|決済|退会|廃止|更新|課金|振込|送金|出金|引き落と|キャンセル",
+].join("|"), "i");
+// ACTION: additionally applies to buttons, submit controls and script links.
+const ACTION = new RegExp([
+  "confirm|submit|apply|commit|execute|\\bsend\\b|publish|approve|accept|agree|register|sign.?up",
+  "remove|reset|revoke|release|upgrade|downgrade|finali[sz]e|complete|proceed",
+  "^\\s*(ok|yes|はい)\\s*$",
+  "送信|実行|同意|登録|契約する|取消|取り消|承認|公開|適用|解除|申請|リセット|完了|進む|変更する|設定する|保存",
+].join("|"), "i");
+
+export function isMoneyUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return true; // cannot tell: ask
   }
   let rest = u.pathname + u.search + u.hash;
   try {
     rest = decodeURIComponent(rest);
   } catch {
-    return true; // undecodable: treat as sensitive
+    return true; // undecodable: ask
   }
-  return SENSITIVE.test(u.hostname + rest);
+  return MONEY.test(rest);
 }
 
-// --------------------------------------------------------- time-boxed grant
-// Started only from the extension's own side panel by the operator. One
-// origin, one tab. Every choice is capped at GRANT_CAP_MS from its start.
-export const GRANT_CAP_MS = 2 * 60 * 60 * 1000;
-export const GRANT_CHOICES = { "10m": 10 * 60 * 1000, "1h": 60 * 60 * 1000, session: GRANT_CAP_MS };
-
-export function originOf(url) {
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" && !u.username && !u.password && !u.port ? u.origin : "";
-  } catch {
-    return "";
-  }
-}
-
-// tab/group/pinnedGroupId are read from the browser by the caller.
-export function makeGrant({ choice, tab, group, pinnedGroupId, allowedHosts, now }) {
-  const ms = Object.prototype.hasOwnProperty.call(GRANT_CHOICES, choice) ? GRANT_CHOICES[choice] : 0;
-  if (!ms || !Number.isFinite(now)) return null;
-  if (!tabInAgentGroup(tab, group, pinnedGroupId)) return null;
-  const origin = originOf(tab.url);
-  if (!origin || !hostAllowed(tab.url, allowedHosts) || deniedCategory(tab.url)) return null;
-  return { origin, tabId: tab.id, choice, startedAt: now, expiresAt: now + Math.min(ms, GRANT_CAP_MS) };
-}
-
-// False means: clear the grant now. Checked on every command and on a timer.
-export function grantValid({ grant, now, tab, group, pinnedGroupId, allowedHosts }) {
-  if (!grant || typeof grant.origin !== "string" || !Number.isInteger(grant.tabId)) return false;
-  if (!Number.isFinite(grant.startedAt) || !Number.isFinite(grant.expiresAt)) return false;
-  if (!(now >= grant.startedAt && now < grant.expiresAt)) return false;
-  if (grant.expiresAt - grant.startedAt > GRANT_CAP_MS) return false;
-  if (!tab || tab.id !== grant.tabId) return false;
-  if (!tabInAgentGroup(tab, group, pinnedGroupId)) return false;
-  if (originOf(tab.url) !== grant.origin) return false; // the tab left the origin
-  if (!hostAllowed(tab.url, allowedHosts) || deniedCategory(tab.url)) return false;
-  return true;
-}
-
-// Does a valid grant cover this command? Only a navigation that stays inside
-// the origin and does not hit the sensitive-keyword list.
-export function grantCovers({ grantOk, grant, cmd, tab, targetUrl }) {
-  if (grantOk !== true || !grant || cmd !== "open") return false;
-  if (!tab || tab.id !== grant.tabId) return false;
-  if (originOf(targetUrl) !== grant.origin) return false;
-  return !isSensitiveUrl(targetUrl);
-}
-
+// element: what page.js reports for the target of a click
+//   { label, href, isLink, submits, formMethod, formAction }
 // Returns "" when no confirmation is needed, else the reason shown to him.
-export function needsConfirm({ cmd, tabUrl, targetUrl, covered }) {
-  if (WRITE_COMMANDS.includes(cmd)) return "write action"; // floor (i)
-  if (cmd === "list") return "";
-  if (cmd === "open") {
-    if (isSensitiveUrl(targetUrl)) return "navigation to a sensitive page"; // floor (ii)
-    return covered === true ? "" : "navigation";
+export function confirmReason({ cmd, targetUrl, element }) {
+  if (cmd === "open") return isMoneyUrl(targetUrl) ? "money or irreversible page" : "";
+  if (cmd === "fill") return ""; // typing changes nothing by itself; secret fields are refused elsewhere
+  if (cmd !== "click") return "";
+  if (!element || typeof element !== "object") return "unknown element"; // cannot tell: ask
+  const label = String(element.label || "");
+  if (MONEY.test(label)) return "money or irreversible action";
+  if (element.isLink === true) {
+    return element.href && isMoneyUrl(element.href) ? "money or irreversible page" : "";
   }
-  if (READ_COMMANDS.includes(cmd)) return isSensitiveUrl(tabUrl) ? "action on a sensitive page" : ""; // floor (ii)
-  return "unclassified action"; // anything not known to be a plain read is confirmed
+  if (ACTION.test(label)) return "action that changes something";
+  if (element.submits === true) {
+    if (String(element.formMethod || "").toLowerCase() === "post") return "form submission";
+    if (element.formAction && isMoneyUrl(element.formAction)) return "money or irreversible action";
+  }
+  return "";
+}
+
+// "Don't ask again" exists for ONE conversation, in memory only. It applies
+// only while that conversation is the current one, the panel is open and the
+// bridge is not paused. Nothing else can make it true.
+export function skipApplies({ skip, conversationId, panelOpen, paused }) {
+  if (!skip || typeof skip !== "object") return false;
+  if (!Number.isInteger(conversationId) || skip.conversationId !== conversationId) return false;
+  return panelOpen === true && paused === false;
 }
 
 // -------------------------------------------------------------------- fields
-// Form fields an agent may read the value of, or fill. A reviewed allowlist per
-// site, matched on the field's name or id. Every other field is hidden in
-// snapshots and refused by fill, whatever it is called (ninsho, memberId, ...).
-export const SAFE_FIELDS = {
-  "onamae.com": ["aiSearchText"],
+// Fields whose value is never shown to an agent and that an agent never
+// fills. The same rules are handed to the injected page functions.
+export const FIELD_RULES = {
+  types: ["password", "hidden", "file"],
+  autocomplete: "^cc-|password|username|one-time-code|webauthn",
+  ident: [
+    "passw|pwd|passcode|passphrase|passkey|login|user.?(id|name)|member.?(id|no)|account.?(no|num|id)",
+    "card|cvv|cvc|csc|security.?code|expir|secret|otp|one.?time|totp|mfa|2fa|verif|auth|token|\\bpin\\b|\\bcode\\b",
+    "ninsho|ninshou|anshou|kouza|bangou",
+    "認証|暗証|パスワード|カード|セキュリティコード|ワンタイム|確認コード|口座|有効期限|会員番号|お客様番号|ログイン|秘密",
+  ].join("|"),
 };
 
-export function safeFieldsFor(url, allowedHosts) {
-  if (!hostAllowed(url, allowedHosts)) return [];
-  const host = new URL(url).hostname.toLowerCase();
-  const out = [];
-  for (const [site, names] of Object.entries(SAFE_FIELDS)) {
-    if (host === site || host.endsWith("." + site)) out.push(...names);
-  }
-  return out;
-}
-
-export function fieldAllowed(field, safeNames) {
-  if (!field || !Array.isArray(safeNames)) return false;
+// field: { type, autocomplete, name, id, label, placeholder }
+// Returns "" for an ordinary field, else why it is treated as secret.
+export function sensitiveField(field) {
+  if (!field || typeof field !== "object") return "unknown field";
   const type = String(field.type || "text").toLowerCase();
-  if (["password", "hidden", "file"].includes(type)) return false;
-  return [field.name, field.id].some((v) => typeof v === "string" && v.length > 0 && safeNames.includes(v));
+  if (FIELD_RULES.types.includes(type)) return type + " field";
+  const ac = String(field.autocomplete || "").toLowerCase();
+  if (ac && new RegExp(FIELD_RULES.autocomplete, "i").test(ac)) return "autocomplete=" + ac;
+  const ident = [field.name, field.id, field.label, field.placeholder].map((v) => String(v || "")).join(" ");
+  const m = new RegExp(FIELD_RULES.ident, "i").exec(ident);
+  return m ? "field named like a secret (" + m[0] + ")" : "";
 }
 
 // ----------------------------------------------------------------- authorize
 const deny = (reason) => ({ ok: false, reason });
 const NOT_IN_GROUP = 'tab is not in the "' + GROUP_TITLE + '" group';
-const hardDenied = (category) => deny("hard-denied site (" + category + "): agents never operate it, whatever is granted");
+const hardDenied = (category) => deny("hard-denied site (" + category + "): agents never operate it");
 
-export function authorize({ cmd, allowWrite, paused, tab, group, pinnedGroupId, allowedHosts, targetUrl }) {
+// access: chrome.permissions says the operator enabled host access (true/false)
+// expired: his optional timer has run out (true/false)
+export function authorize({ cmd, allowWrite, paused, expired, access, tab, group, pinnedGroupId, targetUrl }) {
   if (paused !== false) return deny("paused by the operator");
+  if (expired !== false) return deny("the operator's timer has run out");
   const isWrite = WRITE_COMMANDS.includes(cmd);
   if (!isWrite && !READ_COMMANDS.includes(cmd)) return deny("unknown command: " + cmd);
   if (isWrite && allowWrite !== true) {
@@ -239,28 +232,25 @@ export function authorize({ cmd, allowWrite, paused, tab, group, pinnedGroupId, 
   if (cmd === "list") return { ok: true };
   if (tab == null) return deny("no target tab: put one tab in the group, or pass --tab");
   if (!tabInAgentGroup(tab, group, pinnedGroupId)) return deny(NOT_IN_GROUP);
-  // Hard denylist: the enforcement point for every command. A tab whose URL
-  // Chrome hides from us (site not granted) has no URL to test and is refused
-  // by the allowlist check below.
-  if (typeof tab.url === "string" && tab.url) {
-    const c = deniedCategory(tab.url);
-    if (c) return hardDenied(c);
-  }
+  if (access !== true) return deny("not enabled yet: the operator presses the enable button in the panel once");
+  if (typeof tab.url !== "string" || !tab.url) return deny("the page's address is not readable");
+  // Hard denylist: the enforcement point for every command.
+  const here = deniedCategory(tab.url);
+  if (here) return hardDenied(here);
+  if (!webUrl(tab.url)) return deny("the page is not a plain https page");
   if (cmd === "open") {
-    const c = deniedCategory(targetUrl);
-    if (c) return hardDenied(c);
-    if (!hostAllowed(targetUrl, allowedHosts)) return deny("URL is not https on a site the operator has granted");
-    return { ok: true }; // navigating a tab that is already in the group
+    const there = deniedCategory(targetUrl);
+    if (there) return hardDenied(there);
+    if (!webUrl(targetUrl)) return deny("the address is not a plain https address");
   }
-  if (!hostAllowed(tab.url, allowedHosts)) return deny("page is not https on a site the operator has granted");
   return { ok: true };
 }
 
 // ---------------------------------------------------------------------- chat
-// Operator controls (pairing, pause, grant, chat, answers to prompts) are
-// accepted only from the extension's own panel page: never from a script
-// injected into a web page (its sender.url is the page's URL), a web page or
-// another extension. panel.html is not web-accessible, so no page can frame it.
+// Operator controls (pairing, pause, timer, chat, answers) are accepted only
+// from the extension's own panel page: never from a script injected into a web
+// page (its sender.url is the page's URL), a web page or another extension.
+// panel.html is not web-accessible, so no page can frame it.
 export function isPanelSender(sender, runtimeId, panelUrl) {
   if (!sender || sender.id !== runtimeId) return false;
   if (sender.frameId != null && sender.frameId !== 0) return false;
@@ -287,7 +277,7 @@ export function auditRecord(cmd, args, result, url, agent) {
   if (args && typeof args.value === "string") rec.valueLength = args.value.length;
   if (args && args.url) rec.target = strip(args.url);
   if (url) rec.url = strip(url);
-  if (result && result.auto) rec.auto = true; // ran under a time-boxed grant, no prompt
+  if (result && result.confirmed) rec.confirmed = String(result.confirmed).slice(0, 60); // "asked" | "not asked this conversation"
   if (result && !result.ok) rec.error = String(result.error || "").slice(0, 200);
   return rec;
 }

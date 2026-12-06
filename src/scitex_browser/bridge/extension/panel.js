@@ -1,7 +1,7 @@
-// Side panel: the operator's only control surface. Everything shown here is
-// written with textContent; nothing from a web page is ever inserted as HTML.
-// The chat input is the only source of operator -> agent messages.
-import { parseSite } from "./guard.js";
+// Side panel: a chat, a pause button and one status line. Everything shown
+// here is written with textContent; nothing from a web page is ever inserted
+// as HTML. The input box is the only source of operator -> agent messages.
+import { BROAD_ORIGIN } from "./guard.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (m) => chrome.runtime.sendMessage(m).catch(() => null);
@@ -11,130 +11,101 @@ const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
-const mmss = (ms) => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s % 60).padStart(2, "0");
-};
 let lastKey = "";
 
-function confirmCard(c, now) {
-  const card = el("div", "card");
-  card.dataset.id = String(c.id);
-  const nav = c.kind === "navigation";
-  card.append(el("div", "q", nav ? "このページを開きますか？" : c.cmd === "fill" ? "この欄に入力しますか？" : "ここをクリックしますか？"));
-  card.append(el("div", "main", nav ? c.target : c.element || c.selector));
-  if (!nav) {
-    card.append(el("div", "small", (c.href ? c.href + "  ／  " : "") + c.selector));
-    card.append(el("div", "small", "ページ: " + c.page));
-    if (c.cmd === "fill") card.append(el("div", "", "入力する値: " + c.value));
+// While this page is open the service worker knows the panel is open.
+function hold() {
+  const port = chrome.runtime.connect({ name: "panel" });
+  port.onDisconnect.addListener(() => setTimeout(hold, 1000));
+}
+hold();
+
+function statusOf(st) {
+  if (st.paused) return ["hold", "一時停止中"];
+  if (!st.access) return ["", "未設定"];
+  if (!st.configured) return ["", "未ペアリング"];
+  if (!st.connected) return ["", "未接続"];
+  if (st.expired) return ["hold", "時間切れ"];
+  if (!st.groupFound || !st.tabCount) return ["", "グループにタブなし"];
+  if (st.actUntil) return ["on", "接続中・あと" + Math.max(1, Math.ceil((st.actUntil - st.now) / 60000)) + "分"];
+  return ["on", "接続中"];
+}
+
+function line(m, open) {
+  if (m.kind === "out") {
+    const d = el("div", "msg out");
+    d.append(el("span", "", m.text));
+    return d;
   }
-  const row = el("div", "row");
-  const deny = el("button", "quiet grow", "拒否");
-  const ok = el("button", "grow", "許可（この1回だけ）");
-  deny.dataset.act = "deny";
-  ok.dataset.act = "approve";
-  deny.addEventListener("click", () => send({ type: "confirm-answer", id: c.id, approve: false }).then(render));
-  ok.addEventListener("click", () => send({ type: "confirm-answer", id: c.id, approve: true }).then(render));
-  row.append(deny, ok);
-  card.append(row);
-  const foot = el("div", "small", "エージェント: " + c.agent + " ／ ");
-  foot.append(el("span", String(c.why).includes("sensitive") ? "warn" : "", c.why));
-  const left = el("span", "", mmss(c.deadline - now));
-  left.dataset.deadline = String(c.deadline);
-  foot.append(document.createTextNode(" ／ あと "), left, document.createTextNode(" で自動拒否"));
-  card.append(foot);
-  return card;
+  if (m.kind === "in") {
+    const d = el("div", "msg in");
+    d.append(el("span", "who", m.agent || "agent"), document.createTextNode(m.text));
+    return d;
+  }
+  if (m.kind === "ask") {
+    const d = el("div", "msg ask");
+    d.dataset.ask = String(m.id);
+    d.append(el("div", "", m.text));
+    if (!m.answer && open.includes(m.id)) {
+      for (const [label, cls, approve, skip] of [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]]) {
+        const b = el("button", cls, label);
+        b.dataset.answer = skip ? "skip" : approve ? "yes" : "no";
+        b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve, skip }).then(render));
+        d.append(b);
+      }
+    } else {
+      d.append(el("span", "", m.answer === "yes" ? "→ はい" : m.answer === "no" ? "→ いいえ" : "→ 時間切れ（実行していません）"));
+    }
+    return d;
+  }
+  return el("div", "msg sys", m.text);
 }
 
 async function render() {
   const st = await send({ type: "state" });
   if (!st) {
-    $("state").textContent = "拡張と通信できません";
+    $("statusText").textContent = "拡張と通信できません";
     return;
   }
-  $("group").textContent = st.group;
-  const link = !st.configured ? "未ペアリング" : st.connected ? "接続中" : "未接続（" + st.link + "）";
-  $("state").textContent = (st.paused ? "一時停止中 — エージェントは何もできません" : "稼働中") + " ／ ブリッジ: " + link +
-    (st.groupFound ? "" : " ／ グループ「" + st.group + "」がありません");
-  $("toggle").textContent = st.paused ? "再開する" : "一時停止する";
-  $("toggle").className = st.paused ? "" : "stop";
-  $("toggle").style.width = "100%";
+  const [dot, text] = statusOf(st);
+  $("dot").className = dot;
+  $("statusText").textContent = text;
+  $("toggle").textContent = st.paused ? "再開" : "一時停止";
   $("toggle").dataset.paused = st.paused ? "1" : "";
-  $("pair").hidden = !!st.connected;
 
-  // Prompts and lists are rebuilt only when they change, so a click never
-  // lands on a button that has just been replaced.
-  if (st.grant) $("grantLeft").textContent = mmss(st.grant.expiresAt - st.now);
-  for (const s of document.querySelectorAll("[data-deadline]")) s.textContent = mmss(Number(s.dataset.deadline) - st.now);
-  const key = JSON.stringify([st.confirms.map((c) => c.id), st.grant && st.grant.expiresAt, st.tabs, st.hosts, st.chat.length, st.log.length, st.paused]);
+  const needPair = st.access && !st.connected;
+  $("setup").hidden = st.access && !needPair;
+  $("enable").hidden = st.access;
+  $("pair").hidden = !needPair;
+  $("setupText").textContent = !st.access
+    ? "最初に1回だけ押してください（Chrome の確認が出ます）。"
+    : needPair ? (st.configured ? "ブリッジに接続できません。" : "ブリッジとつなぎます。") : "";
+  $("timerOff").textContent = (st.actUntil ? "" : "✓ ") + "タイマーなし（グループ内は常に）";
+  $("askSep").hidden = $("askAlways").hidden = !st.skipping;
+
+  // The list is rebuilt only when it changes, so a click never lands on a
+  // button that has just been replaced.
+  const key = JSON.stringify([st.chat.length, st.chat.map((m) => m.answer || ""), st.open]);
   if (key === lastKey) return;
   lastKey = key;
-
-  $("confirms").replaceChildren(...st.confirms.map((c) => confirmCard(c, st.now)));
-  $("noConfirms").hidden = st.confirms.length > 0;
-
-  $("grantOn").hidden = !st.grant;
-  $("grantOff").hidden = !!st.grant;
-  if (st.grant) $("grantOrigin").textContent = st.grant.origin;
-  const rows = [];
-  for (const t of st.tabs) {
-    const row = el("div", "row");
-    row.append(el("span", "grow", t.origin ? t.origin : "（未許可のサイト: 下で追加）"));
-    if (t.denied) row.append(el("span", "bad", "禁止: " + t.denied));
-    else if (t.granted) {
-      for (const [choice, label] of [["10m", "10分"], ["1h", "1時間"], ["session", "止めるまで"]]) {
-        const b = el("button", "", label);
-        b.dataset.grant = choice;
-        b.disabled = st.paused;
-        b.addEventListener("click", async () => {
-          const r = await send({ type: "grant-start", choice, tabId: t.tabId });
-          if (r && !r.ok) $("siteMsg").textContent = r.error;
-          render();
-        });
-        row.append(b);
-      }
-    }
-    rows.push(row);
-  }
-  if (!rows.length) rows.push(el("div", "muted", "グループにタブがありません。"));
-  $("grantTabs").replaceChildren(...rows);
-
-  $("hosts").replaceChildren(...(st.hosts.length ? st.hosts : [""]).map((h) => {
-    const li = el("li", "row");
-    li.append(el("span", "grow", h || "まだありません"));
-    if (h) {
-      const b = el("button", "quiet", "削除");
-      b.dataset.host = h;
-      b.addEventListener("click", async () => {
-        await chrome.permissions.remove({ origins: ["https://" + h + "/*"] }).catch(() => false);
-        render();
-      });
-      li.append(b);
-    }
-    return li;
-  }));
-
   const chat = $("chat");
-  chat.replaceChildren(...st.chat.map((m) => {
-    const d = el("div", "msg " + (m.dir === "out" ? "out" : "in"));
-    d.append(el("span", "who", (m.dir === "out" ? "あなた" : m.agent || "agent") + " " + new Date(m.ts).toTimeString().slice(0, 5)));
-    d.append(document.createTextNode(m.text));
-    return d;
-  }));
+  const rows = st.chat.map((m) => line(m, st.open));
+  chat.replaceChildren(...(rows.length ? rows : [el("div", "", "グループ「" + st.group + "」に入れたタブを、エージェントが操作します。")]));
+  if (!rows.length) chat.firstChild.id = "empty";
   chat.scrollTop = chat.scrollHeight;
-
-  $("log").replaceChildren(...st.log.slice().reverse().map((r) => {
-    const li = el("li", r.ok ? "" : "bad");
-    li.textContent = [new Date(r.ts).toTimeString().slice(0, 8), r.agent || "", r.cmd, r.ok ? (r.auto ? "ok(自動)" : "ok") : "refused/failed", r.url || r.target || "", r.error || ""].join("  ");
-    return li;
-  }));
 }
 
 $("toggle").addEventListener("click", async () => {
   await send({ type: "pause", value: $("toggle").dataset.paused !== "1" });
   render();
+});
+
+// One click, once: Chrome's own dialog asks him for access to https sites.
+// Which tabs agents may touch is decided by the tab group and the denylist.
+$("enable").addEventListener("click", () => {
+  chrome.permissions.request({ origins: [BROAD_ORIGIN] }).then(render, (e) => {
+    $("setupText").textContent = String((e && e.message) || e);
+  });
 });
 $("pair").addEventListener("click", async () => {
   $("pair").disabled = true;
@@ -144,24 +115,17 @@ $("pair").addEventListener("click", async () => {
     render();
   }, 1500);
 });
-$("grantStop").addEventListener("click", () => send({ type: "grant-stop" }).then(render));
 
-// Adding a site: Chrome's own permission dialog, raised by this click only.
-$("siteAdd").addEventListener("click", () => {
-  const site = parseSite($("site").value);
-  if (site.error) {
-    $("siteMsg").textContent = site.denied ? "このサイトは追加できません（禁止リスト: " + site.denied + "）" : "サイト名を確認してください（" + site.error + "）";
-    return;
-  }
-  // Say what the grant means before Chrome's own dialog is answered.
-  const meaning = site.host + " — 禁止リストの確認: 該当なし。エージェントがこのサイトを読む・ページを開くことができるようになります（クリック・入力は毎回承認）。";
-  $("siteMsg").textContent = meaning;
-  chrome.permissions.request({ origins: [site.pattern] }).then((granted) => {
-    $("siteMsg").textContent = (granted ? "追加しました: " : "追加しませんでした: ") + meaning;
-    if (granted) $("site").value = "";
-    render();
-  }, (e) => { $("siteMsg").textContent = String((e && e.message) || e); });
+$("more").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("menu").hidden = !$("menu").hidden;
 });
+document.addEventListener("click", () => { $("menu").hidden = true; });
+$("newChat").addEventListener("click", () => send({ type: "new-conversation" }).then(render));
+$("askAlways").addEventListener("click", () => send({ type: "ask-always" }).then(render));
+for (const b of document.querySelectorAll("[data-timer]")) {
+  b.addEventListener("click", () => send({ type: "timer", choice: b.dataset.timer }).then(render));
+}
 
 async function sendChat() {
   const text = $("chatText").value;
@@ -177,7 +141,10 @@ async function sendChat() {
 }
 $("chatSend").addEventListener("click", sendChat);
 $("chatText").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.isComposing) sendChat();
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    sendChat();
+  }
 });
 
 render();
