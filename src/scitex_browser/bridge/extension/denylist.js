@@ -5,7 +5,8 @@
 // on every command (authorize() in guard.js).
 //
 // Two tiers:
-//   tier 1  webmail, mail/account consoles, cloud and developer consoles.
+//   tier 1  webmail, mail/account consoles, cloud and developer consoles,
+//           and merchants (shops where an order can be placed; purchase.js).
 //           Denied by default. The owner, and only the owner, can lift it for
 //           one exact host for 30 minutes with a button in the side panel
 //           (unlock.js). No agent command, page, chat text or config does it.
@@ -60,6 +61,10 @@ export const DENY_SUFFIXES = {
     "vercel.com", "netlify.com", "heroku.com", "digitalocean.com", "npmjs.com", "pypi.org",
     "hub.docker.com",
   ],
+  // Shops. Buying there has its own rules and its own reviewed list (purchase.js).
+  merchant: [
+    "amazon.co.jp",
+  ],
   "sign-in provider": [
     "accounts.google.com", "myaccount.google.com", "login.microsoftonline.com",
     "login.live.com", "account.microsoft.com", "appleid.apple.com", "account.apple.com",
@@ -83,7 +88,7 @@ export const DENY_LABELS = {
 
 // The categories the owner can unlock from the side panel. Every other
 // category, known or not, is tier 2.
-export const TIER1_CATEGORIES = Object.freeze(["webmail", "mail/account console", "cloud or developer console"]);
+export const TIER1_CATEGORIES = Object.freeze(["webmail", "mail/account console", "cloud or developer console", "merchant"]);
 
 // { host, category, tier }: tier 0 = not denied (category ""), 1 or 2 as above.
 // Anything that is not a plain host name is tier 2 ("unparseable").
@@ -132,5 +137,5 @@ export function deniedCategory(url) {
 export const CATEGORY_JA = {
   banking: "銀行・証券", payments: "決済・カード", "password manager": "パスワード管理",
   webmail: "Webメール", "mail/account console": "メール・アカウント管理", "cloud or developer console": "クラウド・開発コンソール",
-  "sign-in provider": "ログイン提供元", unparseable: "判別できないアドレス",
+  merchant: "通販サイト", "sign-in provider": "ログイン提供元", unparseable: "判別できないアドレス",
 };

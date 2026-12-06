@@ -112,6 +112,61 @@ Chrome; whether the saved password is released on his machine is the first
 thing to check. If it is not, the remaining gain is small: he clicks once on
 the page (then the press works) or presses ログイン himself.
 
+## Purchases on a merchant site
+
+Since 0.4.5 an agent can take an order on a merchant to the last button, and
+press that button with the owner's yes. Every bound below is a refusal in
+code (`purchase.js`, `purchasestore.js`, `orderpage.js`) with a test
+(`purchase.test.mjs`).
+
+- **Which sites.** `MERCHANTS` in `purchase.js`: today one exact host,
+  `www.amazon.co.jp`. Adding one means editing that reviewed file; nothing in
+  storage, a message, a config file or the command line does it. A look-alike
+  or IDN host matches nothing. On every other site a control that reads like
+  placing an order (注文を確定する, 今すぐ買う, Place your order, ...) is refused
+  outright.
+- **Denied by default.** `amazon.co.jp` is now a tier-1 host (category
+  `merchant`): the owner allows it from the side panel for 30 minutes, and
+  while that holds every fill and every click that is not a plain link is
+  asked, as on mail and console sites. (Before 0.4.5 it was an ordinary site.)
+- **Spending caps.** Menu → 「購入の上限を設定」: per order and per 24 hours, in
+  yen. Kept in `chrome.storage.local` (`purchaseCaps`); the only writer is the
+  side-panel message handler behind `isPanelSender`, and no bridge command or
+  relay message reaches it. Over a cap the order is refused, not asked. No
+  caps = no purchase. Orders are counted in `purchaseLedger` at the press.
+- **The order button.** Recognised only when its name is exactly 注文を確定する /
+  ご注文を確定する / Place your order, on a real button, with one or two such
+  buttons on the page. 今すぐ買う / 1-Click style buying is refused. On the
+  order confirmation page nothing except that button is pressed.
+- **The question.** Asked every time; no "この会話中は聞かない", no timer, no
+  site permission answers it. It is built by the extension from the
+  merchant's page: item titles, quantities, total, delivery address, and the
+  caps. If any of these cannot be read as exactly one thing, the order is
+  refused. The desktop notification shows the first line only (site and
+  total); the address is shown in the panel only.
+- **One yes, one order.** After the yes the page, caps and ledger are read
+  again; any difference in items, quantities, total or address cancels. Then
+  one press.
+- **Payment.** Card, CVV, expiry and bank fields are secret fields: never
+  read, never filled, `[HIDDEN]` in `snapshot`. A page that shows such a box
+  refuses with `ownersHands: true`. Banks, payment processors and sign-in
+  providers stay tier 2; if a press lands off the merchant (3-D Secure, a
+  processor) the answer carries `ownersHands` and a `note`, and nothing more
+  is done there.
+- **Audit.** `order: { origin, items: <sha256 of "qty x title" lines>, total,
+  currency }` with the time and the agent. No address, no payment detail.
+  A change of the caps is audited (`owner-purchase-caps`).
+
+**Not verified** (no real Chrome and no Amazon session here): the structure of
+Amazon's order confirmation page. The selectors for item titles, quantities
+and the address in `MERCHANTS` are guesses, and so is the wording of the
+total's label. If a guess is wrong the order is unreadable and refused; it
+cannot press on a wrong guess. Expect the first real attempt to be refused
+with the name of the part that could not be read; the selectors are then
+corrected from a `snapshot` of that page. Also unverified: whether Amazon
+accepts a scripted click on the order button, and card boxes inside
+cross-origin frames are not seen by the card-box check.
+
 ## Owner-unlocked hosts (mail and console sites)
 
 The denylist is the default against an agent that a web page has talked into

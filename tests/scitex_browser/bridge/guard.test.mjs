@@ -24,7 +24,7 @@ const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://navi.onamae.com/domain", ...extra });
 
@@ -260,7 +260,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.4");
+  assert.equal(m.version, "0.4.5");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -288,6 +288,7 @@ const DENIED = {
     "https://passwords.google.com/", "https://vault.example.com/"],
   webmail: ["https://mail.google.com/mail/u/0/", "https://outlook.office.com/mail/", "https://outlook.live.com/",
     "https://webmail.onamae.ne.jp/", "https://mail.example.co.jp/", "https://webmail3.example.com/", "https://app.fastmail.com/"],
+  merchant: ["https://www.amazon.co.jp/", "https://www.amazon.co.jp/gp/buy/spc/handlers/display.html", "https://amazon.co.jp/"],
   "mail/account console": ["https://cp.onamae.ne.jp/", "https://cp.onamae.ne.jp/mail/spam/whitelist?x=1", "https://onamae.ne.jp/"],
   "cloud or developer console": ["https://console.aws.amazon.com/", "https://us-east-1.console.aws.amazon.com/",
     "https://console.cloud.google.com/", "https://portal.azure.com/", "https://github.com/settings/tokens",
@@ -295,7 +296,7 @@ const DENIED = {
   "sign-in provider": ["https://accounts.google.com/", "https://login.microsoftonline.com/", "https://appleid.apple.com/",
     "https://signin.aws.amazon.com/", "https://signin.example.com/"],
 };
-const TIER1 = ["webmail", "mail/account console", "cloud or developer console"];
+const TIER1 = ["webmail", "mail/account console", "cloud or developer console", "merchant"];
 const TIER2 = ["banking", "payments", "password manager", "sign-in provider"];
 const tierOf = (category) => (TIER1.includes(category) ? 1 : 2);
 
@@ -311,7 +312,7 @@ for (const [category, urls] of Object.entries(DENIED)) {
 
 test("denylist: ordinary sites are not denied; unparseable input is", () => {
   for (const u of ["https://navi.onamae.com/domain", "https://www.onamae.com/", "https://example.com/",
-    "https://www.kkj.go.jp/", "https://www.amazon.co.jp/", "https://www.google.com/search?q=x"]) {
+    "https://www.kkj.go.jp/", "https://www.amazon.com/", "https://www.google.com/search?q=x"]) {
     assert.equal(deniedCategory(u), "", u);
   }
   for (const u of ["not a url", "", undefined, "https://localhost/", "https:///x"]) {
@@ -350,7 +351,7 @@ test("FLOOR A: nothing the operator can set reaches the tier-2 decision, and onl
   // denylist.js reads no storage, no permission and no message
   const deny = await code("denylist.js");
   assert.equal(/chrome\.|storage|import /.test(deny), false);
-  assert.equal(Object.keys(DENY_SUFFIXES).length, 7);
+  assert.equal(Object.keys(DENY_SUFFIXES).length, 8);
   // in the worker, the question for money actions comes after the first authorize()
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
@@ -539,7 +540,7 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     // every write to storage is one of the literal forms counted above
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
-  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused"]);
+  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger"]);
   assert.deepEqual([...kept.session].sort(), ["auditPending", "chat", "conversationId", "noticed", "unlocks"]);
 });
 
@@ -563,7 +564,7 @@ test("RULING 4: there is NO lasting 'never ask' - the flag lives in memory and i
 test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, the CLI or the config", async () => {
   const panel = await code("panel.js");
   const types = [...panel.matchAll(/type: "([a-z-]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual([...new Set(types)], ["ask-always", "chat-send", "confirm-answer", "new-conversation", "pair", "pause", "relock-host", "state", "timer", "unlock-host"]);
+  assert.deepEqual([...new Set(types)], ["ask-always", "chat-send", "confirm-answer", "new-conversation", "pair", "pause", "purchase-caps", "relock-host", "state", "timer", "unlock-host"]);
   const html = await src("panel.html");
   for (const bad of ["今後", "二度と", "常に許可", "ずっと", "never", "always allow"]) {
     assert.equal(html.includes(bad) || panel.includes(bad), false, bad);
@@ -617,7 +618,7 @@ test("panel: operator controls are accepted only from the extension's own panel 
 test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no grant buttons", async () => {
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(ids, ["askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
+  assert.deepEqual(ids, ["askAlways", "askSep", "capClear", "capInfo", "capOrder", "capSave", "capWindow", "caps", "capsOpen", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
     "menu", "micSetup", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "title", "toggle", "unlock", "voice"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);

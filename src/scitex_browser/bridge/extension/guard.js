@@ -343,6 +343,14 @@ export function auditRecord(cmd, args, result, url, agent) {
   if (url) rec.url = strip(url);
   if (result && result.unlocked) rec.unlocked = String(result.unlocked).slice(0, 253); // host the owner unlocked
   if (result && result.signInPress) rec.signInPress = String(result.signInPress).slice(0, 20); // "submit" | "passkey"
+  if (result && result.order && typeof result.order === "object") {
+    // A placed order: where, a hash of the item summary, how much. No address, no payment detail.
+    const o = result.order;
+    rec.order = {
+      origin: String(o.origin || "").slice(0, 262), items: /^[0-9a-f]{64}$/.test(o.items) ? o.items : "",
+      total: Number.isInteger(o.total) ? o.total : null, currency: String(o.currency || "").slice(0, 3),
+    };
+  }
   if (result && result.confirmed) rec.confirmed = String(result.confirmed).slice(0, 60); // "asked" | "not asked this conversation"
   if (result && !result.ok) rec.error = String(result.error || "").slice(0, 200);
   return rec;

@@ -182,6 +182,9 @@ export function pageAct(action, selector, value, rules) {
       hasForm: !!form, inPasswordForm: !!form && passwords.some((p) => p.form === form),
       formPasswords: form ? passwords.filter((p) => p.form === form).length : 0,
       pagePasswords: passwords.length, loosePasswords: passwords.filter((p) => !p.form).length, twins,
+      // The name other elements give this control (aria-labelledby): read by orderControl() in purchase.js.
+      named: clip((el.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => (id ? document.getElementById(id) : null))
+        .filter(Boolean).map((n) => n.innerText).join(" ")),
     };
   }
   // The one exception on a sign-in page: pressing its own sign-in button. The

@@ -53,7 +53,7 @@ test("G: cp.onamae.ne.jp is a mail/account console, tier 1 - not webmail", () =>
 });
 
 test("F: the tiers - webmail and consoles are 1; banking, payments, password managers, sign-in are 2", () => {
-  assert.deepEqual([...TIER1_CATEGORIES], ["webmail", "mail/account console", "cloud or developer console"]);
+  assert.deepEqual([...TIER1_CATEGORIES], ["webmail", "mail/account console", "cloud or developer console", "merchant"]);
   assert.deepEqual([...PANEL_GESTURE_TIERS], [1]);
   assert.ok(Object.isFrozen(TIER1_CATEGORIES) && Object.isFrozen(PANEL_GESTURE_TIERS));
   for (const h of ["mail.google.com", "outlook.office.com", "cp.onamae.ne.jp", "console.aws.amazon.com", "github.com", "portal.azure.com"]) {
@@ -455,7 +455,7 @@ test("C: on an unlocked host secret fields are exactly as secret as anywhere", a
   }
   // snapshot and the page actions get the same rules, whatever the host
   assert.match(handle, /inject\(tab\.id, pageSnapshot, \[Number\(args\.maxText\) \|\| 20000, FIELD_RULES\]\)/);
-  assert.match(handle, /inject\(tab\.id, pageAct, \[press \? "press" : cmd, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES\]\)/);
+  assert.match(handle, /inject\(tab\.id, pageAct, \[press \|\| buy \? "press" : cmd, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES\]\)/);
   const page = await src("page.js");
   assert.match(page, /if \(secret\(el\)\) o\.value = "\[HIDDEN\]";/);
   assert.match(page, /if \(signIn\(\)\) return \{ ok: false, error: "sign-in page: the operator signs in himself" \};/);

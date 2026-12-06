@@ -31,6 +31,8 @@ import {
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
 import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
 import { liveUnlocks, addUnlock, dropUnlock, auditKeep, auditTake } from "./unlockstore.js";
+import { merchantOf, purchaseQuestion, orderKey, orderReceipt, cleanCaps, yen, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
+import { purchaseGate, writeCaps, ledgerAdd, capsState } from "./purchasestore.js";
 import { raise, lower, listen } from "./attention.js";
 import { watchPanels, syncPanels, scopeNow } from "./panelscope.js";
 import { pageSnapshot, pageAct } from "./page.js";
@@ -258,6 +260,11 @@ async function landed(tab, extra) {
     await loginNotice(tab);
     out.signInRequired = true;
   }
+  // A bank, payment-processor or sign-in-provider page: nothing more is done there.
+  if (urlDenial(tab.url || "").tier === 2) {
+    out.ownersHands = true;
+    out.note = PAYMENT_PAGE;
+  }
   return out;
 }
 
@@ -306,8 +313,18 @@ async function handle(msg, stopped) {
     if (cmd === "fill") {
       if (!element.isField) return { ok: false, error: "element is not a form field" };
       const secret = element.secret || sensitiveField(element.field);
-      if (secret) return { ok: false, error: "denied: credential, one-time-code and payment fields are never written by agents (" + secret + ")" };
+      if (secret) return { ok: false, error: "denied: credential, one-time-code and payment fields are never written by agents (" + secret + ")", ownersHands: true };
     }
+  }
+
+  // Buying: only the final order button of a listed merchant, within the
+  // owner's caps, asked every time (purchase.js). Anything else that reads
+  // like placing an order is refused here, not asked.
+  let buy = null;
+  if (cmd === "click" && !press) {
+    const g = await purchaseGate({ tab: t.tab, element, inject });
+    if (g.refuse) return { ok: false, error: "denied: " + g.refuse, ...(g.ownersHands ? { ownersHands: true } : {}) };
+    buy = g.buy || null;
   }
 
   // Money and irreversible actions: one yes/no line, unless he said "not in
@@ -319,6 +336,12 @@ async function handle(msg, stopped) {
   if (press) {
     // Never skipped, never answered by a timer or an unlock: his yes, this time.
     const yes = await askOperator(signInQuestion(agent, new URL(t.tab.url).hostname, press.kind, element.label), agent, true);
+    if (stopped()) throw new Stopped();
+    if (!yes) return { ok: false, error: "denied: the operator did not say yes to this action" };
+    confirmed = "asked";
+  } else if (buy) {
+    // Never skipped, never answered by a timer or a site permission: his yes, for this order.
+    const yes = await askOperator(purchaseQuestion(agent, buy.merchant, buy.order, buy.caps, buy.spent), agent, true);
     if (stopped()) throw new Stopped();
     if (!yes) return { ok: false, error: "denied: the operator did not say yes to this action" };
     confirmed = "asked";
@@ -349,6 +372,14 @@ async function handle(msg, stopped) {
     // A sign-in page must still be one, with the same sign-in button; any other page must not have become one.
     const still = !!now && (press ? now.signIn === element.signIn && signInPress({ cmd, element: now }).kind === press.kind : !now.signIn);
     if (!same || !still) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
+  }
+  if (buy) {
+    // One yes = this order. The page, the caps and the record are read again; any difference cancels.
+    const again = await purchaseGate({ tab: t.tab, element: await describe(), inject });
+    if (!again.buy || again.buy.merchant !== buy.merchant || orderKey(again.buy.order) !== orderKey(buy.order)) {
+      return { ok: false, error: "denied: the order changed after the operator answered; nothing was pressed" };
+    }
+    if (stopped()) throw new Stopped();
   }
 
   const tab = t.tab;
@@ -385,11 +416,17 @@ async function handle(msg, stopped) {
     }
     case "click":
     case "fill": {
-      const r = await inject(tab.id, pageAct, [press ? "press" : cmd, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES]);
+      // Counted before the press: a press that may have gone through is money spent.
+      if (buy) await ledgerAdd({ ts: Date.now(), total: buy.order.total, merchant: buy.merchant });
+      const r = await inject(tab.id, pageAct, [press || buy ? "press" : cmd, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES]);
       if (!r || !r.ok) return { ok: false, error: (r && r.error) || "page action failed" };
       await sleep(500);
-      const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}) });
+      const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}), ...(buy ? { order: await orderReceipt(buy.merchant, buy.order) } : {}) });
       if (press && out.signInRequired) out.note = STILL_SIGN_IN;
+      if (buy && merchantOf(out.url) !== buy.merchant) {
+        out.ownersHands = true;
+        out.note = LEFT_MERCHANT;
+      }
       return out;
     }
     case "wait": {
@@ -579,7 +616,7 @@ async function panelState() {
     unlocked: unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })), unlockable: unlockableTabs,
     connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
     paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
-    skipping: await skipNow(), now: Date.now(), open: [...confirms.keys()], chat,
+    skipping: await skipNow(), now: Date.now(), open: [...confirms.keys()], chat, purchase: await capsState(Date.now()),
   };
 }
 
@@ -591,6 +628,21 @@ async function setTimer(choice) {
   const until = actDeadline(choice, Date.now());
   if (until == null) return { ok: false, error: "unknown choice" };
   await chrome.storage.local.set({ actUntil: until });
+  return { ok: true };
+}
+
+// The spending caps for purchases. The side-panel listener below is the only caller.
+async function setCaps(m) {
+  const caps = m.clear === true ? null : cleanCaps(m);
+  if (!caps && m.clear !== true) return { ok: false, error: "caps must be whole yen, 1 or more, per order not above per 24 hours" };
+  await writeCaps(caps);
+  await chatAppend({
+    kind: "sys", text: caps ? "購入の上限を設定しました: 1回 " + yen(caps.perOrder) + " ／ 24時間 " + yen(caps.perWindow) : "購入の上限を消しました（購入はできません）",
+  });
+  await ownerAudit({
+    ts: new Date().toISOString(), cmd: "owner-purchase-caps", ok: true, by: "owner (side panel)",
+    perOrder: caps ? caps.perOrder : null, perWindow: caps ? caps.perWindow : null,
+  });
   return { ok: true };
 }
 
@@ -620,6 +672,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   // The owner's unlock: this listener is its only caller (see the gate above).
   if (m.type === "unlock-host") return send(unlockHost(m, sender));
   if (m.type === "relock-host") return send(relockHost(m));
+  if (m.type === "purchase-caps") return send(setCaps(m));
   return false;
 });
 watchPanels();
