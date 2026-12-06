@@ -538,3 +538,15 @@ def test_setup_ships_the_relay_with_its_pin_module_and_pin_file():
     shipped = source[start : source.index("capture_output=True", start)]
     # Assert: test__pin.py keeps that pin file equal to the extension sources
     assert all(name in shipped for name in ('"_server.py"', '"_pin.py"', '"extension.sha256"', '"extension"'))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_signin_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "signin.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]

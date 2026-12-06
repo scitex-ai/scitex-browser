@@ -26,6 +26,7 @@ import {
   accessGranted, actDeadline, actExpired, confirmReason, skipApplies, sensitiveField,
   isLoginUrl, auditRecord, isPanelSender, cleanChatText, unlockCovers, denialReason, UNLOCK_MS,
   RELOAD_COMMAND, reloadDecision, reloadQuestion, reloadGo, RELOAD_GO_MS, LINK,
+  signInPress, signInQuestion, withoutValues, STILL_SIGN_IN,
 } from "./guard.js";
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
 import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
@@ -285,16 +286,22 @@ async function handle(msg, stopped) {
 
   const describe = () => inject(t.tab.id, pageAct, ["describe", String(args.selector || ""), "", FIELD_RULES]);
   let element = null;
+  // On a sign-in page nothing is filled and nothing is clicked, except - asked
+  // of him every time - its own sign-in button (signInPress in guard.js).
+  let press = null;
   if (WRITE_COMMANDS.includes(cmd)) {
-    if (isLoginUrl(t.tab.url)) {
+    const signInPage = isLoginUrl(t.tab.url);
+    const refuse = async () => {
       await loginNotice(t.tab);
       return { ok: false, error: SIGN_IN, signInRequired: true };
-    }
+    };
+    if (signInPage && cmd !== "click") return refuse();
     element = await describe();
+    if (signInPage && (!element || !element.ok)) return refuse();
     if (!element || !element.ok) return { ok: false, error: (element && element.error) || "element not found" };
-    if (element.signIn) {
-      await loginNotice(t.tab);
-      return { ok: false, error: SIGN_IN, signInRequired: true };
+    if (signInPage || element.signIn) {
+      press = signInPress({ cmd, element });
+      if (!press.ok) return refuse();
     }
     if (cmd === "fill") {
       if (!element.isField) return { ok: false, error: "element is not a form field" };
@@ -309,7 +316,13 @@ async function handle(msg, stopped) {
   // with what is about to be sent, and that memory does not apply.
   const unlocked = t.decision.unlocked || "";
   let confirmed = "";
-  if (confirmReason({ cmd, targetUrl: args.url, element, unlocked })) {
+  if (press) {
+    // Never skipped, never answered by a timer or an unlock: his yes, this time.
+    const yes = await askOperator(signInQuestion(agent, new URL(t.tab.url).hostname, press.kind, element.label), agent, true);
+    if (stopped()) throw new Stopped();
+    if (!yes) return { ok: false, error: "denied: the operator did not say yes to this action" };
+    confirmed = "asked";
+  } else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked })) {
     if (await skipNow(!!unlocked)) {
       confirmed = "not asked this conversation";
     } else {
@@ -333,7 +346,9 @@ async function handle(msg, stopped) {
     const now = await describe();
     const same = now && now.ok && ["label", "kind", "href", "formAction", "formMethod", "submits"].every((k) => now[k] === element[k]) &&
       (!unlocked || JSON.stringify(now.formFields) === JSON.stringify(element.formFields));
-    if (!same || now.signIn) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
+    // A sign-in page must still be one, with the same sign-in button; any other page must not have become one.
+    const still = !!now && (press ? now.signIn === element.signIn && signInPress({ cmd, element: now }).kind === press.kind : !now.signIn);
+    if (!same || !still) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
   }
 
   const tab = t.tab;
@@ -362,6 +377,7 @@ async function handle(msg, stopped) {
       const out = { ok: true, tabId: tab.id, ...snap };
       delete out.signIn;
       if (snap.signIn || isLoginUrl(snap.url)) {
+        out.elements = withoutValues(out.elements); // no field value leaves a sign-in page
         await loginNotice({ id: tab.id, url: snap.url });
         out.signInRequired = true;
       }
@@ -369,10 +385,12 @@ async function handle(msg, stopped) {
     }
     case "click":
     case "fill": {
-      const r = await inject(tab.id, pageAct, [cmd, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES]);
+      const r = await inject(tab.id, pageAct, [press ? "press" : cmd, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES]);
       if (!r || !r.ok) return { ok: false, error: (r && r.error) || "page action failed" };
       await sleep(500);
-      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked });
+      const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}) });
+      if (press && out.signInRequired) out.note = STILL_SIGN_IN;
+      return out;
     }
     case "wait": {
       if (!args.selector) return landed(await waitComplete(tab.id, timeout, stopped));

@@ -39,6 +39,8 @@ export function pageSnapshot(maxText, rules) {
     }
     return parts.join(" > ");
   };
+  // On a page that shows a password box no field value is returned at all.
+  const onSignIn = [...document.querySelectorAll("input[type=password]")].some(visible);
   const elements = [];
   const q = "a[href], button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem]";
   for (const el of document.querySelectorAll(q)) {
@@ -55,7 +57,8 @@ export function pageSnapshot(maxText, rules) {
     if (text) o.text = text;
     if (tag === "a") o.href = el.href.split("#")[0];
     if (tag === "input" || tag === "textarea" || tag === "select") {
-      if (secret(el)) o.value = "[HIDDEN]";
+      if (onSignIn) o.value = "[HIDDEN]";
+      else if (secret(el)) o.value = "[HIDDEN]";
       else if (type === "checkbox" || type === "radio") o.checked = el.checked;
       else o.value = clip(el.value, 80);
     }
@@ -66,7 +69,7 @@ export function pageSnapshot(maxText, rules) {
   return {
     url: location.href,
     title: document.title,
-    signIn: [...document.querySelectorAll("input[type=password]")].some(visible),
+    signIn: onSignIn,
     // Account and member numbers printed next to their label are masked.
     text: (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n")
       .replace(/((?:ID|会員番号|お客様番号|顧客番号|契約者番号|アカウント番号|Account (?:No\.?|Number|ID)|Member (?:No\.?|ID)|Customer (?:No\.?|ID))\s*[:：]\s*)[A-Za-z0-9_-]{4,}/gi, "$1[HIDDEN]")
@@ -139,6 +142,12 @@ export function pageAct(action, selector, value, rules) {
     // (or, without a form, of the nearest block that holds fields). Shown to
     // the owner in the yes/no question; a secret field's value never leaves the page.
     const formFields = [];
+    const onSignIn = signIn();
+    // Facts for signInPress() in guard.js: is this the page's own sign-in button?
+    const passwords = [...document.querySelectorAll("input[type=password]")].filter(shown);
+    const said = (b) => clip(b.innerText) || clip(b.getAttribute("aria-label")) || clip(b.value);
+    const twins = [...document.querySelectorAll("button, input[type=submit], input[type=button], input[type=image], [role=button]")]
+      .filter((b) => shown(b) && said(b) === human).length;
     let scope = form;
     for (let p = el.parentElement; !scope && p; p = p.parentElement) {
       if (p.querySelector("input, select, textarea")) scope = p;
@@ -156,7 +165,7 @@ export function pageAct(action, selector, value, rules) {
         const sel = f.tagName === "SELECT" && f.selectedOptions[0] ? f.selectedOptions[0].text : "";
         formFields.push({
           label: labelOf(f) || clip(f.getAttribute("aria-label")) || f.getAttribute("name") || f.id || "",
-          value: why ? "[HIDDEN]" : ft === "checkbox" ? (f.checked ? "オン" : "オフ") : f.tagName === "SELECT" ? long(sel) : long(f.value),
+          value: why ? "[HIDDEN]" : onSignIn ? "[HIDDEN]" : ft === "checkbox" ? (f.checked ? "オン" : "オフ") : f.tagName === "SELECT" ? long(sel) : long(f.value),
           field: fieldInfo(f), secret: why,
         });
         if (formFields.length >= 40) break;
@@ -168,8 +177,23 @@ export function pageAct(action, selector, value, rules) {
       formMethod: submits ? (el.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() : "",
       formAction: submits ? (el.formAction || form.action || "") : "",
       field: isField ? fieldInfo(el) : null, secret: isField ? secretWhy(el) : "", formFields,
-      signIn: signIn(),
+      signIn: onSignIn,
+      control: tag === "BUTTON" ? "button" : tag === "INPUT" ? "input:" + (type || "text") : "other",
+      hasForm: !!form, inPasswordForm: !!form && passwords.some((p) => p.form === form),
+      formPasswords: form ? passwords.filter((p) => p.form === form).length : 0,
+      pagePasswords: passwords.length, loosePasswords: passwords.filter((p) => !p.form).length, twins,
     };
+  }
+  // The one exception on a sign-in page: pressing its own sign-in button. The
+  // worker decides that this is that button (signInPress in guard.js) and asks
+  // the owner every time; here it is still held to a real button, never a
+  // field, never a link.
+  if (action === "press") {
+    const button = tag === "BUTTON" || (tag === "INPUT" && ["submit", "button", "image"].includes(type));
+    if (!button || isField || el.closest("a[href]")) return { ok: false, error: "sign-in page: only its sign-in button can be pressed" };
+    el.scrollIntoView({ block: "center" });
+    el.click();
+    return { ok: true };
   }
   // Signing in is the operator's: nothing on a page that shows a password box
   // is clicked or filled.
