@@ -14,18 +14,27 @@
 //   4. exactly one tab group is titled GROUP_TITLE (the pinned group) and the
 //      target tab's groupId, as reported by the browser, is that group,
 //   5. the page, and any URL it is asked to navigate to, is plain https, and
-//   6. no URL involved is on the hard denylist (denylist.js).
+//   6. no URL involved is on the denylist (denylist.js), unless it is a
+//      tier-1 host the owner has unlocked for that tab (see OWNER UNLOCK).
 //
 // FLOOR, which nothing switches off, not even the operator:
-//   (A) the hard denylist, checked on every command (authorize);
+//   (A) the denylist, checked on every command (authorize). Tier 2 (banking,
+//       payments, password managers, sign-in providers) is never lifted.
+//       Tier 1 (webmail, mail/account consoles, cloud consoles) is lifted
+//       only by the owner's own button in the side panel, for one exact host
+//       on one tab, for 30 minutes (unlock.js);
 //   (B) credential, one-time-code and payment-card fields are never read or
 //       filled, and a page showing a password box is never clicked or filled
 //       (sensitiveField, FIELD_RULES; applied in page.js and background.js);
 //   (C) money and irreversible actions are confirmed by him with one yes/no
 //       line in the chat (confirmReason). He may silence that for the current
 //       conversation only (skipApplies); there is no lasting "never ask".
+//
+// OWNER UNLOCK: on an unlocked host (B) is unchanged, and (C) is stricter:
+// every fill and every click that is not a plain link is asked, each time,
+// and "not in this conversation" does not apply there.
 
-import { deniedCategory } from "./denylist.js";
+import { urlDenial } from "./denylist.js";
 
 export const GROUP_TITLE = "SciTeX Agents";
 
@@ -156,8 +165,17 @@ export function isMoneyUrl(url) {
 
 // element: what page.js reports for the target of a click
 //   { label, href, isLink, submits, formMethod, formAction }
+// unlocked: the host the owner unlocked for this command ("" on ordinary sites).
 // Returns "" when no confirmation is needed, else the reason shown to him.
-export function confirmReason({ cmd, targetUrl, element }) {
+export function confirmReason({ cmd, targetUrl, element, unlocked }) {
+  if (unlocked) {
+    // Mail and console pages: typing and every control that is not a plain
+    // link is asked, whatever its label says.
+    if (cmd === "fill") return "typing on a site the owner unlocked";
+    if (cmd === "click" && !(element && typeof element === "object" && element.isLink === true)) {
+      return "action on a site the owner unlocked";
+    }
+  }
   if (cmd === "open") return isMoneyUrl(targetUrl) ? "money or irreversible page" : "";
   if (cmd === "fill") return ""; // typing changes nothing by itself; secret fields are refused elsewhere
   if (cmd !== "click") return "";
@@ -177,8 +195,10 @@ export function confirmReason({ cmd, targetUrl, element }) {
 
 // "Don't ask again" exists for ONE conversation, in memory only. It applies
 // only while that conversation is the current one, the panel is open and the
-// bridge is not paused. Nothing else can make it true.
-export function skipApplies({ skip, conversationId, panelOpen, paused }) {
+// bridge is not paused. Nothing else can make it true. It never applies on a
+// host the owner unlocked: there every question is asked.
+export function skipApplies({ skip, conversationId, panelOpen, paused, unlocked }) {
+  if (unlocked !== false) return false;
   if (!skip || typeof skip !== "object") return false;
   if (!Number.isInteger(conversationId) || skip.conversationId !== conversationId) return false;
   return panelOpen === true && paused === false;
@@ -214,11 +234,40 @@ export function sensitiveField(field) {
 // ----------------------------------------------------------------- authorize
 const deny = (reason) => ({ ok: false, reason });
 const NOT_IN_GROUP = 'tab is not in the "' + GROUP_TITLE + '" group';
-const hardDenied = (category) => deny("hard-denied site (" + category + "): agents never operate it");
+
+// ------------------------------------------------------------- owner unlock
+export const UNLOCK_MS = 30 * 60 * 1000;
+// Tiers the side-panel button lifts. Tier 2 is not in it; a later, separately
+// warned opt-in would be its own control, its own list and its own review.
+export const PANEL_GESTURE_TIERS = Object.freeze([1]);
+export const OWNER_HINT = "the owner can allow it for " + UNLOCK_MS / 60000 + " min from the side panel";
+
+// d: what urlDenial() returned. The words an agent gets back for a denied site.
+export function denialReason(d) {
+  if (d && PANEL_GESTURE_TIERS.includes(d.tier)) return d.category + " \u2014 " + OWNER_HINT;
+  return "hard-denied site (" + ((d && d.category) || "unparseable") + "): agents never operate it";
+}
+
+// unlocks: the records written by the owner's gesture (unlock.js), each
+//   { host, tabId, tier, until }.
+// Returns the unlocked host when a record covers this URL on this tab at this
+// moment, else "". A record for another host, another tab or a tier-2 host
+// covers nothing, and neither does one that claims more than UNLOCK_MS.
+export function unlockCovers(unlocks, tabId, url, now) {
+  const d = urlDenial(url);
+  if (!d.host || !PANEL_GESTURE_TIERS.includes(d.tier)) return "";
+  if (!Array.isArray(unlocks) || !Number.isInteger(tabId) || !Number.isFinite(now)) return "";
+  const hit = unlocks.some((r) => r && typeof r === "object" && r.host === d.host && r.tabId === tabId &&
+    r.tier === d.tier && Number.isFinite(r.until) && now < r.until && r.until - now <= UNLOCK_MS);
+  return hit ? d.host : "";
+}
 
 // access: chrome.permissions says the operator enabled host access (true/false)
 // expired: his optional timer has run out (true/false)
-export function authorize({ cmd, allowWrite, paused, expired, access, tab, group, pinnedGroupId, targetUrl }) {
+// unlocks, now: the owner's unlock records and the current time (unlockCovers)
+// On success: { ok: true }, plus `unlocked: host` when the command touches a
+// host the owner unlocked (the caller then asks before every change).
+export function authorize({ cmd, allowWrite, paused, expired, access, tab, group, pinnedGroupId, targetUrl, unlocks, now }) {
   if (paused !== false) return deny("paused by the operator");
   if (expired !== false) return deny("the operator's timer has run out");
   const isWrite = WRITE_COMMANDS.includes(cmd);
@@ -234,20 +283,28 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
   if (!tabInAgentGroup(tab, group, pinnedGroupId)) return deny(NOT_IN_GROUP);
   if (access !== true) return deny("not enabled yet: the operator presses the enable button in the panel once");
   if (typeof tab.url !== "string" || !tab.url) return deny("the page's address is not readable");
-  // Hard denylist: the enforcement point for every command.
-  const here = deniedCategory(tab.url);
-  if (here) return hardDenied(here);
+  // Denylist: the enforcement point for every command.
+  let unlocked = "";
+  const here = urlDenial(tab.url);
+  if (here.category) {
+    unlocked = unlockCovers(unlocks, tab.id, tab.url, now);
+    if (!unlocked) return deny(denialReason(here));
+  }
   if (!webUrl(tab.url)) return deny("the page is not a plain https page");
   if (cmd === "open") {
-    const there = deniedCategory(targetUrl);
-    if (there) return hardDenied(there);
+    const there = urlDenial(targetUrl);
+    if (there.category) {
+      const target = unlockCovers(unlocks, tab.id, targetUrl, now);
+      if (!target) return deny(denialReason(there));
+      unlocked = unlocked || target;
+    }
     if (!webUrl(targetUrl)) return deny("the address is not a plain https address");
   }
-  return { ok: true };
+  return unlocked ? { ok: true, unlocked } : { ok: true };
 }
 
 // ---------------------------------------------------------------------- chat
-// Operator controls (pairing, pause, timer, chat, answers) are accepted only
+// Operator controls (pairing, pause, timer, chat, answers, unlock) are accepted only
 // from the extension's own panel page: never from a script injected into a web
 // page (its sender.url is the page's URL), a web page or another extension.
 // panel.html is not web-accessible, so no page can frame it.
@@ -277,6 +334,7 @@ export function auditRecord(cmd, args, result, url, agent) {
   if (args && typeof args.value === "string") rec.valueLength = args.value.length;
   if (args && args.url) rec.target = strip(args.url);
   if (url) rec.url = strip(url);
+  if (result && result.unlocked) rec.unlocked = String(result.unlocked).slice(0, 253); // host the owner unlocked
   if (result && result.confirmed) rec.confirmed = String(result.confirmed).slice(0, 60); // "asked" | "not asked this conversation"
   if (result && !result.ok) rec.error = String(result.error || "").slice(0, 200);
   return rec;

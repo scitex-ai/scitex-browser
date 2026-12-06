@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SciTeX Browser Bridge",
-  "version": "0.3.0",
-  "description": "Lets SciTeX fleet agents operate ONLY the tabs you place in the tab group named \"SciTeX Agents\". Banking, payment, mail, password and sign-in sites are never operated.",
+  "version": "0.4.0",
+  "description": "Lets SciTeX fleet agents operate ONLY the tabs you place in the tab group named \"SciTeX Agents\". Banking, payment, password and sign-in sites are never operated; a mail or console site only while you allow it from the side panel (30 minutes).",
   "minimum_chrome_version": "116",
   "permissions": ["tabGroups", "scripting", "storage", "alarms", "sidePanel"],
   "optional_host_permissions": ["https://*/*"],

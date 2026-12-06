@@ -6,8 +6,14 @@ import {
   accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, actDeadline, actExpired,
   isLoginUrl, siteName, isMoneyUrl, confirmReason, skipApplies, sensitiveField, authorize,
   isPanelSender, cleanChatText, CHAT_MAX, auditRecord,
+  UNLOCK_MS, PANEL_GESTURE_TIERS, OWNER_HINT, denialReason, unlockCovers,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
-import { deniedCategory, deniedHostCategory, CATEGORY_JA, DENY_SUFFIXES } from "../../../src/scitex_browser/bridge/extension/denylist.js";
+import {
+  deniedCategory, deniedHostCategory, CATEGORY_JA, DENY_SUFFIXES, TIER1_CATEGORIES, hostDenial, urlDenial,
+} from "../../../src/scitex_browser/bridge/extension/denylist.js";
+import {
+  unlockDecision, unlockEnded, sweepUnlocks, withUnlock, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA, UNLOCKS_KEEP,
+} from "../../../src/scitex_browser/bridge/extension/unlock.js";
 
 const PIN = 7;
 const agentGroup = { id: PIN, title: GROUP_TITLE };
@@ -18,7 +24,7 @@ const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://navi.onamae.com/domain", ...extra });
 
@@ -250,7 +256,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.3.0");
+  assert.equal(m.version, "0.4.0");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -278,16 +284,22 @@ const DENIED = {
     "https://passwords.google.com/", "https://vault.example.com/"],
   webmail: ["https://mail.google.com/mail/u/0/", "https://outlook.office.com/mail/", "https://outlook.live.com/",
     "https://webmail.onamae.ne.jp/", "https://mail.example.co.jp/", "https://webmail3.example.com/", "https://app.fastmail.com/"],
+  "mail/account console": ["https://cp.onamae.ne.jp/", "https://cp.onamae.ne.jp/mail/spam/whitelist?x=1", "https://onamae.ne.jp/"],
   "cloud or developer console": ["https://console.aws.amazon.com/", "https://us-east-1.console.aws.amazon.com/",
     "https://console.cloud.google.com/", "https://portal.azure.com/", "https://github.com/settings/tokens",
     "https://gitlab.com/-/profile", "https://dash.cloudflare.com/", "https://console.example.com/"],
-  "sign-in provider": ["https://accounts.google.com/", "https://login.microsoftonline.com/", "https://appleid.apple.com/"],
+  "sign-in provider": ["https://accounts.google.com/", "https://login.microsoftonline.com/", "https://appleid.apple.com/",
+    "https://signin.aws.amazon.com/", "https://signin.example.com/"],
 };
+const TIER1 = ["webmail", "mail/account console", "cloud or developer console"];
+const TIER2 = ["banking", "payments", "password manager", "sign-in provider"];
+const tierOf = (category) => (TIER1.includes(category) ? 1 : 2);
 
 for (const [category, urls] of Object.entries(DENIED)) {
-  test("denylist: " + category + " is hard-denied", () => {
+  test("denylist: " + category + " is denied, tier " + tierOf(category), () => {
     for (const u of urls) {
       assert.equal(deniedCategory(u), category, u);
+      assert.equal(urlDenial(u).tier, tierOf(category), u);
       assert.equal(deniedHostCategory(new URL(u).hostname.toUpperCase() + "."), category, u + " (case, trailing dot)");
     }
   });
@@ -309,25 +321,32 @@ test("FLOOR A, ENFORCEMENT POINT: authorize() refuses a denied site on EVERY com
       for (const cmd of TAB_COMMANDS) {
         const d = run(cmd, { tab: { ...agentTab, url: u } });
         assert.equal(d.ok, false, cmd + " " + u);
-        assert.match(d.reason, /hard-denied/, cmd + " " + u);
+        assert.match(d.reason, tierOf(category) === 2 ? /^hard-denied site/ : /the owner can allow it for 30 min from the side panel$/, cmd + " " + u);
         assert.ok(d.reason.includes(category), d.reason);
       }
       // nor may a tab on an ordinary site be sent there
-      assert.match(run("open", { targetUrl: u }).reason, /hard-denied/, "open -> " + u);
+      const there = run("open", { targetUrl: u });
+      assert.equal(there.ok, false, "open -> " + u);
+      assert.ok(there.reason.includes(category), "open -> " + u);
     }
   }
 });
 
-test("FLOOR A: nothing the operator can set reaches the denylist decision", async () => {
-  // no input of authorize() relaxes it
+test("FLOOR A: nothing the operator can set reaches the tier-2 decision, and only an unlock record reaches tier 1", async () => {
+  // no input of authorize() relaxes tier 2, an unlock record included
   const u = "https://www.rakuten-bank.co.jp/";
-  for (const extra of [{ skip: true }, { trusted: true }, { allowDenied: true }, { denylist: [] }, { confirmed: "asked" }]) {
+  const forged = [{ host: "www.rakuten-bank.co.jp", tabId: agentTab.id, tier: 2, until: 1000 + UNLOCK_MS }, { host: "www.rakuten-bank.co.jp", tabId: agentTab.id, tier: 1, until: 1000 + UNLOCK_MS }];
+  for (const extra of [{ skip: true }, { trusted: true }, { allowDenied: true }, { denylist: [] }, { confirmed: "asked" }, { unlocked: true }, { unlocks: forged, now: 1000 }]) {
     assert.match(run("snapshot", { tab: { ...agentTab, url: u }, ...extra }).reason, /hard-denied/);
+  }
+  // for tier 1, nothing but a record does it
+  for (const extra of [{ skip: true }, { trusted: true }, { allowDenied: true }, { unlocked: true }, { unlocked: "cp.onamae.ne.jp" }, { unlocks: true }, { unlocks: "cp.onamae.ne.jp" }]) {
+    assert.equal(run("snapshot", { tab: { ...agentTab, url: "https://cp.onamae.ne.jp/" }, ...extra, now: 1000 }).ok, false, JSON.stringify(extra));
   }
   // denylist.js reads no storage, no permission and no message
   const deny = await code("denylist.js");
   assert.equal(/chrome\.|storage|import /.test(deny), false);
-  assert.ok(Object.isFrozen(DENY_SUFFIXES) || Object.keys(DENY_SUFFIXES).length === 6);
+  assert.equal(Object.keys(DENY_SUFFIXES).length, 7);
   // in the worker, the question for money actions comes after the first authorize()
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
@@ -341,7 +360,8 @@ test("FLOOR A: a denied tab in the group gets one chat line with the reason, and
   assert.match(chat, /"このタブ（" \+ \(CATEGORY_JA\[c\] \|\| c\) \+ "）はエージェントが操作しません"/);
   assert.match(chat, /if \(Object\.prototype\.hasOwnProperty\.call\(s\.noticed, key\)\) return;/); // said once
   const bg = await code("background.js");
-  assert.match(bg, /url: c \? "\(hard-denied: " \+ c \+ "\)"/);
+  assert.match(bg, /url: c \? "\(denied: " \+ c \+ "\)" : x\.url/);
+  assert.match(bg, /const c = d && d\.category && !unlockCovers\(t\.unlocks, x\.id, x\.url, Date\.now\(\)\) \? denialReason\(d\) : "";/);
 });
 
 // ============================================ FLOOR B: secret fields, sign-in
@@ -488,7 +508,7 @@ test("RULING 1: ordinary reading, navigation, menu clicks and typing are NOT ask
 });
 
 test("RULING 4: 'not in this conversation' holds only for that conversation, panel open, not paused", () => {
-  const on = { skip: { conversationId: 4 }, conversationId: 4, panelOpen: true, paused: false };
+  const on = { skip: { conversationId: 4 }, conversationId: 4, panelOpen: true, paused: false, unlocked: false };
   assert.equal(skipApplies(on), true);
   assert.equal(skipApplies({ ...on, conversationId: 5 }), false); // new conversation
   assert.equal(skipApplies({ ...on, panelOpen: false }), false); // panel closed
@@ -496,7 +516,7 @@ test("RULING 4: 'not in this conversation' holds only for that conversation, pan
   for (const skip of [null, undefined, true, "always", 1, {}, { conversationId: "4" }, { conversationId: null }, { always: true }]) {
     assert.equal(skipApplies({ ...on, skip }), false, JSON.stringify(skip));
   }
-  for (const k of ["panelOpen", "paused", "conversationId"]) {
+  for (const k of ["panelOpen", "paused", "conversationId", "unlocked"]) {
     assert.equal(skipApplies({ ...on, [k]: undefined }), false, k + " unknown");
   }
 });
@@ -513,8 +533,8 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     // every write to storage is one of the literal forms counted above
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
-  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "paused"]);
-  assert.deepEqual([...kept.session].sort(), ["chat", "conversationId", "noticed"]);
+  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused"]);
+  assert.deepEqual([...kept.session].sort(), ["auditPending", "chat", "conversationId", "noticed", "unlocks"]);
 });
 
 test("RULING 4: there is NO lasting 'never ask' - the flag lives in memory and is set in one place", async () => {
@@ -522,7 +542,7 @@ test("RULING 4: there is NO lasting 'never ask' - the flag lives in memory and i
   const sets = [...bg.matchAll(/\bskip = ([^;]+);/g)].map((m) => m[1]);
   assert.deepEqual(sets.sort(), ["null", "null", "null", "null", "null", "{ conversationId: await conversationId() }"].sort());
   // set only with a yes, from the open panel, inside the panel-only answer handler
-  assert.match(bg, /if \(m\.approve === true && m\.skip === true && panels\.size > 0\) skip = \{ conversationId: await conversationId\(\) \};/);
+  assert.match(bg, /if \(m\.approve === true && m\.skip === true && panels\.size > 0 && entry\.noSkip !== true\) skip = \{ conversationId: await conversationId\(\) \};/);
   // cleared on: pause, new conversation, panel closed, and "ask every time" in the menu
   assert.match(bg, /async function newConversation\(\) \{\s*skip = null;/);
   assert.match(bg, /panels\.delete\(port\);\s*if \(panels\.size === 0\) skip = null;/);
@@ -537,14 +557,14 @@ test("RULING 4: there is NO lasting 'never ask' - the flag lives in memory and i
 test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, the CLI or the config", async () => {
   const panel = await code("panel.js");
   const types = [...panel.matchAll(/type: "([a-z-]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual([...new Set(types)], ["ask-always", "chat-send", "confirm-answer", "new-conversation", "pair", "pause", "state", "timer"]);
+  assert.deepEqual([...new Set(types)], ["ask-always", "chat-send", "confirm-answer", "new-conversation", "pair", "pause", "relock-host", "state", "timer", "unlock-host"]);
   const html = await src("panel.html");
   for (const bad of ["今後", "二度と", "常に許可", "ずっと", "never", "always allow"]) {
     assert.equal(html.includes(bad) || panel.includes(bad), false, bad);
   }
   for (const name of ["_server.py", "_cli.py"]) {
     const text = await pkg(name);
-    for (const bad of ["confirm-answer", "ask-always", "new-conversation", "no-confirm", "--yes", "auto_confirm", "skip_confirm", "never_ask", "\"skip\""]) {
+    for (const bad of ["confirm-answer", "ask-always", "new-conversation", "no-confirm", "--yes", "auto_confirm", "skip_confirm", "never_ask", "\"skip\"", "unlock-host", "relock-host", "noSkip"]) {
       assert.equal(text.includes(bad), false, name + ": " + bad);
     }
   }
@@ -592,7 +612,7 @@ test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no 
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(ids, ["askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
-    "menu", "more", "newChat", "pair", "setup", "setupText", "status", "statusText", "timerOff", "toggle"]);
+    "menu", "more", "newChat", "pair", "setup", "setupText", "status", "statusText", "timerOff", "toggle", "unlock"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
   }

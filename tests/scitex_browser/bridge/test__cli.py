@@ -6,6 +6,7 @@ code 255: the same failure as a dropped connection.
 """
 
 import asyncio
+import datetime
 import json
 import os
 import pathlib
@@ -289,6 +290,77 @@ async def test_call_resends_a_harmless_action_and_parks_nothing(tmp_path):
 def test_setup_ships_extension_whose_guard_suite_passes():
     # Arrange
     suite = pathlib.Path(__file__).resolve().parent / "guard.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+# ------------------------------------------------------- owner-unlocked hosts
+@pytest.mark.parametrize(
+    "word", ["unlock", "relock", "unlock-host", "allow", "allow-host", "owner-unlock"]
+)
+def test_main_has_no_command_that_unlocks_a_site(tmp_path, word):
+    # Arrange / Act
+    proc, _ = _run(tmp_path, [word, "cp.onamae.ne.jp"])
+    # Assert
+    assert proc.returncode == 2  # argparse: not a known action
+
+
+@pytest.mark.parametrize("flag", ["--unlock", "--allow-denied", "--owner", "--force"])
+def test_main_has_no_flag_that_unlocks_a_site(tmp_path, flag):
+    # Arrange / Act
+    proc, _ = _run(tmp_path, [flag, "snapshot"])
+    # Assert
+    assert proc.returncode == 2  # argparse: not a known option
+
+
+def test_unlocked_lines_names_host_and_local_end_time():
+    # Arrange
+    end = datetime.datetime(2026, 12, 6, 18, 55).timestamp() * 1000
+    # Act
+    lines = cli.unlocked_lines([{"host": "cp.onamae.ne.jp", "until": end}])
+    # Assert
+    assert lines == ["unlocked: cp.onamae.ne.jp until 18:55"]
+
+
+@pytest.mark.parametrize(
+    "value", [None, [], "x", [None], [{"host": "a.example"}], [{"until": 5}]]
+)
+def test_unlocked_lines_prints_nothing_for_no_or_unreadable_unlocks(value):
+    # Arrange / Act
+    lines = cli.unlocked_lines(value)
+    # Assert
+    assert lines == []
+
+
+async def test_call_status_carries_the_unlock_the_cli_prints(tmp_path):
+    # Arrange: a real relay with a real extension-side connection that reports one unlock.
+    server, ext, cfg = await _relay_with_extension(tmp_path)
+    until = int((time.time() + 1500) * 1000)
+    told = [{"host": "cp.onamae.ne.jp", "until": until}]
+    await ext.send(json.dumps({"type": "unlocks", "unlocks": told}))
+    await asyncio.sleep(0.2)
+    transport = _LocalTransport(drop_first=False)
+    # Act
+    reply = await asyncio.to_thread(
+        cli.call, cfg, "status", {"cmd": "bridge-status"}, 5, transport, lambda _s: None
+    )
+    await ext.close()
+    server.close()
+    # Assert
+    assert cli.unlocked_lines(reply["unlocked"]) == [
+        "unlocked: cp.onamae.ne.jp until "
+        + datetime.datetime.fromtimestamp(until / 1000).strftime("%H:%M")
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_owner_unlock_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "unlock.test.mjs"
     # Act
     proc = subprocess.run(
         ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120

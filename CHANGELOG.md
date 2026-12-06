@@ -7,6 +7,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Bridge: `cp.onamae.ne.jp` and the other `onamae.ne.jp` hosts are classed as
+  "mail/account console" instead of "webmail" (hosts with a `webmail`/`mail`
+  label keep "webmail"). A tier-1 refusal now reads
+  `denied: <category> — the owner can allow it for 30 min from the side panel`
+  and `list` shows the same words for such a tab. Hosts with a `signin` label
+  are classed as "sign-in provider" (tier 2) instead of "cloud or developer
+  console".
+
 ### Added
 
 - `scitex_browser.bridge` and the `scitex-browser-bridge` command: named
@@ -14,11 +24,24 @@ versions follow [Semantic Versioning](https://semver.org/).
   Chrome. The group is the grant: a tab he places in it is read, navigated,
   clicked and filled without a question per action. Fixed floor: a denylist
   for banking, payment, password-manager, webmail, cloud-console and sign-in
-  sites; password, one-time-code and card fields never read or filled; one
+  sites (see the owner-unlock entry below for the mail and console tier); password, one-time-code and card fields never read or filled; one
   yes/no line in the chat before money and irreversible actions. MV3
   extension (0.3.0) with a chat-only side panel, a loopback-only relay that
   writes the audit log, and an SSH-based CLI with retry for read-only calls.
   See `src/scitex_browser/bridge/README.md`.
+- Bridge: owner-unlocked hosts (extension 0.4.0). The denylist now has two
+  tiers. Tier 1 (webmail, mail/account consoles, cloud and developer
+  consoles) stays denied by default, and the owner can allow one exact host
+  on one tab for 30 minutes with the side-panel button
+  「このサイトをエージェントに操作させる（30分）」; the request is accepted from
+  the panel page only. It ends on 「やめる」, tab close, the tab leaving the
+  group, pause, a new pairing and a Chrome restart (session storage only). On
+  an unlocked host every fill and every click that is not a plain link is
+  asked each time, with the form's visible fields and values, and
+  「この会話中は聞かない」 does not apply; secret fields stay unread and
+  unfilled. Tier 2 (banking, payments, password managers, sign-in providers)
+  stays denied for everybody. Unlock and relock are audited; `list` and
+  `status` print `unlocked: <host> until HH:MM`.
 - New dependency `websockets` (the bridge relay).
 - `python -m scitex_browser` runs the bridge command.
 

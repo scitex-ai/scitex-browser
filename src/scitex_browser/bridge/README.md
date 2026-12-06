@@ -33,18 +33,70 @@ window, and there is no agent command for it.
 
 | | Rule | Where |
 |---|---|---|
-| A | **Hard denylist.** Banking, payment, password-manager, webmail, cloud/developer-console and sign-in-provider sites are refused on every command, though the tab sits in the group. The chat shows one line with the reason. | `denylist.js`, `authorize()` in `guard.js` |
+| A | **Denylist.** Banking, payment, password-manager and sign-in-provider sites (tier 2) are refused on every command, though the tab sits in the group. Webmail, mail/account-console and cloud/developer-console sites (tier 1) are refused the same way until the owner himself allows one exact host for 30 minutes from the side panel (see "Owner-unlocked hosts"). The chat shows one line with the reason. | `denylist.js`, `authorize()` in `guard.js` |
 | B | **Secret fields.** Password, one-time-code and payment-card fields are never read and never filled; their values are `[HIDDEN]` in snapshots. Card-shaped numbers and labelled account numbers are masked in page text. On a page that shows a password box nothing is clicked or filled: the chat says 「（サイト名）にログインし直してください」 and the operator signs in himself. | `FIELD_RULES`, `sensitiveField()`, `page.js` |
 | C | **Money and irreversible actions** (pay, buy, apply, confirm, cancel, delete, transfer, renew, change of holder, any POST form submit, …; Japanese and English words on the element, and the address behind a link or a navigation) are asked with **one yes/no line in the chat**. Unanswered for 120 seconds means no. | `confirmReason()` |
 
 There is no setting, storage key, configuration entry or command-line flag
-that removes A or B, for anybody.
+that removes A or B, for anybody. The one exception is stated in the next
+section: the owner's own 30-minute unlock of a tier-1 host, which no agent,
+page, chat text, relay request or command-line flag can make.
 
 For C the operator may answer 「この会話中は聞かない」. That is held in the
 service worker's memory only, for the current conversation only, and ends on:
 closing the panel, a new conversation, pause, the menu item
 「確認を毎回きくに戻す」, a restart of Chrome or of the service worker. There is
-no lasting "never ask".
+no lasting "never ask". It never applies on a host he has unlocked.
+
+## Owner-unlocked hosts (mail and console sites)
+
+The denylist is the default against an agent that a web page has talked into
+something. It is not a ceiling on the owner. It has two tiers:
+
+| Tier | Sites | Who can lift it |
+|---|---|---|
+| 1 | webmail, mail/account consoles (e.g. `cp.onamae.ne.jp`), cloud and developer consoles | The owner, for one exact host on one tab, for 30 minutes, with a button in the side panel |
+| 2 | banking, payments, password managers, sign-in providers; any address that cannot be parsed; any host that matches a rule of both tiers | Nobody. The tier-1 button does not offer it and a record written for it covers nothing. A later opt-in for tier 2 would be a separate control with its own warning and its own review (`PANEL_GESTURE_TIERS` in `guard.js`). |
+
+What the owner sees:
+
+1. He puts the tab (say the Onamae mail control panel) in the group
+   "SciTeX Agents". An agent command on it is refused with
+   `denied: mail/account console — the owner can allow it for 30 min from the side panel`.
+2. The side panel shows, under the header, a row with the host and the button
+   「このサイトをエージェントに操作させる（30分）」. He presses it.
+3. The row becomes 「操作を許可中: cp.onamae.ne.jp（残り 30 分）」 with a
+   「やめる」 button. The agent can now read and operate that tab.
+4. Before every fill and every click that is not a plain link, a yes/no line
+   appears in the chat showing what would be sent: the control's label and the
+   visible fields of its form with their values (for a fill: the field's label
+   and the value). There is no 「この会話中は聞かない」 on these, and an earlier
+   one does not apply. No answer in 120 seconds means no. If the fields change
+   after he said yes, the action is refused.
+5. It ends after 30 minutes, or earlier when he presses 「やめる」, closes the
+   tab, takes the tab out of the group, pauses, pairs again, or restarts
+   Chrome. Putting the tab back or resuming does not bring it back.
+
+Rules, and where they are enforced (all in the extension):
+
+- **Only his click in the side panel unlocks.** The request is accepted from
+  the panel page alone (`isPanelSender`, checked in the message listener and
+  again in `unlockDecision()`): not from a script in a web page, a web page,
+  another extension, chat text, the relay, the CLI or any agent command. The
+  message carries a tab id; the host is read from that tab in the browser.
+- **Exact host, one tab.** `cp.onamae.ne.jp` does not unlock
+  `webmail.onamae.ne.jp`, and not the same host in another tab.
+- **Session only.** The record lives in `chrome.storage.session`; nothing
+  about it is written to lasting storage. Every command re-reads it against
+  the browser's current tabs, on arrival and again immediately before acting.
+- **Secret fields unchanged.** Password, one-time-code and card fields are
+  still never read or filled, snapshots still show `[HIDDEN]`, and a page that
+  shows a password box is still not touched. A secret field's value is not
+  shown in the yes/no line either.
+- **Audit.** `owner-unlock` and `owner-relock` (with the reason) are written
+  to the browser host's `audit.jsonl`; a command that ran on an unlocked host
+  carries `unlocked: <host>`. `list` and `status` print
+  `unlocked: cp.onamae.ne.jp until 18:55`.
 
 ## Host access, stated plainly
 
@@ -75,7 +127,9 @@ agent's name, a text box and a send button. One status line and a pause
 button in the header. The 「…」 menu holds: new conversation, the optional
 timer, and (only while it is on) the way back to "ask every time".
 
-There is no log, approval queue, site list or grant button in the panel.
+There is no log, approval queue or site list in the panel. The only control
+that widens what agents may touch is the per-tab 30-minute button described in
+"Owner-unlocked hosts", shown only while a mail or console tab is in the group.
 
 ### Optional timer
 
@@ -108,7 +162,7 @@ On disk only, never in the panel, never a typed value or chat text:
 - browser host: `audit.jsonl` (mode 0600) in the relay's state directory, one
   line per command, written by the relay from the extension's answer (time,
   agent, action, URL without query string, result, and for a money action
-  whether he was asked);
+  whether he was asked), plus one line for each owner unlock and relock;
 - agent host: the CLI's own `audit.jsonl` (mode 0600).
 
 ## Permissions
@@ -184,6 +238,6 @@ connection drops while one runs, its answer is parked on the browser host
 ## Tests
 
 ```
-pytest tests/scitex_browser/bridge        # guards (via node), relay, CLI
+pytest tests/scitex_browser/bridge        # guards and owner unlock (via node), relay, CLI
 tests/scitex_browser/bridge/e2e.sh        # real extension in a throwaway browser profile
 ```

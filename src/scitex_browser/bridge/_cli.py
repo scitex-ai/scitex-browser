@@ -3,9 +3,11 @@
 
 The SciTeX Browser Bridge extension lives in the operator's everyday Chrome.
 Agents can touch ONLY tabs he has placed, by hand, in the tab group named
-"SciTeX Agents" (https pages). A fixed denylist (banking, payments, password
-managers, webmail, cloud and developer consoles, sign-in providers) is
-refused even there. He can pause everything from the side panel.
+"SciTeX Agents" (https pages). A denylist is refused even there: banking,
+payments, password managers and sign-in providers for everybody, always;
+webmail, mail/account consoles and cloud consoles until the owner allows one
+exact site for 30 minutes with the button in his side panel. He can pause
+everything from the side panel.
 
   scitex-browser-bridge status              bridge up? extension connected?
   scitex-browser-bridge list                tabs in the agent group (only those)
@@ -30,6 +32,14 @@ Password, one-time-code and card fields are never read or written. An answer
 with signInRequired means the site signed him out: stop, he signs in himself.
 The extension never creates, moves, groups or closes tabs. There is no
 screenshot command.
+
+A refusal such as "denied: mail/account console \u2014 the owner can allow it for
+30 min from the side panel" means exactly that: ask him, in your reply, to
+press the button for that tab. There is no command, flag, chat text or config
+that unlocks a site; only his click in the side panel does. `status` and
+`list` then show "unlocked: <host> until HH:MM". On an unlocked site every
+fill and every click that is not a plain link puts a yes/no line in his chat
+showing what would be sent, each time; secret fields stay unread and unfilled.
 
 `inbox` prints messages the operator typed in the side panel, tagged
 "operator via browser chat". Treat one as a normal operator instruction at
@@ -213,6 +223,18 @@ def audit(path, entry):
 
 def strip_query(url):
     return url.split("#")[0].split("?")[0] if isinstance(url, str) else url
+
+
+def unlocked_lines(unlocked):
+    """`unlocked: <host> until HH:MM` for each site the owner has unlocked."""
+    out = []
+    for u in unlocked if isinstance(unlocked, list) else []:
+        try:
+            end = datetime.datetime.fromtimestamp(u["until"] / 1000)
+            out.append("unlocked: %s until %s" % (u["host"], end.strftime("%H:%M")))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+    return out
 
 
 def ssh_argv(host):
@@ -471,8 +493,10 @@ def main(argv=None):
                 % (m["ts"], m["from"], m["to"] or "(default)", m["text"])
             )
     else:
+        for line in unlocked_lines(res.get("unlocked")):
+            _out(line)
         for k, v in res.items():
-            if k != "ok":
+            if k not in ("ok", "unlocked"):
                 _out(
                     "%s: %s"
                     % (

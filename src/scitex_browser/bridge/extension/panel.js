@@ -12,6 +12,7 @@ const el = (tag, cls, text) => {
   return e;
 };
 let lastKey = "";
+let unlockKey = "";
 
 // While this page is open the service worker knows the panel is open.
 function hold() {
@@ -47,7 +48,9 @@ function line(m, open) {
     d.dataset.ask = String(m.id);
     d.append(el("div", "", m.text));
     if (!m.answer && open.includes(m.id)) {
-      for (const [label, cls, approve, skip] of [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]]) {
+      // A question on a site he unlocked is asked every time: no third button.
+      const choices = [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]];
+      for (const [label, cls, approve, skip] of m.noSkip ? choices.slice(0, 2) : choices) {
         const b = el("button", cls, label);
         b.dataset.answer = skip ? "skip" : approve ? "yes" : "no";
         b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve, skip }).then(render));
@@ -59,6 +62,40 @@ function line(m, open) {
     return d;
   }
   return el("div", "msg sys", m.text);
+}
+
+// Mail and console tabs in the group: one button allows the agent on that
+// site for 30 minutes; while it holds, the time left and a stop button.
+function renderUnlock(st) {
+  const on = st.unlocked || [];
+  const off = st.unlockable || [];
+  const left = (u) => Math.max(1, Math.ceil((u.until - st.now) / 60000));
+  const key = JSON.stringify([on.map((u) => [u.tabId, u.host, left(u)]), off.map((u) => [u.tabId, u.host])]);
+  if (key === unlockKey) return;
+  unlockKey = key;
+  const rows = [];
+  const fail = (r) => {
+    if (r && !r.ok) $("chatMsg").textContent = "できませんでした（" + (r.error || "no reply") + "）";
+    render();
+  };
+  for (const u of on) {
+    const row = el("div", "row on");
+    row.append(el("span", "", "操作を許可中: " + u.host + "（残り " + left(u) + " 分）"));
+    const b = el("button", "", "やめる");
+    b.addEventListener("click", () => send({ type: "relock-host", host: u.host, tabId: u.tabId }).then(fail));
+    row.append(b);
+    rows.push(row);
+  }
+  for (const u of off) {
+    const row = el("div", "row");
+    row.append(el("span", "", u.host + "（" + u.category + "）"));
+    const b = el("button", "go", "このサイトをエージェントに操作させる（30分）");
+    b.addEventListener("click", () => send({ type: "unlock-host", tabId: u.tabId }).then(fail));
+    row.append(b);
+    rows.push(row);
+  }
+  $("unlock").replaceChildren(...rows);
+  $("unlock").hidden = !rows.length;
 }
 
 async function render() {
@@ -82,6 +119,7 @@ async function render() {
     : needPair ? (st.configured ? "ブリッジに接続できません。" : "ブリッジとつなぎます。") : "";
   $("timerOff").textContent = (st.actUntil ? "" : "✓ ") + "タイマーなし（グループ内は常に）";
   $("askSep").hidden = $("askAlways").hidden = !st.skipping;
+  renderUnlock(st);
 
   // The list is rebuilt only when it changes, so a click never lands on a
   // button that has just been replaced.

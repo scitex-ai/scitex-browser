@@ -8,22 +8,25 @@
 // acts. This worker never creates, moves, groups, activates or closes tabs and
 // never opens a window: the operator places tabs in the group by hand.
 //
-// Operator-only controls (pairing, pause, timer, chat, yes/no answers) arrive
-// from the side panel page of this extension only (isPanelSender). No agent
-// command reaches them.
+// Operator-only controls (pairing, pause, timer, chat, yes/no answers, and the
+// 30-minute unlock of a mail or console site) arrive from the side panel page
+// of this extension only (isPanelSender). No agent command reaches them.
 //
 // What is kept where:
-//   chrome.storage.local    pairing secret, paused, the optional timer's end
-//   chrome.storage.session  the chat of the current conversation (chat.js)
+//   chrome.storage.local    pairing secret and its time, paused, the optional timer's end
+//   chrome.storage.session  the chat of the current conversation (chat.js);
+//                           the owner's unlocks (unlockstore.js)
 //   memory only             "don't ask again in this conversation"
 // There is no key, anywhere, that turns the yes/no question off for good.
 
 import {
   GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, resolvePinnedGroup, authorize,
   accessGranted, actDeadline, actExpired, confirmReason, skipApplies, sensitiveField,
-  isLoginUrl, auditRecord, isPanelSender, cleanChatText,
+  isLoginUrl, auditRecord, isPanelSender, cleanChatText, unlockCovers, denialReason, UNLOCK_MS,
 } from "./guard.js";
-import { deniedCategory } from "./denylist.js";
+import { urlDenial, CATEGORY_JA } from "./denylist.js";
+import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
+import { liveUnlocks, addUnlock, dropUnlock, auditKeep, auditTake } from "./unlockstore.js";
 import { pageSnapshot, pageAct } from "./page.js";
 import { BRIDGE_PORT } from "./config.js";
 import {
@@ -75,7 +78,7 @@ async function loadConfig() {
 async function startPairing() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const secret = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-  await chrome.storage.local.set({ pairSecret: secret });
+  await chrome.storage.local.set({ pairSecret: secret, pairedAt: Date.now() });
   if (ws) ws.close();
   ws = null;
   await connect(true);
@@ -96,6 +99,62 @@ async function chatSend(raw) {
   if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return { ok: false, error: "bridge not connected" };
   ws.send(JSON.stringify({ type: "chat", text }));
   await chatAppend({ kind: "out", text });
+  return { ok: true };
+}
+
+// ------------------------------------------------------------- owner unlock
+// The owner allows one tier-1 host on one tab for 30 minutes (unlock.js). The
+// request comes from the side panel page only; the host is read from the tab.
+function linkOpen() {
+  return connected && ws && ws.readyState === WebSocket.OPEN;
+}
+
+// The relay shows the current unlocks in `status`. It decides nothing with them.
+function pushUnlocks(unlocks) {
+  if (linkOpen()) ws.send(JSON.stringify({ type: "unlocks", unlocks: unlocks.map((r) => ({ host: r.host, until: r.until })) }));
+}
+
+async function ownerAudit(rec) {
+  if (linkOpen()) ws.send(JSON.stringify({ type: "audit", audit: rec }));
+  else await auditKeep(rec);
+}
+
+async function announce(event, rec, reason) {
+  const text = event === "unlock"
+    ? "操作を許可しました: " + rec.host + "（" + UNLOCK_MS / 60000 + "分）"
+    : "操作の許可を終了しました: " + rec.host + "（" + (RELOCK_JA[reason] || reason) + "）";
+  await chatAppend({ kind: "sys", text });
+  await ownerAudit(unlockAudit(event, rec, reason, Date.now()));
+}
+
+// The unlocks that hold at this moment. Ended ones are dropped, said and audited.
+async function unlocksNow(force) {
+  const r = await liveUnlocks(force);
+  for (const e of r.ended) await announce("relock", e.rec, e.reason);
+  if (r.ended.length) pushUnlocks(r.unlocks);
+  return r.unlocks;
+}
+const relock = (force) => unlocksNow(force).catch(() => {});
+
+async function unlockHost(m, sender) {
+  const t = await resolveTarget({ tabId: Number(m.tabId) });
+  const s = await chrome.storage.local.get({ pairedAt: null });
+  const d = unlockDecision({
+    sender, runtimeId: chrome.runtime.id, panelUrl: PANEL_URL, tab: t.tab, group: t.group,
+    pinnedGroupId: t.pinnedGroupId, paused: await isPaused(), pairedAt: s.pairedAt, now: Date.now(),
+  });
+  if (!d.ok) return { ok: false, error: d.reason };
+  await addUnlock(d.record);
+  await announce("unlock", d.record, "");
+  pushUnlocks(await unlocksNow());
+  scanGroup().catch(() => {});
+  return { ok: true, host: d.record.host, until: d.record.until };
+}
+
+async function relockHost(m) {
+  for (const rec of await dropUnlock(String(m.host || ""), Number(m.tabId))) await announce("relock", rec, "owner");
+  pushUnlocks(await unlocksNow());
+  scanGroup().catch(() => {});
   return { ok: true };
 }
 
@@ -122,23 +181,26 @@ async function paint() {
 // ----------------------------------------------------------- yes/no question
 // One line in the chat. No window is created, so nothing takes the keyboard or
 // the pointer away from what he is doing. Unanswered = no.
-async function skipNow() {
+async function skipNow(unlocked) {
   return skipApplies({
     skip, conversationId: await conversationId(), panelOpen: panels.size > 0, paused: await isPaused(),
+    unlocked: unlocked === true,
   });
 }
 
-async function askOperator(text, agent) {
+// noSkip: a question on a host the owner unlocked. It has no "not in this
+// conversation" button, and such an answer does not set that memory.
+async function askOperator(text, agent, noSkip) {
   const id = Date.now() * 100 + Math.floor(Math.random() * 100);
   const deadline = Date.now() + CONFIRM_MS;
-  await chatAppend({ kind: "ask", id, agent, text, deadline, answer: "" });
+  await chatAppend({ kind: "ask", id, agent, text, deadline, answer: "", noSkip: noSkip === true });
   const answer = await new Promise((resolve) => {
     const done = (v) => {
       if (!confirms.has(id)) return;
       confirms.delete(id);
       resolve(v);
     };
-    confirms.set(id, { deadline, resolve: done });
+    confirms.set(id, { deadline, resolve: done, noSkip: noSkip === true });
     paint().catch(() => {});
     setTimeout(() => done("timeout"), CONFIRM_MS);
   });
@@ -160,12 +222,14 @@ function question(cmd, agent, args, element) {
 // ----------------------------------------------------------------- dispatch
 async function check(msg, args) {
   const t = await resolveTarget(args);
+  const unlocks = await unlocksNow();
   const decision = authorize({
     cmd: msg.cmd, allowWrite: msg.allowWrite === true, paused: await isPaused(),
     expired: (await timerState()).expired, access: await hasAccess(),
     tab: t.tab, group: t.group, pinnedGroupId: t.pinnedGroupId, targetUrl: args.url,
+    unlocks, now: Date.now(),
   });
-  return { ...t, decision };
+  return { ...t, decision, unlocks };
 }
 
 const SIGN_IN = "denied: sign-in page; the operator signs in himself, agents never touch a sign-in form";
@@ -209,13 +273,19 @@ async function handle(msg, stopped) {
   }
 
   // Money and irreversible actions: one yes/no line, unless he said "not in
-  // this conversation" and that still holds at this moment.
+  // this conversation" and that still holds at this moment. On a host he
+  // unlocked, every fill and every click that is not a plain link is asked,
+  // with what is about to be sent, and that memory does not apply.
+  const unlocked = t.decision.unlocked || "";
   let confirmed = "";
-  if (confirmReason({ cmd, targetUrl: args.url, element })) {
-    if (await skipNow()) {
+  if (confirmReason({ cmd, targetUrl: args.url, element, unlocked })) {
+    if (await skipNow(!!unlocked)) {
       confirmed = "not asked this conversation";
     } else {
-      const yes = await askOperator(question(cmd, agent, args, element), agent);
+      const text = unlocked && cmd !== "open"
+        ? unlockedQuestion({ cmd, agent, host: unlocked, element, value: args.value, selector: args.selector })
+        : question(cmd, agent, args, element);
+      const yes = await askOperator(text, agent, !!unlocked);
       if (stopped()) throw new Stopped();
       if (!yes) return { ok: false, error: "denied: the operator did not say yes to this action" };
       confirmed = "asked";
@@ -224,11 +294,14 @@ async function handle(msg, stopped) {
   // Decide again on fresh data immediately before acting, asked or not.
   t = await check(msg, args);
   if (!t.decision.ok) return { ok: false, error: "denied: " + t.decision.reason };
+  if ((t.decision.unlocked || "") !== unlocked) return { ok: false, error: "denied: the page changed while the command was waiting; send the command again" };
   if (stopped()) throw new Stopped();
   if (element && confirmed === "asked") {
-    // He said yes to what the page showed then: it must still be that.
+    // He said yes to what the page showed then: it must still be that,
+    // and on an unlocked host the fields he was shown must be unchanged.
     const now = await describe();
-    const same = now && now.ok && ["label", "kind", "href", "formAction", "formMethod", "submits"].every((k) => now[k] === element[k]);
+    const same = now && now.ok && ["label", "kind", "href", "formAction", "formMethod", "submits"].every((k) => now[k] === element[k]) &&
+      (!unlocked || JSON.stringify(now.formFields) === JSON.stringify(element.formFields));
     if (!same || now.signIn) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
   }
 
@@ -238,15 +311,19 @@ async function handle(msg, stopped) {
     case "list": {
       const tabs = [];
       for (const x of await chrome.tabs.query({ groupId: t.pinnedGroupId })) {
-        const c = x.url ? deniedCategory(x.url) : "";
-        tabs.push({ tabId: x.id, url: c ? "(hard-denied: " + c + ")" : x.url || "(not readable)", title: c ? "" : x.title || "" });
+        const d = x.url ? urlDenial(x.url) : null;
+        const c = d && d.category && !unlockCovers(t.unlocks, x.id, x.url, Date.now()) ? denialReason(d) : "";
+        tabs.push({ tabId: x.id, url: c ? "(denied: " + c + ")" : x.url || "(not readable)", title: c ? "" : x.title || "" });
       }
       const timer = await timerState();
-      return { ok: true, group: GROUP_TITLE, tabs, enabled: await hasAccess(), actUntil: timer.actUntil };
+      return {
+        ok: true, group: GROUP_TITLE, tabs, enabled: await hasAccess(), actUntil: timer.actUntil,
+        unlocked: t.unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })),
+      };
     }
     case "open": {
       await chrome.tabs.update(tab.id, { url: args.url });
-      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed });
+      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked });
     }
     case "snapshot": {
       const snap = await inject(tab.id, pageSnapshot, [Number(args.maxText) || 20000, FIELD_RULES]);
@@ -264,7 +341,7 @@ async function handle(msg, stopped) {
       const r = await inject(tab.id, pageAct, [cmd, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES]);
       if (!r || !r.ok) return { ok: false, error: (r && r.error) || "page action failed" };
       await sleep(500);
-      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed });
+      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked });
     }
     case "wait": {
       if (!args.selector) return landed(await waitComplete(tab.id, timeout, stopped));
@@ -296,6 +373,7 @@ async function run(msg) {
       : { ok: false, error: String((e && e.message) || e).slice(0, 300) };
   }
   if (!result.confirmed) delete result.confirmed;
+  if (!result.unlocked) delete result.unlocked;
   // The audit record travels with the answer and is written to disk outside
   // the browser. Nothing of it is kept or shown here.
   result.audit = auditRecord(msg.cmd, msg.args, result, result && result.url, msg.agent);
@@ -338,6 +416,9 @@ async function connect(pairing) {
       connected = true;
       lastLink = "paired and connected";
       paint().catch(() => {});
+      // Unlock and relock lines written while the bridge was away, then the current state.
+      for (const rec of await auditTake()) sock.send(JSON.stringify({ type: "audit", audit: rec }));
+      pushUnlocks(await unlocksNow());
       return;
     }
     if (msg.type === "chat-reply") {
@@ -367,9 +448,13 @@ chrome.alarms.create("reconnect", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== "reconnect") return;
   connect(false);
+  relock(); // an unlock whose 30 minutes are over ends here at the latest
   scanGroup().then(() => paint()).catch(() => {});
 });
-chrome.runtime.onStartup.addListener(() => connect(false));
+chrome.runtime.onStartup.addListener(() => {
+  relock("Chrome restarted"); // session storage is already empty; this says so in the audit if not
+  connect(false);
+});
 chrome.runtime.onInstalled.addListener(() => {
   // Left over from earlier versions: the in-browser log and the timed grant.
   chrome.storage.local.remove(["log"]).catch(() => {});
@@ -382,14 +467,20 @@ chrome.storage.onChanged.addListener((changes, area) => {
       killGen++;
       skip = null;
       denyAllConfirms();
+      relock("paused");
     }
     paint().catch(() => {});
   }
+  if (area === "local" && (changes.pairSecret || changes.pairedAt)) relock("pairing changed");
 });
 chrome.tabs.onUpdated.addListener((id, info) => {
+  if (info.groupId != null) relock(); // a tab that left the group loses its unlock
   if (info.url || info.groupId != null || info.status === "complete") scanGroup().catch(() => {});
 });
-chrome.tabs.onRemoved.addListener(() => { scanGroup().catch(() => {}); });
+chrome.tabs.onRemoved.addListener(() => {
+  relock(); // a closed tab loses its unlock
+  scanGroup().catch(() => {});
+});
 
 // The side panel holds a port open while it is open. When the last one
 // closes, "don't ask again in this conversation" ends.
@@ -411,7 +502,12 @@ async function panelState() {
   const tabCount = await scanGroup().catch(() => 0);
   const timer = await timerState();
   const { chat } = await chrome.storage.session.get({ chat: [] });
+  const unlocks = await unlocksNow();
+  const inGroup = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
+  const unlockableTabs = (await isPaused()) ? [] : unlockable(inGroup, unlocks, Date.now())
+    .map((u) => ({ tabId: u.tabId, host: u.host, category: CATEGORY_JA[u.category] || u.category }));
   return {
+    unlocked: unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })), unlockable: unlockableTabs,
     connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
     paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
     skipping: await skipNow(), now: Date.now(), open: [...confirms.keys()], chat,
@@ -433,7 +529,8 @@ async function answer(m) {
   const entry = confirms.get(Number(m.id));
   if (!entry) return { ok: false, error: "no longer open" };
   // "Not in this conversation" is taken only together with a yes, from the open panel.
-  if (m.approve === true && m.skip === true && panels.size > 0) skip = { conversationId: await conversationId() };
+  // Never for a question on a host he unlocked.
+  if (m.approve === true && m.skip === true && panels.size > 0 && entry.noSkip !== true) skip = { conversationId: await conversationId() };
   entry.resolve(m.approve === true ? "yes" : "no");
   return { ok: true };
 }
@@ -451,6 +548,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "ask-always") { skip = null; reply(done()); return false; }
   if (m.type === "chat-send") return send(chatSend(m.text));
   if (m.type === "confirm-answer") return send(answer(m));
+  // The owner's unlock: this listener is its only caller (see the gate above).
+  if (m.type === "unlock-host") return send(unlockHost(m, sender));
+  if (m.type === "relock-host") return send(relockHost(m));
   return false;
 });
 connect(false);

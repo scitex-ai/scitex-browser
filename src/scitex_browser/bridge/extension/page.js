@@ -135,12 +135,39 @@ export function pageAct(action, selector, value, rules) {
     const form = el.closest("form");
     const submits = !!form && !isField && !link &&
       ((tag === "BUTTON" && type !== "button" && type !== "reset") || (tag === "INPUT" && ["submit", "image"].includes(type)));
+    // What pressing this control would send: the visible fields of its form
+    // (or, without a form, of the nearest block that holds fields). Shown to
+    // the owner in the yes/no question; a secret field's value never leaves the page.
+    const formFields = [];
+    let scope = form;
+    for (let p = el.parentElement; !scope && p; p = p.parentElement) {
+      if (p.querySelector("input, select, textarea")) scope = p;
+    }
+    if (scope && !isField && !isLink) {
+      const long = (t) => {
+        const v = String(t || "").replace(/\s+/g, " ").trim();
+        return v.length > 300 ? v.slice(0, 300) + "…（全" + v.length + "文字）" : v;
+      };
+      for (const f of scope.querySelectorAll("input, select, textarea")) {
+        const ft = (f.getAttribute("type") || "text").toLowerCase();
+        if (["submit", "button", "image", "reset", "hidden", "file"].includes(ft) || !shown(f)) continue;
+        if (ft === "radio" && !f.checked) continue;
+        const why = secretWhy(f);
+        const sel = f.tagName === "SELECT" && f.selectedOptions[0] ? f.selectedOptions[0].text : "";
+        formFields.push({
+          label: labelOf(f) || clip(f.getAttribute("aria-label")) || f.getAttribute("name") || f.id || "",
+          value: why ? "[HIDDEN]" : ft === "checkbox" ? (f.checked ? "オン" : "オフ") : f.tagName === "SELECT" ? long(sel) : long(f.value),
+          field: fieldInfo(f), secret: why,
+        });
+        if (formFields.length >= 40) break;
+      }
+    }
     return {
       ok: true, label: human, kind: isLink ? "link" : isField ? "field" : "button",
       href: isLink ? href.split("#")[0] : "", isLink, isField, submits,
       formMethod: submits ? (el.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() : "",
       formAction: submits ? (el.formAction || form.action || "") : "",
-      field: isField ? fieldInfo(el) : null, secret: isField ? secretWhy(el) : "",
+      field: isField ? fieldInfo(el) : null, secret: isField ? secretWhy(el) : "", formFields,
       signIn: signIn(),
     };
   }
