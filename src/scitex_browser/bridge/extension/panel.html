@@ -64,6 +64,15 @@
   #voice { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--line); font-size: 12px; line-height: 1; white-space: nowrap; }
   #voice.on { background: #d93025; color: #ffffff; border-color: #d93025; }
   #micSetup { display: block; font-size: 12px; padding: 2px 8px 0; color: inherit; }
+  #attachBtn { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--line); font-size: 12px; line-height: 1; white-space: nowrap; }
+  #attached { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 6px; }
+  #attached .thumb { position: relative; display: inline-block; }
+  #attached .thumb img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  #attached .thumb button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg, #fff); color: inherit; font-size: 12px; line-height: 1; padding: 0; }
+  #composer.drop { border-color: var(--accent); border-style: dashed; }
+  .msg.out { flex-direction: column; align-items: flex-end; }
+  .msg .pics { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 4px; }
+  .msg .pics img { max-width: 96px; max-height: 96px; border-radius: 8px; border: 1px solid var(--line); }
   #chatSend { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on); font-size: 15px; line-height: 1; }
   #chatMsg { font-size: 11px; color: var(--warn); min-height: 14px; padding: 2px 8px 0; }
   [hidden] { display: none !important; }
@@ -105,8 +114,11 @@
   </div>
   <div id="chat"><div id="empty">グループ「SciTeX Agents」に入れたタブを、エージェントが操作します。</div></div>
   <footer>
+    <div id="attached" hidden></div>
     <div id="composer">
       <textarea id="chatText" rows="4" maxlength="2000" placeholder="エージェントに指示する（@kkj で宛先）"></textarea>
+      <button id="attachBtn" type="button" title="画像を添付（貼り付け・ドラッグでも可）" aria-label="画像を添付">画像</button>
+      <input id="attachFile" type="file" multiple hidden>
       <button id="voice" type="button" aria-pressed="false" aria-label="音声入力">音声</button>
       <button id="chatSend" title="送信" aria-label="送信">↑</button>
     </div>

@@ -445,6 +445,29 @@ file on the browser host (`inbox.jsonl`, mode 0600). Agents read it with
 - Routing: a leading `[name]` or `@name` sends the message to that agent;
   otherwise it goes to the configured default agent.
 
+### Images in the chat
+
+The chat box takes images the way the agent chat of scitex-hub does: paste
+into the box, drop a file on it, or press 「画像」. Each image shows as a small
+preview with a × to take it out before sending; the sent line shows the
+previews. Nothing leaves the panel until he sends the message.
+
+- **What is accepted.** PNG, JPEG and WebP, told by the file's first bytes
+  (not by its name or claimed type), up to 4 MB each, 4 per message. Checked
+  in the worker (`images.js`) and again in the relay (`_files.py`).
+- **Where it goes.** Panel → worker → relay, one image per relay message
+  (4 MB is 5.4 MB as base64; the relay's message limit is 8 MiB, so no
+  chunking). The relay saves it as
+  `~/.scitex/browser/bridge/inbox-files/<milliseconds>-<n>.<png|jpg|webp>`
+  on the browser host, mode 0600 in a 0700 folder, under a name it makes
+  itself, and lists the path in the inbox record (`files`). `inbox` prints
+  `image (on the browser host): <path>`. The newest 40 files are kept.
+- **What the relay never does.** It does not open, run, convert or forward
+  the file; an agent reads it from that path itself. Only the paired
+  extension connection can send an image; an agent connection cannot.
+- **In the browser** only a small JPEG preview stays with the chat line
+  (`chrome.storage.session`, newest 20 lines), never the image.
+
 ## Audit
 
 On disk only, never in the panel, never a typed value or chat text:
@@ -476,6 +499,13 @@ Not requested: `debugger`, `<all_urls>`, `host_permissions`, `cookies`,
   non-denylisted page can try to steer an agent that reads it. The floor
   bounds the damage (no secrets, no denylisted sites, a question before money
   and irreversible actions); it does not remove the risk.
+- **Script injected into the merchant's own page.** The order question is
+  built from what the real merchant origin shows. A script running on that
+  origin (a compromised page, a malicious extension) could show one false
+  total, to him and to this extension alike. What bounds it: the exact
+  origin (no other host is read or clicked), his own eyes on the items,
+  total and address in the question, and the caps he set, which refuse
+  what exceeds them. It is not removed.
 - Rule C is a heuristic over words, addresses and form methods. A control
   whose label, address and form say nothing (an icon-only button wired with
   script) is not asked about.

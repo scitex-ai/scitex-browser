@@ -44,8 +44,9 @@ import time
 from websockets.asyncio.server import serve
 
 try:
-    from . import _pin
-except ImportError:  # run as a script on the browser host, _pin.py beside it
+    from . import _files, _pin
+except ImportError:  # run as a script on the browser host, the modules beside it
+    import _files
     import _pin
 
 MAX_SIZE = 8 * 1024 * 1024
@@ -131,12 +132,16 @@ def _append_private(path, line):
         f.write(line + "\n")
 
 
-def inbox_put(state_dir, text, seq):
-    """Store one operator message. Called only from the extension connection."""
+def inbox_put(state_dir, text, seq, files=()):
+    """Store one operator message. Called only from the extension connection.
+
+    ``files``: paths of images he attached, saved by `_files.save_image`.
+    """
+    files = [str(p) for p in files][: _files.IMAGES_MAX]
     if not isinstance(text, str):
         return None
     text = text.strip()[:CHAT_MAX]
-    if not text:
+    if not text and not files:
         return None
     to, body = route_chat(text)
     rec = {
@@ -146,6 +151,8 @@ def inbox_put(state_dir, text, seq):
         "to": to,
         "text": body,
     }
+    if files:
+        rec["files"] = files
     _append_private(state_dir / "inbox.jsonl", json.dumps(rec, ensure_ascii=False))
     return rec
 
@@ -216,6 +223,7 @@ def make_handler(
     state.setdefault("version", "")
     state.setdefault("reloads", {})
     state.setdefault("pending", {})
+    state.setdefault("images", {})
     state.setdefault("ids", itertools.count(1))
 
     async def handler(ws):
@@ -262,8 +270,34 @@ def make_handler(
                         continue
                     if not isinstance(msg, dict):
                         continue
+                    if msg.get("type") == "chat-image":
+                        # An image he attached in the panel: saved as a file, named here.
+                        saved = ""
+                        if len(state["images"]) < _files.IMAGES_MAX:
+                            saved = _files.save_image(
+                                state_dir, msg.get("data"), next(state["ids"])
+                            )
+                        if saved:
+                            state["images"][str(msg.get("id"))[:40]] = saved
+                        else:
+                            note("chat image refused (type, size or count)")
+                        continue
                     if msg.get("type") == "chat":
-                        inbox_put(state_dir, msg.get("text"), next(state["ids"]))
+                        asked = msg.get("images")
+                        files = _files.claim_files(state["images"], asked)
+                        inbox_put(
+                            state_dir, msg.get("text") or "", next(state["ids"]), files
+                        )
+                        if isinstance(asked, list) and asked:
+                            await ws.send(
+                                json.dumps(
+                                    {
+                                        "type": "chat-saved",
+                                        "saved": len(files),
+                                        "refused": max(0, len(asked) - len(files)),
+                                    }
+                                )
+                            )
                         continue
                     if msg.get("type") == "unlocks":
                         # Shown by `status`. Nothing is decided with it here.

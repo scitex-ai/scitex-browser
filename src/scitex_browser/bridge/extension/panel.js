@@ -4,6 +4,7 @@
 import { BROAD_ORIGIN, panelTitle, linkAdvice } from "./guard.js";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
 import { shortHash } from "./approvals.js";
+import { createAttachments } from "./attach.js";
 import { VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -42,7 +43,19 @@ function statusOf(st) {
 function line(m, open) {
   if (m.kind === "out") {
     const d = el("div", "msg out");
-    d.append(el("span", "", m.text));
+    if (m.text) d.append(el("span", "", m.text));
+    if (m.images) {
+      // The small previews kept with the line; an image without one is counted in words.
+      const pics = el("div", "pics");
+      for (const t of (m.thumbs || []).filter((t) => typeof t === "string" && t.startsWith("data:image/jpeg;base64,"))) {
+        const img = document.createElement("img");
+        img.src = t;
+        img.alt = "";
+        pics.append(img);
+      }
+      if (!pics.childElementCount) pics.append(el("span", "", "（画像 " + m.images + " 枚）"));
+      d.append(pics);
+    }
     return d;
   }
   if (m.kind === "in") {
@@ -294,12 +307,21 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) dictation.stop();
 });
 
+// Images: paste into the box, drop on it, or the 画像 button. Nothing is sent
+// until he sends the message.
+const attachments = createAttachments({
+  strip: $("attached"), picker: $("attachFile"), box: $("chatText"), zone: $("composer"),
+  say: (t) => { $("chatMsg").textContent = t; },
+});
+$("attachBtn").addEventListener("click", () => $("attachFile").click());
+
 async function sendChat() {
   dictation.stop();
   const text = $("chatText").value;
-  if (!text.trim()) return;
-  const r = await send({ type: "chat-send", text });
+  if (!text.trim() && !attachments.count()) return;
+  const r = await send({ type: "chat-send", text, images: await attachments.take() });
   if (r && r.ok) {
+    attachments.clear();
     $("chatText").value = "";
     fit();
     $("chatMsg").textContent = "";
