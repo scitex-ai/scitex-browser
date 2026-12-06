@@ -3,6 +3,7 @@
 // as HTML. The input box is the only source of operator -> agent messages.
 import { BROAD_ORIGIN, panelTitle, linkAdvice } from "./guard.js";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
+import { shortHash } from "./approvals.js";
 import { VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -63,18 +64,23 @@ function line(m, open) {
         d.append(b);
       }
     } else {
-      d.append(el("span", "", m.answer === "yes" ? "→ はい" : m.answer === "no" ? "→ いいえ" : "→ 時間切れ（実行していません）"));
+      const said = { yes: "→ はい", no: "→ いいえ", cancelled: "→ 取り消し（実行していません）" };
+      d.append(el("span", "", said[m.answer] || "→ 期限切れ（実行していません）"));
     }
     return d;
   }
   return el("div", "msg sys", m.text);
 }
 
-// Questions waiting for his answer, pinned at the top with the time left, so
-// one is never missed below the fold of the chat. Same answers as the chat line.
+// Everything waiting for his yes, pinned at the top in one list: who asks, on
+// which site, what, since when, and the item's own hash. Each item has its own
+// はい / いいえ. One button approves several at once, and only the items the
+// worker marked as `batchable` (never a purchase, a sign-in, a reload or
+// anything on a site he unlocked); it sends exactly the ids listed here.
+const KIND_JA = { purchase: "注文", signin: "ログイン", reload: "拡張機能の再読み込み", unlocked: "許可したサイトでの操作", plain: "操作" };
 function renderPending(st) {
-  const open = st.chat.filter((m) => m.kind === "ask" && !m.answer && st.open.includes(m.id));
-  const left = (m) => "確認待ち・残り " + Math.max(0, Math.ceil((m.deadline - st.now) / 1000)) + " 秒（答えないと実行しません）";
+  const open = st.approvals;
+  const since = (m) => "確認待ち・" + Math.max(0, Math.floor((st.now - m.created) / 60000)) + " 分前から（答えるまで実行しません）";
   const box = $("pending");
   box.hidden = !open.length;
   const key = JSON.stringify(open.map((m) => m.id));
@@ -82,16 +88,17 @@ function renderPending(st) {
     // same questions: only the clock moves, so a click never lands on a replaced button
     for (const m of open) {
       const span = box.querySelector('[data-left="' + m.id + '"]');
-      if (span) span.textContent = left(m);
+      if (span) span.textContent = since(m);
     }
     return;
   }
   pendingKey = key;
-  box.replaceChildren(...open.map((m) => {
+  const rows = open.map((m) => {
     const q = el("div", "q");
-    const clock = el("span", "left", left(m));
+    const clock = el("span", "left", since(m));
     clock.dataset.left = String(m.id);
-    q.append(clock, el("div", "t", m.text));
+    const hash = shortHash(m.hash);
+    q.append(clock, el("div", "meta", [m.agent, m.origin, KIND_JA[m.kind] || KIND_JA.unlocked, hash ? "#" + hash : ""].filter(Boolean).join(" ・ ")), el("div", "t", m.text));
     const choices = [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]];
     for (const [label, cls, approve, skip] of m.noSkip ? choices.slice(0, 2) : choices) {
       const b = el("button", cls, label);
@@ -99,7 +106,15 @@ function renderPending(st) {
       q.append(b);
     }
     return q;
-  }));
+  });
+  const ids = open.filter((m) => m.batchable).map((m) => m.id);
+  if (ids.length > 1) {
+    const all = el("button", "yes", "すべて確認して承認（" + ids.length + " 件・注文／ログイン／再読み込みは含みません）");
+    all.id = "approveAll";
+    all.addEventListener("click", () => send({ type: "confirm-batch", ids }).then(render));
+    rows.push(all);
+  }
+  box.replaceChildren(...rows);
 }
 
 // Mail and console tabs in the group: one button allows the agent on that

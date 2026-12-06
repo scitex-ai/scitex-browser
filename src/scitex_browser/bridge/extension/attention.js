@@ -1,8 +1,9 @@
 // Making a pending yes/no question impossible to miss.
 //
-// A question the owner never sees is answered "no" after 120 seconds, every
-// time, and the confirm model is then useless. So while one is open the
-// worker raises a desktop notification. Its title carries the first line of
+// A question the owner never sees is never answered, and the agent's work
+// waits. So when the queue of questions stops being empty the worker raises
+// ONE desktop notification (not one per question), and clears it when the
+// queue is empty again. Its title carries the first line of
 // the question (who asks, and which control); its body is the same fixed
 // sentence every time. What would be sent - field names and values - is shown
 // in the side panel only and never goes to the OS notification centre.
@@ -26,7 +27,7 @@
 const PREFIX = "ask-";
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-export const NOTICE_BODY = "サイドパネルで内容を確認して「はい／いいえ」を押してください（答えないと実行しません）";
+export const NOTICE_BODY = "サイドパネルで内容を確認して「はい／いいえ」を押してください（答えるまで実行しません）";
 
 // Pure. text: the question as shown in the panel (first line = what is asked).
 // Nothing after the first line reaches the notification.

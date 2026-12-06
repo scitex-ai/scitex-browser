@@ -348,6 +348,7 @@ export function auditRecord(cmd, args, result, url, agent) {
       total: Number.isInteger(o.total) ? o.total : null, currency: String(o.currency || "").slice(0, 3),
     };
   }
+  if (result && result.pending) rec.pending = Number(result.pending); // queued for the owner's yes; nothing was done yet
   if (result && result.confirmed) rec.confirmed = String(result.confirmed).slice(0, 60); // "asked" | "not asked this conversation"
   if (result && !result.ok) rec.error = String(result.error || "").slice(0, 200);
   return rec;
