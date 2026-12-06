@@ -3,6 +3,8 @@
 // as HTML. The input box is the only source of operator -> agent messages.
 import { BROAD_ORIGIN, panelTitle, linkAdvice } from "./guard.js";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
+import { shortHash, KIND_JA } from "./approvals.js";
+import { createAttachments } from "./attach.js";
 import { VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -41,7 +43,19 @@ function statusOf(st) {
 function line(m, open) {
   if (m.kind === "out") {
     const d = el("div", "msg out");
-    d.append(el("span", "", m.text));
+    if (m.text) d.append(el("span", "", m.text));
+    if (m.images) {
+      // The small previews kept with the line; an image without one is counted in words.
+      const pics = el("div", "pics");
+      for (const t of (m.thumbs || []).filter((t) => typeof t === "string" && t.startsWith("data:image/jpeg;base64,"))) {
+        const img = document.createElement("img");
+        img.src = t;
+        img.alt = "";
+        pics.append(img);
+      }
+      if (!pics.childElementCount) pics.append(el("span", "", "（画像 " + m.images + " 枚）"));
+      d.append(pics);
+    }
     return d;
   }
   if (m.kind === "in") {
@@ -54,27 +68,29 @@ function line(m, open) {
     d.dataset.ask = String(m.id);
     d.append(el("div", "", m.text));
     if (!m.answer && open.includes(m.id)) {
-      // A question on a site he unlocked is asked every time: no third button.
-      const choices = [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]];
-      for (const [label, cls, approve, skip] of m.noSkip ? choices.slice(0, 2) : choices) {
+      // Two answers, for this item only. Nothing here says "do not ask".
+      for (const [label, cls, approve] of [["はい", "yes", true], ["いいえ", "", false]]) {
         const b = el("button", cls, label);
-        b.dataset.answer = skip ? "skip" : approve ? "yes" : "no";
-        b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve, skip }).then(render));
+        b.dataset.answer = approve ? "yes" : "no";
+        b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve }).then(render));
         d.append(b);
       }
     } else {
-      d.append(el("span", "", m.answer === "yes" ? "→ はい" : m.answer === "no" ? "→ いいえ" : "→ 時間切れ（実行していません）"));
+      const said = { yes: "→ はい", no: "→ いいえ", cancelled: "→ 取り消し（実行していません）" };
+      d.append(el("span", "", said[m.answer] || "→ 期限切れ（実行していません）"));
     }
     return d;
   }
   return el("div", "msg sys", m.text);
 }
 
-// Questions waiting for his answer, pinned at the top with the time left, so
-// one is never missed below the fold of the chat. Same answers as the chat line.
+// Everything waiting for his yes, pinned at the top in one list: who asks, on
+// which site, what, since when, and the item's own hash. Each item has its own
+// はい / いいえ, and that is the only way to answer: there is no button that
+// answers several, and none that stops the asking.
 function renderPending(st) {
-  const open = st.chat.filter((m) => m.kind === "ask" && !m.answer && st.open.includes(m.id));
-  const left = (m) => "確認待ち・残り " + Math.max(0, Math.ceil((m.deadline - st.now) / 1000)) + " 秒（答えないと実行しません）";
+  const open = st.approvals;
+  const since = (m) => "確認待ち・" + Math.max(0, Math.floor((st.now - m.created) / 60000)) + " 分前から（答えるまで実行しません）";
   const box = $("pending");
   box.hidden = !open.length;
   const key = JSON.stringify(open.map((m) => m.id));
@@ -82,24 +98,25 @@ function renderPending(st) {
     // same questions: only the clock moves, so a click never lands on a replaced button
     for (const m of open) {
       const span = box.querySelector('[data-left="' + m.id + '"]');
-      if (span) span.textContent = left(m);
+      if (span) span.textContent = since(m);
     }
     return;
   }
   pendingKey = key;
-  box.replaceChildren(...open.map((m) => {
+  const rows = open.map((m) => {
     const q = el("div", "q");
-    const clock = el("span", "left", left(m));
+    const clock = el("span", "left", since(m));
     clock.dataset.left = String(m.id);
-    q.append(clock, el("div", "t", m.text));
-    const choices = [["はい", "yes", true, false], ["いいえ", "", false, false], ["この会話中は聞かない", "", true, true]];
-    for (const [label, cls, approve, skip] of m.noSkip ? choices.slice(0, 2) : choices) {
+    const hash = shortHash(m.hash);
+    q.append(clock, el("div", "meta", [m.agent, m.origin, KIND_JA[m.kind] || KIND_JA.unlocked, hash ? "#" + hash : ""].filter(Boolean).join(" ・ ")), el("div", "t", m.text));
+    for (const [label, cls, approve] of [["はい", "yes", true], ["いいえ", "", false]]) {
       const b = el("button", cls, label);
-      b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve, skip }).then(render));
+      b.addEventListener("click", () => send({ type: "confirm-answer", id: m.id, approve }).then(render));
       q.append(b);
     }
     return q;
-  }));
+  });
+  box.replaceChildren(...rows);
 }
 
 // Mail and console tabs in the group: one button allows the agent on that
@@ -136,6 +153,25 @@ function renderUnlock(st) {
   $("unlock").hidden = !rows.length;
 }
 
+// Spending caps for purchases: set here, by him, and nowhere else.
+const yen = (n) => "￥" + Number(n).toLocaleString("ja-JP");
+function renderCaps(st) {
+  const p = st.purchase || {};
+  $("capInfo").textContent = p.caps
+    ? "現在: 1回 " + yen(p.caps.perOrder) + " ／ 24時間 " + yen(p.caps.perWindow) + (p.spent == null ? "" : "（使用済み " + yen(p.spent) + "）")
+    : "未設定（購入はできません）";
+}
+const capsDone = (r) => {
+  if (r && r.ok) return render();
+  $("capInfo").textContent = "設定できませんでした（1円以上の整数、1回 ≦ 24時間）";
+  return null;
+};
+$("capsOpen").addEventListener("click", () => { $("caps").hidden = !$("caps").hidden; });
+$("capSave").addEventListener("click", () => {
+  send({ type: "purchase-caps", perOrder: Number($("capOrder").value), perWindow: Number($("capWindow").value) }).then(capsDone);
+});
+$("capClear").addEventListener("click", () => send({ type: "purchase-caps", clear: true }).then(capsDone));
+
 async function render() {
   const st = await send({ type: "state" });
   if (!st) {
@@ -156,9 +192,9 @@ async function render() {
     ? "最初に1回だけ押してください（Chrome の確認が出ます）。"
     : needPair ? linkAdvice(st.link, st.configured) : "";
   $("timerOff").textContent = (st.actUntil ? "" : "✓ ") + "タイマーなし（グループ内は常に）";
-  $("askSep").hidden = $("askAlways").hidden = !st.skipping;
   renderUnlock(st);
   renderPending(st);
+  renderCaps(st);
 
   // The list is rebuilt only when it changes, so a click never lands on a
   // button that has just been replaced.
@@ -199,7 +235,6 @@ $("more").addEventListener("click", (e) => {
 });
 document.addEventListener("click", () => { $("menu").hidden = true; });
 $("newChat").addEventListener("click", () => send({ type: "new-conversation" }).then(render));
-$("askAlways").addEventListener("click", () => send({ type: "ask-always" }).then(render));
 for (const b of document.querySelectorAll("[data-timer]")) {
   b.addEventListener("click", () => send({ type: "timer", choice: b.dataset.timer }).then(render));
 }
@@ -259,12 +294,21 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) dictation.stop();
 });
 
+// Images: paste into the box, drop on it, or the 画像 button. Nothing is sent
+// until he sends the message.
+const attachments = createAttachments({
+  strip: $("attached"), picker: $("attachFile"), box: $("chatText"), zone: $("composer"),
+  say: (t) => { $("chatMsg").textContent = t; },
+});
+$("attachBtn").addEventListener("click", () => $("attachFile").click());
+
 async function sendChat() {
   dictation.stop();
   const text = $("chatText").value;
-  if (!text.trim()) return;
-  const r = await send({ type: "chat-send", text });
+  if (!text.trim() && !attachments.count()) return;
+  const r = await send({ type: "chat-send", text, images: await attachments.take() });
   if (r && r.ok) {
+    attachments.clear();
     $("chatText").value = "";
     fit();
     $("chatMsg").textContent = "";

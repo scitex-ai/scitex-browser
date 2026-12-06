@@ -4,6 +4,7 @@
 
 import { resolvePinnedGroup, isLoginUrl, siteHost, signedOutLine, unlockCovers, PANEL_GESTURE_TIERS } from "./guard.js";
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
+import { keepThumbs } from "./images.js";
 
 const CHAT_KEEP = 200;
 
@@ -26,7 +27,7 @@ export function chatAppend(entry) {
   return serial(async () => {
     const { chat } = await chrome.storage.session.get({ chat: [] });
     chat.push({ ts: Date.now(), ...entry });
-    await chrome.storage.session.set({ chat: chat.slice(-CHAT_KEEP) });
+    await chrome.storage.session.set({ chat: keepThumbs(chat.slice(-CHAT_KEEP)) });
   });
 }
 

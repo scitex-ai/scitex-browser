@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import {
   GROUP_TITLE, READ_COMMANDS, WRITE_COMMANDS, BROAD_ORIGIN, FIELD_RULES, ACT_CHOICES,
   accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, actDeadline, actExpired,
-  isLoginUrl, siteHost, signedOutLine, isMoneyUrl, confirmReason, skipApplies, sensitiveField, authorize,
+  isLoginUrl, siteHost, signedOutLine, isMoneyUrl, confirmReason, sensitiveField, authorize,
   isPanelSender, cleanChatText, CHAT_MAX, auditRecord, panelTitle, LINK, linkAdvice,
   UNLOCK_MS, PANEL_GESTURE_TIERS, OWNER_HINT, denialReason, unlockCovers,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
@@ -17,16 +17,16 @@ import {
 
 const PIN = 7;
 const agentGroup = { id: PIN, title: GROUP_TITLE };
-const agentTab = { id: 100, groupId: PIN, url: "https://navi.onamae.com/top" };
+const agentTab = { id: 100, groupId: PIN, url: "https://www.example.com/top" };
 const base = { allowWrite: false, paused: false, expired: false, access: true, pinnedGroupId: PIN };
 const inGroup = { ...base, tab: agentTab, group: agentGroup };
 const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
-const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://navi.onamae.com/domain", ...extra });
+const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://www.example.com/domain", ...extra });
 
 // ================================================================= the group
 test("pin: exactly one group with the exact title", () => {
@@ -85,7 +85,7 @@ test("scope cannot be confirmed without a pin, a group or a well-formed tab", ()
 });
 
 test("LEAVE ends access: every tab command is refused the moment the tab is outside the group", () => {
-  const outside = { id: 200, groupId: -1, url: "https://navi.onamae.com/top", active: true, highlighted: true };
+  const outside = { id: 200, groupId: -1, url: "https://www.example.com/top", active: true, highlighted: true };
   for (const cmd of TAB_COMMANDS) {
     assert.equal(run(cmd, { tab: outside, group: null }).ok, false, cmd);
     assert.equal(run(cmd, { tab: { ...agentTab, groupId: 9 }, group: { id: 9, title: "Work" } }).ok, false, cmd);
@@ -95,7 +95,7 @@ test("LEAVE ends access: every tab command is refused the moment the tab is outs
 });
 
 test("membership claimed by the agent is ignored: authorize has no such input", () => {
-  const outside = { id: 200, groupId: -1, url: "https://navi.onamae.com/top" };
+  const outside = { id: 200, groupId: -1, url: "https://www.example.com/top" };
   const d = authorize({ ...base, cmd: "snapshot", tab: outside, group: null, inGroup: true, groupId: PIN, groupTitle: GROUP_TITLE });
   assert.equal(d.ok, false);
 });
@@ -119,7 +119,8 @@ test("the handler re-checks on fresh browser data immediately before it acts", a
   assert.equal([...handle.matchAll(/await check\(msg, args\)/g)].length, 2);
   assert.equal([...handle.matchAll(/if \(!t\.decision\.ok\) return/g)].length, 2);
   // the second check sits after the question and before the first action
-  assert.ok(handle.lastIndexOf("await check(msg, args)") > handle.indexOf("askOperator("));
+  assert.ok(handle.lastIndexOf("await check(msg, args)") > handle.lastIndexOf("await queued("));
+  assert.equal(handle.includes("askOperator"), false);
   assert.ok(handle.lastIndexOf("await check(msg, args)") < handle.indexOf("switch (cmd)"));
   // there is one decision function and one place that calls it
   assert.equal([...bg.matchAll(/authorize\(/g)].length, 1);
@@ -175,11 +176,11 @@ test("PAUSE ends access: everything is refused; an unknown pause state counts as
   }
 });
 
-test("PAUSE stops in-flight actions, answers open questions with no and ends 'not this conversation'", async () => {
+test("PAUSE stops in-flight actions and cancels everything waiting for his yes", async () => {
   const bg = await code("background.js");
   const m = /if \(changes\.paused\.newValue !== false\) \{([\s\S]*?)\}/.exec(bg);
   assert.ok(m);
-  for (const part of ["killGen++;", "skip = null;", "denyAllConfirms();"]) assert.ok(m[1].includes(part), part);
+  for (const part of ["killGen++;", "reloadArmed = null;", "denyAllConfirms();"]) assert.ok(m[1].includes(part), part);
   assert.match(bg, /if \(stopped\(\) && result\.ok\) result = \{ ok: false/);
 });
 
@@ -260,7 +261,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.5");
+  assert.equal(m.version, "0.4.8");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -288,6 +289,8 @@ const DENIED = {
     "https://passwords.google.com/", "https://vault.example.com/"],
   webmail: ["https://mail.google.com/mail/u/0/", "https://outlook.office.com/mail/", "https://outlook.live.com/",
     "https://webmail.onamae.ne.jp/", "https://mail.example.co.jp/", "https://webmail3.example.com/", "https://app.fastmail.com/"],
+  "domain management": ["https://navi.onamae.com/top", "https://navi.onamae.com/domain/setting/renew/list"],
+  merchant: ["https://www.amazon.co.jp/", "https://www.amazon.co.jp/gp/buy/spc/handlers/display.html", "https://amazon.co.jp/"],
   "mail/account console": ["https://cp.onamae.ne.jp/", "https://cp.onamae.ne.jp/mail/spam/whitelist?x=1", "https://onamae.ne.jp/"],
   "cloud or developer console": ["https://console.aws.amazon.com/", "https://us-east-1.console.aws.amazon.com/",
     "https://console.cloud.google.com/", "https://portal.azure.com/", "https://github.com/settings/tokens",
@@ -295,7 +298,7 @@ const DENIED = {
   "sign-in provider": ["https://accounts.google.com/", "https://login.microsoftonline.com/", "https://appleid.apple.com/",
     "https://signin.aws.amazon.com/", "https://signin.example.com/"],
 };
-const TIER1 = ["webmail", "mail/account console", "cloud or developer console"];
+const TIER1 = ["webmail", "mail/account console", "domain management", "cloud or developer console", "merchant"];
 const TIER2 = ["banking", "payments", "password manager", "sign-in provider"];
 const tierOf = (category) => (TIER1.includes(category) ? 1 : 2);
 
@@ -310,8 +313,8 @@ for (const [category, urls] of Object.entries(DENIED)) {
 }
 
 test("denylist: ordinary sites are not denied; unparseable input is", () => {
-  for (const u of ["https://navi.onamae.com/domain", "https://www.onamae.com/", "https://example.com/",
-    "https://www.kkj.go.jp/", "https://www.amazon.co.jp/", "https://www.google.com/search?q=x"]) {
+  for (const u of ["https://www.example.com/domain", "https://www.onamae.com/", "https://example.com/",
+    "https://www.kkj.go.jp/", "https://www.amazon.com/", "https://www.google.com/search?q=x"]) {
     assert.equal(deniedCategory(u), "", u);
   }
   for (const u of ["not a url", "", undefined, "https://localhost/", "https:///x"]) {
@@ -350,7 +353,7 @@ test("FLOOR A: nothing the operator can set reaches the tier-2 decision, and onl
   // denylist.js reads no storage, no permission and no message
   const deny = await code("denylist.js");
   assert.equal(/chrome\.|storage|import /.test(deny), false);
-  assert.equal(Object.keys(DENY_SUFFIXES).length, 7);
+  assert.equal(Object.keys(DENY_SUFFIXES).length, 9);
   // in the worker, the question for money actions comes after the first authorize()
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
@@ -546,18 +549,47 @@ test("RULING 1: ordinary reading, navigation, menu clicks and typing are NOT ask
   for (const cmd of ["list", "snapshot", "wait", "fill"]) assert.equal(confirmReason({ cmd, element: btn("購入") }), "", cmd);
 });
 
-test("RULING 4: 'not in this conversation' holds only for that conversation, panel open, not paused", () => {
-  const on = { skip: { conversationId: 4 }, conversationId: 4, panelOpen: true, paused: false, unlocked: false };
-  assert.equal(skipApplies(on), true);
-  assert.equal(skipApplies({ ...on, conversationId: 5 }), false); // new conversation
-  assert.equal(skipApplies({ ...on, panelOpen: false }), false); // panel closed
-  assert.equal(skipApplies({ ...on, paused: true }), false); // paused
-  for (const skip of [null, undefined, true, "always", 1, {}, { conversationId: "4" }, { conversationId: null }, { always: true }]) {
-    assert.equal(skipApplies({ ...on, skip }), false, JSON.stringify(skip));
+test("RULING 4: the button that goes on from a dialog is asked; a plain way out of it is not", async () => {
+  const inDialog = (label, extra = {}) => ({ label, kind: "button", isLink: false, submits: false, inDialog: true, ...extra });
+  // whatever it is called - also a label that says nothing
+  for (const label of ["確認", "OK", "はい", "次へ", "つづける", "実行する", "変更", "Continue", "Next", "", "→", "名義を変更"]) {
+    assert.notEqual(confirmReason({ cmd: "click", element: inDialog(label), unlocked: "" }), "", label);
   }
-  for (const k of ["panelOpen", "paused", "conversationId", "unlocked"]) {
-    assert.equal(skipApplies({ ...on, [k]: undefined }), false, k + " unknown");
+  assert.equal(confirmReason({ cmd: "click", element: inDialog("次へ") }), "button in a dialog");
+  // exactly a way out: not asked
+  for (const label of ["閉じる", "戻る", "いいえ", "やめる", "×", "close", "Close", "Back", "No", " 閉じる ", "dismiss"]) {
+    assert.equal(confirmReason({ cmd: "click", element: inDialog(label), unlocked: "" }), "", label);
   }
+  // a label that only contains such a word is not a way out
+  for (const label of ["閉じて確定", "戻らず進む", "No, delete it", "close account", "いいえ、解約します"]) {
+    assert.notEqual(confirmReason({ cmd: "click", element: inDialog(label) }), "", label);
+  }
+  // cancel / キャンセル stay asked, in a dialog and outside: they can be the cancelling of an order or a contract
+  for (const label of ["キャンセル", "cancel", "Cancel"]) {
+    assert.notEqual(confirmReason({ cmd: "click", element: inDialog(label) }), "", label);
+    assert.notEqual(confirmReason({ cmd: "click", element: { ...inDialog(label), inDialog: false } }), "", label);
+  }
+  // the same quiet label outside a dialog is not asked: the dialog is the signal
+  assert.equal(confirmReason({ cmd: "click", element: { ...inDialog("次へ"), inDialog: false } }), "");
+  for (const odd of [undefined, null, "true", 1]) assert.equal(confirmReason({ cmd: "click", element: { ...inDialog("次へ"), inDialog: odd } }), "", String(odd));
+  // a plain link in a dialog is a navigation, asked by its address as everywhere
+  assert.equal(confirmReason({ cmd: "click", element: { label: "詳しく見る", isLink: true, href: "https://www.example.com/help", inDialog: true } }), "");
+  // the page reports it: an ARIA dialog, aria-modal, or an open <dialog>
+  const page = await code("page.js");
+  assert.match(page, /const inDialog = !!el\.closest\('\[role="dialog"\], \[role="alertdialog"\], \[aria-modal="true"\], dialog\[open\]'\);/);
+  assert.match(page, /signIn: onSignIn, inDialog,/);
+});
+
+test("RULING 4: 確認 / confirm / submit is asked on a real button, not on a plain link", () => {
+  const btn = (label, extra = {}) => ({ label, kind: "button", isLink: false, submits: false, ...extra });
+  for (const label of ["確認", "確認する", "内容を確認する", "confirm", "Confirm", "submit", "Submit"]) {
+    assert.notEqual(confirmReason({ cmd: "click", element: btn(label), unlocked: "" }), "", label);
+    assert.notEqual(confirmReason({ cmd: "click", element: btn(label, { control: "input:submit", submits: true, formMethod: "get" }) }), "", label);
+    // a plain https link with that text only navigates
+    assert.equal(confirmReason({ cmd: "click", element: { label, isLink: true, href: "https://www.example.com/next" } }), "", label);
+  }
+  // a link wired with script is not a plain link (page.js: isLink is false for it), so it is asked
+  assert.notEqual(confirmReason({ cmd: "click", element: { label: "確認", isLink: false, href: "" } }), "");
 });
 
 test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
@@ -572,38 +604,75 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     // every write to storage is one of the literal forms counted above
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
-  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused"]);
-  assert.deepEqual([...kept.session].sort(), ["auditPending", "chat", "conversationId", "noticed", "unlocks"]);
+  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger"]);
+  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "chat", "conversationId", "noticed", "unlocks"]);
 });
 
-test("RULING 4: there is NO lasting 'never ask' - the flag lives in memory and is set in one place", async () => {
+test("RULING 4: there is NO 'do not ask' of any kind - no memory, no flag, no control, no message", async () => {
+  // 2026-12-06: a per-conversation "do not ask" let a scripted final confirm of a change of
+  // holder through unasked. It is removed; nothing may bring it back under another name.
+  for (const name of [...JS, "panel.html"]) {
+    const text = name.endsWith(".html") ? await src(name) : await code(name);
+    for (const bad of ["skipApplies", "skipNow", "noSkip", "skipping", "ask-always", "askAlways", "not asked", "この会話中", "聞かない", "確認しない", "confirm-batch", "approveAll"]) {
+      assert.equal(text.includes(bad), false, name + ": " + bad);
+    }
+  }
+  for (const name of ["background.js", "guard.js", "panel.js", "approvals.js", "approvalstore.js", "chat.js", "target.js"]) {
+    assert.equal(/\bskip\b/.test(await code(name)), false, name);
+  }
+  for (const name of ["_server.py", "_cli.py"]) assert.equal((await pkg(name)).includes("not asked"), false, name);
+  // the only value `confirmed` ever takes is "asked", and only directly after the queue let the command through
   const bg = await code("background.js");
-  const sets = [...bg.matchAll(/\bskip = ([^;]+);/g)].map((m) => m[1]);
-  assert.deepEqual(sets.sort(), ["null", "null", "null", "null", "null", "{ conversationId: await conversationId() }"].sort());
-  // set only with a yes, from the open panel, inside the panel-only answer handler
-  assert.match(bg, /if \(m\.approve === true && m\.skip === true && panels\.size > 0 && entry\.noSkip !== true\) skip = \{ conversationId: await conversationId\(\) \};/);
-  // cleared on: pause, new conversation, panel closed, and "ask every time" in the menu
-  assert.match(bg, /async function newConversation\(\) \{\s*skip = null;/);
-  assert.match(bg, /panels\.delete\(port\);\s*if \(panels\.size === 0\) skip = null;/);
-  assert.match(bg, /if \(m\.type === "ask-always"\) \{ skip = null;/);
-  // it is consulted through skipApplies() at the moment of the action, nowhere else
-  assert.equal([...bg.matchAll(/skipApplies\(/g)].length, 1);
-  assert.equal(/\bskip\b/.test(await code("chat.js")) || /\bskip\b/.test(await code("target.js")), false);
-  // a restart of the worker or of Chrome starts with it off
-  assert.match(bg, /^let skip = null;/m);
+  const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
+  assert.deepEqual([...bg.matchAll(/\bconfirmed = ([^;]+);/g)].map((m) => m[1]), ['""', '"asked"', '"asked"', '"asked"']);
+  assert.equal([...handle.matchAll(/if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*confirmed = "asked";/g)].length, 3);
+  assert.deepEqual([...bg.matchAll(/confirmed: ([^,} ]+)/g)].map((m) => m[1]), ['"asked"']); // the reload's reply
+});
+
+test("RULING 4: no path leads to a money or irreversible click that he was not asked about", async () => {
+  // 1. the words the reviewer named, and the label of the button that slipped through, all ask
+  const btn = (label) => ({ label, kind: "button", isLink: false, submits: false });
+  for (const label of ["確定", "名義変更", "解約", "削除", "移管", "購入", "支払", "送金", "確認", "名義変更を確定する", "確認する", "入力内容を確認", "支払いへ進む"]) {
+    assert.notEqual(confirmReason({ cmd: "click", element: btn(label), unlocked: "" }), "", label);
+  }
+  for (const word of ["確定", "名義変更", "解約", "削除", "移管", "購入", "支払", "送金"]) {
+    // as a plain link too, by its text or by its address
+    assert.notEqual(confirmReason({ cmd: "click", element: { label: word, isLink: true, href: "https://www.example.com/next" } }), "", word);
+    assert.notEqual(confirmReason({ cmd: "open", targetUrl: "https://www.example.com/" + encodeURIComponent(word) }), "", word);
+  }
+  // a POST submit with a label that says nothing, an unknown element, a money address
+  assert.notEqual(confirmReason({ cmd: "click", element: { label: "次へ", submits: true, formMethod: "POST" } }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: null }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: { label: "x", submits: true, formMethod: "get", formAction: "https://www.example.com/transfer/commit" } }), "");
+  // 2. when confirmReason says so, the ONLY continuation is the queue: no branch around it
+  const bg = await code("background.js");
+  const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
+  const from = handle.indexOf("} else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked })) {");
+  const block = handle.slice(from, handle.indexOf("if (approved && confirmed !== \"asked\")"));
+  assert.ok(from > 0 && block.length > 300);
+  assert.equal(/\belse\b/.test(block.slice(10)), false);
+  assert.equal([...block.matchAll(/\bif \(/g)].length, 3); // confirmReason, `if (wait) return wait`, `if (stopped())`
+  assert.match(block, /const wait = await queued\(msg, approved, t\.tab, text, unlocked \? "unlocked" : "plain", \[[\s\S]*?\]\);\s*if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*confirmed = "asked";\s*\}\s*\}?\s*$/);
+  // 3. the queue lets a command through in one case only: his yes to this very question
+  const queued = bg.slice(bg.indexOf("async function queued("), bg.indexOf("async function settled("));
+  assert.deepEqual([...queued.matchAll(/\breturn ([^;]{0,60})/g)].map((m) => m[1].slice(0, 40)),
+    ["sameRequest(approved, kind, print) ? nul", "{ ok: true, pending: id, kind: item.kind"]);
+  // 4. and the page action is after that point, in the same function, with no other way in
+  assert.ok(handle.indexOf("inject(tab.id, pageAct, [press || buy ? \"press\" : cmd,") > from);
+  assert.equal([...bg.matchAll(/pageAct, \[press \|\| buy \? "press" : cmd,/g)].length, 1);
 });
 
 test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, the CLI or the config", async () => {
   const panel = await code("panel.js");
   const types = [...panel.matchAll(/type: "([a-z-]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual([...new Set(types)], ["ask-always", "chat-send", "confirm-answer", "new-conversation", "pair", "pause", "relock-host", "state", "timer", "unlock-host"]);
+  assert.deepEqual([...new Set(types)], ["chat-send", "confirm-answer", "new-conversation", "pair", "pause", "purchase-caps", "relock-host", "state", "timer", "unlock-host"]);
   const html = await src("panel.html");
   for (const bad of ["今後", "二度と", "常に許可", "ずっと", "never", "always allow"]) {
     assert.equal(html.includes(bad) || panel.includes(bad), false, bad);
   }
   for (const name of ["_server.py", "_cli.py"]) {
     const text = await pkg(name);
-    for (const bad of ["confirm-answer", "ask-always", "new-conversation", "no-confirm", "--yes", "auto_confirm", "skip_confirm", "never_ask", "\"skip\"", "unlock-host", "relock-host", "noSkip"]) {
+    for (const bad of ["confirm-answer", "confirm-batch", "ask-always", "not asked", "new-conversation", "no-confirm", "--yes", "auto_confirm", "skip_confirm", "never_ask", "\"skip\"", "unlock-host", "relock-host", "noSkip"]) {
       assert.equal(text.includes(bad), false, name + ": " + bad);
     }
   }
@@ -614,11 +683,14 @@ test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, t
   assert.equal(/msg\.(skip|confirmed|approve)/.test(bg), false);
 });
 
-test("RULING 4: unanswered means no, and yes is void if the page changed meanwhile", async () => {
+test("RULING 4: unanswered is never a yes, and yes is void if anything he was shown changed meanwhile", async () => {
   const bg = await code("background.js");
-  assert.match(bg, /const CONFIRM_MS = 120000;/);
-  assert.match(bg, /setTimeout\(\(\) => done\("timeout"\), CONFIRM_MS\)/);
-  assert.match(bg, /return answer === "yes";/);
+  // no clock answers: a question waits in the queue and ends as "not done", never as a yes
+  assert.equal(/CONFIRM_MS|askOperator|done\("timeout"\)/.test(bg), false);
+  // after his yes the command runs again from the top and must arrive at the same question, in the same tab
+  assert.match(bg, /if \(approved\) return sameRequest\(approved, kind, print\) \? null : \{ \.\.\.CHANGED \};/);
+  assert.match(bg, /if \(approved && t\.tab\.id !== approved\.tabId\) return \{ \.\.\.CHANGED \};/);
+  assert.match(bg, /if \(approved && confirmed !== "asked"\) return \{ \.\.\.CHANGED \};/);
   assert.match(bg, /if \(!same \|\| !still\) return \{ ok: false, error: "denied: the page changed/);
 });
 
@@ -650,7 +722,7 @@ test("panel: operator controls are accepted only from the extension's own panel 
 test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no grant buttons", async () => {
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(ids, ["askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
+  assert.deepEqual(ids, ["attachBtn", "attachFile", "attached", "capClear", "capInfo", "capOrder", "capSave", "capWindow", "caps", "capsOpen", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
     "menu", "micSetup", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "title", "toggle", "unlock", "voice"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
@@ -671,11 +743,11 @@ test("panel: nothing is ever inserted as HTML, and no page content reaches the c
   }
   // the only source of an operator message is the panel's own input box
   assert.equal([...panel.matchAll(/type: "chat-send"/g)].length, 1);
-  assert.match(panel, /const text = \$\("chatText"\)\.value;[\s\S]{0,80}send\(\{ type: "chat-send", text \}\)/);
+  assert.match(panel, /const text = \$\("chatText"\)\.value;[\s\S]{0,80}send\(\{ type: "chat-send", text, images: await attachments\.take\(\) \}\)/);
   const bg = await code("background.js");
   assert.equal([...bg.matchAll(/type: "chat"/g)].length, 1); // one place sends operator text to the bridge
   const chatSend = bg.slice(bg.indexOf("async function chatSend("), bg.indexOf("async function paint("));
-  assert.match(chatSend, /ws\.send\(JSON\.stringify\(\{ type: "chat", text \}\)\)/);
+  assert.match(chatSend, /const line = \{ type: "chat", text \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
   assert.equal(/inject\(|pageSnapshot|pageAct|tab\.title|\.url/.test(chatSend), false);
   const html = await src("panel.html");
   assert.equal(/<script(?![^>]*src="panel\.js")/.test(html), false); // no inline script
@@ -700,7 +772,7 @@ test("audit record never carries a typed value or a query string, and says how a
   const open = auditRecord("open", { url: "https://navi.onamae.com/renew?id=5" }, { ok: true, confirmed: "asked" }, "https://navi.onamae.com/renew");
   assert.equal(open.target, "https://navi.onamae.com/renew");
   assert.equal(open.confirmed, "asked");
-  assert.equal(auditRecord("click", { selector: "text=解約" }, { ok: true, confirmed: "not asked this conversation" }, "").confirmed, "not asked this conversation");
+  assert.equal(auditRecord("click", { selector: "text=解約" }, { ok: true, pending: 5 }, "").confirmed, undefined); // queued: not confirmed yet
   assert.equal(auditRecord("snapshot", {}, { ok: true }, "https://example.com/").confirmed, undefined);
   assert.equal(auditRecord("click", {}, { ok: false, error: "denied: x" }, "").error, "denied: x");
 });

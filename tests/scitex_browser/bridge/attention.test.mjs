@@ -30,7 +30,7 @@ function fakeChrome() {
 test("notice: the title says what is being asked; the body is one fixed sentence, never the fields", () => {
   const n = attentionNotice("kkj: ボタン「確定」を押してよいですか？");
   assert.equal(n.title, "エージェントが確認を待っています: kkj: ボタン「確定」を押してよいですか？");
-  assert.equal(n.message, "サイドパネルで内容を確認して「はい／いいえ」を押してください（答えないと実行しません）");
+  assert.equal(n.message, "サイドパネルで内容を確認して「はい／いいえ」を押してください（答えるまで実行しません）");
   assert.equal(NOTICE_BODY, n.message);
   // an unlocked-host question: the first line in the title; the fields stay in the panel
   const q = unlockedQuestion({ cmd: "click", agent: "kkj", host: "cp.onamae.ne.jp", element: { label: "保存", formFields: [
@@ -178,15 +178,16 @@ test("SAFETY: the notification cannot answer; the answer still comes from the pa
   }
   // the one place a question is answered is unchanged: the panel-only listener
   const bg = await code("background.js");
-  assert.equal([...bg.matchAll(/entry\.resolve\(m\.approve === true \? "yes" : "no"\)/g)].length, 1);
+  assert.equal([...bg.matchAll(/claimApproval\(id\)/g)].length, 1);
   assert.equal([...bg.matchAll(/answer\(m\)/g)].length, 2); // definition and the panel-gated call
   const listener = bg.slice(bg.indexOf("chrome.runtime.onMessage.addListener("));
   assert.ok(listener.indexOf("isPanelSender(sender, chrome.runtime.id, PANEL_URL)") < listener.indexOf('if (m.type === "confirm-answer")'));
-  // raised when the question opens, removed when it is answered or times out; a visible badge
-  const ask = bg.slice(bg.indexOf("async function askOperator("), bg.indexOf("function denyAllConfirms("));
-  assert.match(ask, /paint\(\)\.catch\(\(\) => \{\}\);\s*raise\(id, text\);/);
-  assert.match(ask, /lower\(id\);\s*await chatPatch\(id, \{ answer \}\);/);
-  assert.match(bg, /if \(asking\) \{ text = "確認"; badge = "#D93025"; \}/);
+  // ONE notice for the whole queue: raised when it stops being empty, removed when it is empty again; the badge counts
+  const ask = bg.slice(bg.indexOf("async function queued("), bg.indexOf("async function settled("));
+  assert.match(ask, /if \(before === 0\) raise\(QUEUE_NOTICE, text\);/);
+  assert.equal([...bg.matchAll(/\braise\(/g)].length, 1);
+  assert.match(bg, /if \(\(await pendingCount\(\)\) === 0\) lower\(QUEUE_NOTICE\);/);
+  assert.match(bg, /if \(asking\) \{ text = String\(Math\.min\(waiting, 99\)\); badge = "#D93025"; \}/);
   const m = JSON.parse(await src("manifest.json"));
   assert.ok(m.permissions.includes("notifications"));
 });
@@ -198,11 +199,12 @@ test("panel: a pending question is pinned at the top with the time left and the 
   assert.match(html, /#pending \{[^}]*border-bottom: 2px solid #d93025/);
   const panel = await code("panel.js");
   const fn = panel.slice(panel.indexOf("function renderPending("), panel.indexOf("function renderUnlock("));
-  assert.match(fn, /st\.chat\.filter\(\(m\) => m\.kind === "ask" && !m\.answer && st\.open\.includes\(m\.id\)\)/);
-  assert.ok(fn.includes('"確認待ち・残り " + Math.max(0, Math.ceil((m.deadline - st.now) / 1000)) + " 秒（答えないと実行しません）"'));
+  assert.match(fn, /const open = st\.approvals;/);
+  assert.ok(fn.includes('"確認待ち・" + Math.max(0, Math.floor((st.now - m.created) / 60000)) + " 分前から（答えるまで実行しません）"'));
+  assert.equal(/deadline|残り/.test(fn), false); // no countdown: a question does not time out to "no" in two minutes
   assert.match(fn, /el\("div", "t", m\.text\)/); // the whole question, as text
-  assert.match(fn, /for \(const \[label, cls, approve, skip\] of m\.noSkip \? choices\.slice\(0, 2\) : choices\)/);
-  assert.match(fn, /send\(\{ type: "confirm-answer", id: m\.id, approve, skip \}\)/);
+  assert.match(fn, /for \(const \[label, cls, approve\] of \[\["はい", "yes", true\], \["いいえ", "", false\]\]\) \{/);
+  assert.match(fn, /send\(\{ type: "confirm-answer", id: m\.id, approve \}\)/);
   assert.equal(/innerHTML|insertAdjacentHTML/.test(fn), false);
   assert.match(panel, /renderUnlock\(st\);\s*renderPending\(st\);/);
 });
@@ -211,20 +213,22 @@ test("a question raised while he is on a tab outside the group stays open, reach
   // 1. Asking does not look at where he is or whether a panel is open: the question is
   //    registered, the notification raised and the badge painted every time.
   const bg = await code("background.js");
-  const ask = bg.slice(bg.indexOf("async function askOperator("), bg.indexOf("function denyAllConfirms()"));
-  assert.match(ask, /confirms\.set\(id, \{ deadline, resolve: done, noSkip: noSkip === true \}\);\s*paint\(\)\.catch\(\(\) => \{\}\);\s*raise\(id, text\);\s*setTimeout\(\(\) => done\("timeout"\), CONFIRM_MS\);/);
-  for (const bad of ["panels", "tabs", "scopeNow", "syncPanels", "active", "sidePanel", "if ("]) {
-    assert.equal(ask.replace("if (!confirms.has(id)) return;", "").includes(bad), false, bad);
+  const ask = bg.slice(bg.indexOf("async function queued("), bg.indexOf("async function settled("));
+  assert.match(ask, /await addApproval\(item\);[\s\S]{0,160}if \(before === 0\) raise\(QUEUE_NOTICE, text\);\s*paint\(\)\.catch\(\(\) => \{\}\);/);
+  for (const bad of ["panels", "tabs", "scopeNow", "syncPanels", "active", "sidePanel"]) {
+    assert.equal(ask.includes(bad), false, bad);
   }
   // 2. Hiding the panel on outside tabs ends no question: panelscope.js knows nothing of them,
   //    and a closing panel only clears the "not in this conversation" memory.
   const scope = await code("panelscope.js");
   for (const bad of ["confirms", "denyAllConfirms", "lower", "notifications", "sendMessage"]) assert.equal(scope.includes(bad), false, bad);
-  assert.match(bg, /panels\.delete\(port\);\s*if \(panels\.size === 0\) skip = null;/);
-  assert.equal([...bg.matchAll(/denyAllConfirms\(\)/g)].length, 3); // its definition, the pause and "new conversation": his own acts only
+  assert.match(bg, /port\.onDisconnect\.addListener\(\(\) => \{\s*panels\.delete\(port\);\s*\}\);/); // a closing panel ends nothing
+  // its definition; the pause, "new conversation" and a new pairing: his own acts only
+  assert.deepEqual([...bg.matchAll(/denyAllConfirms\(([^)]*)\)/g)].map((m) => m[1]).sort(), ["", '"new conversation"', '"pairing changed"', "reason"]);
   // 3. The answer is taken by question id from the panel page, whichever tab that panel sits on.
   const answer = bg.slice(bg.indexOf("async function answer(m)"), bg.indexOf("chrome.runtime.onMessage.addListener("));
-  assert.match(answer, /const entry = confirms\.get\(Number\(m\.id\)\);/);
+  assert.match(answer, /const id = Number\(m\.id\);/);
+  assert.match(answer, /const entry = await claimApproval\(id\);/);
   for (const bad of ["tabs", "groupId", "scopeNow", "active", "windowId"]) assert.equal(answer.includes(bad), false, bad);
   // 4. On the outside tab: the notification is raised; his click on it, or on the toolbar icon,
   //    shows the group tab he used last with the panel open, where the question is pinned.

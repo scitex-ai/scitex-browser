@@ -101,7 +101,7 @@ test("PRESS: banking, payment, password-manager and sign-in-provider hosts stay 
   assert.ok(first > 0 && first < handle.indexOf("signInPress("));
   // and again on fresh data after his yes, before the press
   assert.ok(handle.lastIndexOf("t = await check(msg, args);") > handle.indexOf("signInQuestion("));
-  assert.ok(handle.lastIndexOf("t = await check(msg, args);") < handle.indexOf('press ? "press" : cmd'));
+  assert.ok(handle.lastIndexOf("t = await check(msg, args);") < handle.indexOf('press || buy ? "press" : cmd'));
 });
 
 // ============================================================== always asked
@@ -110,18 +110,18 @@ test("PRESS: the owner is asked every time; no skip, timer or unlock answers for
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   const block = handle.slice(handle.indexOf("if (press) {"), handle.indexOf("} else if (confirmReason("));
   assert.ok(block.length > 200);
-  // noSkip = true; and the block never consults the skip memory, the timer or an unlock
-  assert.match(block, /const yes = await askOperator\(signInQuestion\(agent, new URL\(t\.tab\.url\)\.hostname, press\.kind, element\.label\), agent, true\);/);
-  assert.match(block, /if \(!yes\) return \{ ok: false, error: "denied: the operator did not say yes to this action" \};\s*confirmed = "asked";/);
+  // asked through the queue; the block never consults the timer or an unlock
+  assert.match(block, /const wait = await queued\(msg, approved, t\.tab, signInQuestion\(agent, new URL\(t\.tab\.url\)\.hostname, press\.kind, element\.label\), "signin",\s*\[press\.kind, pageOf\(t\.tab\.url\), controlPrint\(element\)\]\);/);
+  assert.match(block, /if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*confirmed = "asked";/);
   for (const bad of ["skipNow", "skipApplies", "unlocked", "actUntil", "timerState", "confirmReason"]) assert.equal(block.includes(bad), false, bad);
   // there is no way to a press that does not pass that question
   assert.equal([...handle.matchAll(/press = signInPress\(/g)].length, 1);
   assert.equal([...handle.matchAll(/"press"/g)].length, 1);
-  assert.match(handle, /inject\(tab\.id, pageAct, \[press \? "press" : cmd, /);
-  assert.ok(handle.indexOf("if (press) {") < handle.indexOf('press ? "press" : cmd'));
+  assert.match(handle, /inject\(tab\.id, pageAct, \[press \|\| buy \? "press" : cmd, /);
+  assert.ok(handle.indexOf("if (press) {") < handle.indexOf('press || buy ? "press" : cmd'));
   // --allow-write is required as for every click (authorize), and a pause stops it
   const d = authorize({ cmd: "click", allowWrite: false, paused: false, expired: false, access: true,
-    tab: { id: 1, groupId: 5, url: "https://navi.onamae.com/login" }, group: { id: 5, title: "SciTeX Agents" }, pinnedGroupId: 5, unlocks: [], now: 1 });
+    tab: { id: 1, groupId: 5, url: "https://www.example.com/login" }, group: { id: 5, title: "SciTeX Agents" }, pinnedGroupId: 5, unlocks: [], now: 1 });
   assert.equal(d.ok, false);
   assert.match(d.reason, /write/);
 });
@@ -207,7 +207,7 @@ test("PRESS: audited, and the agent is told when the page is still a sign-in pag
   assert.equal(rec.url, "https://navi.onamae.com/login");
   assert.equal(auditRecord("click", {}, { ok: true }, "", "kkj").signInPress, undefined);
   const bg = await code("background.js");
-  assert.match(bg, /\{ confirmed, unlocked, \.\.\.\(press \? \{ signInPress: press\.kind \} : \{\}\) \}/);
+  assert.match(bg, /\{ confirmed, unlocked, \.\.\.\(press \? \{ signInPress: press\.kind \} : \{\}\), /);
   assert.match(bg, /if \(press && out\.signInRequired\) out\.note = STILL_SIGN_IN;/);
   assert.ok(STILL_SIGN_IN.includes("Chrome may hold back a saved password from a scripted click"));
 });

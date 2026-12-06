@@ -15,7 +15,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  GROUP_TITLE, FIELD_RULES, UNLOCK_MS, PANEL_GESTURE_TIERS, OWNER_HINT, authorize, confirmReason, skipApplies,
+  GROUP_TITLE, FIELD_RULES, UNLOCK_MS, PANEL_GESTURE_TIERS, OWNER_HINT, authorize, confirmReason,
   sensitiveField, denialReason, unlockCovers, auditRecord,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
 import { hostDenial, urlDenial, TIER1_CATEGORIES, CATEGORY_JA } from "../../../src/scitex_browser/bridge/extension/denylist.js";
@@ -53,7 +53,7 @@ test("G: cp.onamae.ne.jp is a mail/account console, tier 1 - not webmail", () =>
 });
 
 test("F: the tiers - webmail and consoles are 1; banking, payments, password managers, sign-in are 2", () => {
-  assert.deepEqual([...TIER1_CATEGORIES], ["webmail", "mail/account console", "cloud or developer console"]);
+  assert.deepEqual([...TIER1_CATEGORIES], ["webmail", "mail/account console", "domain management", "cloud or developer console", "merchant"]);
   assert.deepEqual([...PANEL_GESTURE_TIERS], [1]);
   assert.ok(Object.isFrozen(TIER1_CATEGORIES) && Object.isFrozen(PANEL_GESTURE_TIERS));
   for (const h of ["mail.google.com", "outlook.office.com", "cp.onamae.ne.jp", "console.aws.amazon.com", "github.com", "portal.azure.com"]) {
@@ -455,7 +455,7 @@ test("C: on an unlocked host secret fields are exactly as secret as anywhere", a
   }
   // snapshot and the page actions get the same rules, whatever the host
   assert.match(handle, /inject\(tab\.id, pageSnapshot, \[Number\(args\.maxText\) \|\| 20000, FIELD_RULES\]\)/);
-  assert.match(handle, /inject\(tab\.id, pageAct, \[press \? "press" : cmd, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES\]\)/);
+  assert.match(handle, /inject\(tab\.id, pageAct, \[press \|\| buy \? "press" : cmd, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES\]\)/);
   const page = await src("page.js");
   assert.match(page, /if \(secret\(el\)\) o\.value = "\[HIDDEN\]";/);
   assert.match(page, /if \(signIn\(\)\) return \{ ok: false, error: "sign-in page: the operator signs in himself" \};/);
@@ -483,23 +483,40 @@ test("D: on an unlocked host every fill and every click that is not a plain link
   assert.equal(confirmReason({ cmd: "click", element: { label: "メニュー", kind: "button", isLink: false }, unlocked: "" }), "");
 });
 
-test("D: 'not in this conversation' does not apply on an unlocked host", async () => {
-  const on = { skip: { conversationId: 4 }, conversationId: 4, panelOpen: true, paused: false };
-  assert.equal(skipApplies({ ...on, unlocked: false }), true);
-  for (const unlocked of [true, undefined, null, "cp.onamae.ne.jp", 1, "false"]) {
-    assert.equal(skipApplies({ ...on, unlocked }), false, String(unlocked));
+test("TIER 1: a domain-management host is refused for every command until the owner unlocks it, and only that host", () => {
+  const host = "navi.onamae.com";
+  const tab = { id: 100, groupId: PIN, url: "https://navi.onamae.com/domain/setting" };
+  assert.deepEqual(hostDenial(host), { host, category: "domain management", tier: 1 });
+  assert.equal(CATEGORY_JA["domain management"], "ドメイン・DNS管理");
+  for (const cmd of TAB_COMMANDS) {
+    const d = authorize({ ...base, cmd, tab, unlocks: [], now: NOW, targetUrl: "https://navi.onamae.com/domain" });
+    assert.equal(d.ok, false, cmd);
+    assert.equal(d.reason.includes("domain management"), true, d.reason);
   }
+  // his unlock of that exact host and tab lifts it; an unlock of another host, another tab, or an expired one does not
+  const mine = rec({ host, category: "domain management" });
+  for (const cmd of TAB_COMMANDS) {
+    assert.equal(authorize({ ...base, cmd, tab, unlocks: [mine], now: NOW + 1000, targetUrl: "https://navi.onamae.com/domain" }).ok, true, cmd);
+  }
+  for (const other of [rec(), rec({ host, category: "domain management", tabId: 101 }), rec({ host, category: "domain management", until: NOW + 500 }),
+    rec({ host: "onamae.com", category: "domain management" })]) {
+    assert.equal(authorize({ ...base, cmd: "click", tab, unlocks: [other], now: NOW + 1000 }).ok, false, JSON.stringify(other));
+  }
+  // and once unlocked, every click that is not a plain link and every fill is asked
+  assert.notEqual(confirmReason({ cmd: "click", element: { label: "次へ", kind: "button", isLink: false }, unlocked: host }), "");
+  assert.notEqual(confirmReason({ cmd: "fill", element: { isField: true, label: "ネームサーバー1" }, unlocked: host }), "");
+});
+
+test("D: on an unlocked host every question is asked, one by one, and a yes is void if anything changed", async () => {
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  assert.match(handle, /if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked \}\)\) \{\s*if \(await skipNow\(!!unlocked\)\) \{/);
-  assert.match(bg, /async function skipNow\(unlocked\) \{\s*return skipApplies\(\{[\s\S]{0,160}unlocked: unlocked === true,\s*\}\);/);
-  assert.match(handle, /const yes = await askOperator\(text, agent, !!unlocked\);/);
-  // such a question cannot set the memory, whatever the answer message says
-  assert.match(bg, /confirms\.set\(id, \{ deadline, resolve: done, noSkip: noSkip === true \}\);/);
-  assert.match(bg, /if \(m\.approve === true && m\.skip === true && panels\.size > 0 && entry\.noSkip !== true\) skip = /);
-  // and the panel shows no third button for it
+  assert.match(handle, /if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked \}\)\) \{\s*const text = unlocked && cmd !== "open"/);
+  assert.match(handle, /const wait = await queued\(msg, approved, t\.tab, text, unlocked \? "unlocked" : "plain", \[/);
+  // what he was shown is part of the item's fingerprint: the form's fields and, for a fill, the value
+  assert.match(handle, /unlocked && element \? element\.formFields : null, cmd === "fill" \? String\(args\.value \?\? ""\) : null,/);
+  // two buttons, nothing else
   const panelJs = await code("panel.js");
-  assert.match(panelJs, /for \(const \[label, cls, approve, skip\] of m\.noSkip \? choices\.slice\(0, 2\) : choices\)/);
+  assert.equal([...panelJs.matchAll(/for \(const \[label, cls, approve\] of \[\["はい", "yes", true\], \["いいえ", "", false\]\]\) \{/g)].length, 2);
   // the unlock state the question was decided under must still hold when the command acts
   assert.match(handle, /if \(\(t\.decision\.unlocked \|\| ""\) !== unlocked\) return \{ ok: false, error: "denied: the page changed/);
   // a yes is void if the fields he was shown have changed

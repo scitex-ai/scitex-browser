@@ -38,9 +38,13 @@
   #unlock .row.on span { color: var(--warn); font-weight: 600; }
   #unlock button { border: 1px solid var(--line); padding: 3px 10px; font-size: 12px; }
   #unlock button.go { background: var(--accent); color: var(--on); border-color: var(--accent); }
+  #caps { padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  #caps input { width: 7em; font: inherit; }
+  #caps button { border: 1px solid var(--line); padding: 3px 10px; font-size: 12px; }
   #pending { padding: 8px 10px; border-bottom: 2px solid #d93025; background: rgba(217, 48, 37, 0.10); }
   #pending .q { margin: 4px 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
   #pending .q .t { font-weight: 600; }
+  #pending .q .meta { font-size: 12px; opacity: 0.8; overflow-wrap: anywhere; }
   #pending .q .left { display: block; font-size: 12px; color: #d93025; font-weight: 600; }
   #pending button { border: 1px solid var(--line); padding: 4px 14px; margin: 4px 6px 0 0; }
   #pending button.yes { background: var(--accent); color: var(--on); border-color: var(--accent); }
@@ -60,6 +64,15 @@
   #voice { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--line); font-size: 12px; line-height: 1; white-space: nowrap; }
   #voice.on { background: #d93025; color: #ffffff; border-color: #d93025; }
   #micSetup { display: block; font-size: 12px; padding: 2px 8px 0; color: inherit; }
+  #attachBtn { height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--line); font-size: 12px; line-height: 1; white-space: nowrap; }
+  #attached { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 6px; }
+  #attached .thumb { position: relative; display: inline-block; }
+  #attached .thumb img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  #attached .thumb button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg, #fff); color: inherit; font-size: 12px; line-height: 1; padding: 0; }
+  #composer.drop { border-color: var(--accent); border-style: dashed; }
+  .msg.out { flex-direction: column; align-items: flex-end; }
+  .msg .pics { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; margin-top: 4px; }
+  .msg .pics img { max-width: 96px; max-height: 96px; border-radius: 8px; border: 1px solid var(--line); }
   #chatSend { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on); font-size: 15px; line-height: 1; }
   #chatMsg { font-size: 11px; color: var(--warn); min-height: 14px; padding: 2px 8px 0; }
   [hidden] { display: none !important; }
@@ -78,8 +91,8 @@
       <button data-timer="15m">15分だけ動かす</button>
       <button data-timer="60m">60分だけ動かす</button>
       <button data-timer="off" id="timerOff">タイマーなし（グループ内は常に）</button>
-      <div id="askSep" class="sep" hidden></div>
-      <button id="askAlways" hidden>確認を毎回きくに戻す</button>
+      <div class="sep"></div>
+      <button id="capsOpen">購入の上限を設定</button>
     </div>
   </header>
   <div id="setup" hidden>
@@ -89,10 +102,21 @@
   </div>
   <div id="pending" hidden></div>
   <div id="unlock" hidden></div>
+  <div id="caps" hidden>
+    <div>購入の上限（円）。超える注文は、きかずに断ります。未設定なら購入しません。</div>
+    <label>1回 <input id="capOrder" type="number" min="1" step="1" inputmode="numeric"></label>
+    <label>24時間 <input id="capWindow" type="number" min="1" step="1" inputmode="numeric"></label>
+    <button id="capSave">設定</button>
+    <button id="capClear">消す</button>
+    <div id="capInfo"></div>
+  </div>
   <div id="chat"><div id="empty">グループ「SciTeX Agents」に入れたタブを、エージェントが操作します。</div></div>
   <footer>
+    <div id="attached" hidden></div>
     <div id="composer">
       <textarea id="chatText" rows="4" maxlength="2000" placeholder="エージェントに指示する（@kkj で宛先）"></textarea>
+      <button id="attachBtn" type="button" title="画像を添付（貼り付け・ドラッグでも可）" aria-label="画像を添付">画像</button>
+      <input id="attachFile" type="file" multiple hidden>
       <button id="voice" type="button" aria-pressed="false" aria-label="音声入力">音声</button>
       <button id="chatSend" title="送信" aria-label="送信">↑</button>
     </div>

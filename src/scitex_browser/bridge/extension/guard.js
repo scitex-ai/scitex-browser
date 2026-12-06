@@ -27,8 +27,8 @@
 //       filled, and a page showing a password box is never clicked or filled
 //       (sensitiveField, FIELD_RULES; applied in page.js and background.js);
 //   (C) money and irreversible actions are confirmed by him with one yes/no
-//       line in the chat (confirmReason). He may silence that for the current
-//       conversation only (skipApplies); there is no lasting "never ask".
+//       line (confirmReason), each one by itself. Nothing silences that, for
+//       any length of time: there is no "do not ask".
 //
 // OWNER UNLOCK: on an unlocked host (B) is unchanged, and (C) is stricter:
 // every fill and every click that is not a plain link is asked, each time,
@@ -148,8 +148,12 @@ const ACTION = new RegExp([
   "confirm|submit|apply|commit|execute|\\bsend\\b|publish|approve|accept|agree|register|sign.?up",
   "remove|reset|revoke|release|upgrade|downgrade|finali[sz]e|complete|proceed",
   "^\\s*(ok|yes|はい)\\s*$",
-  "送信|実行|同意|登録|契約する|取消|取り消|承認|公開|適用|解除|申請|リセット|完了|進む|変更する|設定する|保存",
+  "送信|実行|確認|同意|登録|契約する|取消|取り消|承認|公開|適用|解除|申請|リセット|完了|進む|変更する|設定する|保存",
 ].join("|"), "i");
+
+// DISMISS: a dialog button with exactly one of these labels only closes the dialog.
+// (Cancel / キャンセル are not here: MONEY names them, and they are asked everywhere.)
+const DISMISS = /^\s*(閉じる|とじる|戻る|もどる|いいえ|やめる|×|✕|close|back|no|dismiss)\s*$/i;
 
 export function isMoneyUrl(url) {
   let u;
@@ -168,7 +172,7 @@ export function isMoneyUrl(url) {
 }
 
 // element: what page.js reports for the target of a click
-//   { label, href, isLink, submits, formMethod, formAction }
+//   { label, href, isLink, submits, formMethod, formAction, inDialog }
 // unlocked: the host the owner unlocked for this command ("" on ordinary sites).
 // Returns "" when no confirmation is needed, else the reason shown to him.
 export function confirmReason({ cmd, targetUrl, element, unlocked }) {
@@ -189,23 +193,15 @@ export function confirmReason({ cmd, targetUrl, element, unlocked }) {
   if (element.isLink === true) {
     return element.href && isMoneyUrl(element.href) ? "money or irreversible page" : "";
   }
+  // The button that goes on from a dialog is where a page commits: asked, whatever
+  // it is called, unless its label is plainly the way out.
+  if (element.inDialog === true && !DISMISS.test(label)) return "button in a dialog";
   if (ACTION.test(label)) return "action that changes something";
   if (element.submits === true) {
     if (String(element.formMethod || "").toLowerCase() === "post") return "form submission";
     if (element.formAction && isMoneyUrl(element.formAction)) return "money or irreversible action";
   }
   return "";
-}
-
-// "Don't ask again" exists for ONE conversation, in memory only. It applies
-// only while that conversation is the current one, the panel is open and the
-// bridge is not paused. Nothing else can make it true. It never applies on a
-// host the owner unlocked: there every question is asked.
-export function skipApplies({ skip, conversationId, panelOpen, paused, unlocked }) {
-  if (unlocked !== false) return false;
-  if (!skip || typeof skip !== "object") return false;
-  if (!Number.isInteger(conversationId) || skip.conversationId !== conversationId) return false;
-  return panelOpen === true && paused === false;
 }
 
 // -------------------------------------------------------------------- fields
@@ -340,7 +336,16 @@ export function auditRecord(cmd, args, result, url, agent) {
   if (url) rec.url = strip(url);
   if (result && result.unlocked) rec.unlocked = String(result.unlocked).slice(0, 253); // host the owner unlocked
   if (result && result.signInPress) rec.signInPress = String(result.signInPress).slice(0, 20); // "submit" | "passkey"
-  if (result && result.confirmed) rec.confirmed = String(result.confirmed).slice(0, 60); // "asked" | "not asked this conversation"
+  if (result && result.order && typeof result.order === "object") {
+    // A placed order: where, a hash of the item summary, how much. No address, no payment detail.
+    const o = result.order;
+    rec.order = {
+      origin: String(o.origin || "").slice(0, 262), items: /^[0-9a-f]{64}$/.test(o.items) ? o.items : "",
+      total: Number.isInteger(o.total) ? o.total : null, currency: String(o.currency || "").slice(0, 3),
+    };
+  }
+  if (result && result.pending) rec.pending = Number(result.pending); // queued for the owner's yes; nothing was done yet
+  if (result && result.confirmed) rec.confirmed = String(result.confirmed).slice(0, 60); // "asked": his yes, to this action
   if (result && !result.ok) rec.error = String(result.error || "").slice(0, 200);
   return rec;
 }

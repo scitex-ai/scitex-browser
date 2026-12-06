@@ -644,3 +644,48 @@ async def test_note_says_in_the_log_when_an_extension_connects(live, capsys):
     logged = capsys.readouterr().err
     # Assert
     assert "extension connected (v0.4.3, paired now)" in logged and SECRET not in logged
+
+
+PNG_B64 = "iVBORw0KGgo" + "A" * 53  # the PNG signature and zero bytes
+
+
+async def test_inbox_put_lists_the_saved_file_of_an_attached_image(paired):
+    # Arrange
+    d, port, ext = paired
+    await ext.send(json.dumps({"type": "chat-image", "id": "a", "data": PNG_B64}))
+    # Act
+    await ext.send(json.dumps({"type": "chat", "text": "[kkj] これです", "images": ["a"]}))
+    await asyncio.sleep(0.3)
+    res, _ = await _agent(port, {"cmd": "inbox", "agent": "kkj"})
+    # Assert
+    msg = res["messages"][0]
+    saved = sorted(str(p) for p in (d / "inbox-files").iterdir())
+    assert (msg["text"], msg["files"], len(saved)) == ("これです", saved, 1)
+
+
+async def test_inbox_put_leaves_out_an_attachment_that_is_not_an_image(paired):
+    # Arrange
+    d, port, ext = paired
+    await ext.send(json.dumps({"type": "chat-image", "id": "a", "data": "IyEvYmluL3NoCmVjaG8gb3duZWQK"}))
+    # Act
+    await ext.send(json.dumps({"type": "chat", "text": "[kkj] x", "images": ["a"]}))
+    await asyncio.sleep(0.3)
+    res, _ = await _agent(port, {"cmd": "inbox", "agent": "kkj"})
+    # Assert
+    assert ("files" in res["messages"][0], (d / "inbox-files").exists()) == (False, False)
+
+
+@pytest.mark.parametrize(
+    "req",
+    [
+        {"type": "chat-image", "id": "a", "data": PNG_B64},
+        {"cmd": "chat-image", "id": "a", "data": PNG_B64},
+    ],
+)
+async def test_make_handler_gives_agents_no_way_to_save_a_file(live, req):
+    # Arrange
+    d, port = live
+    # Act
+    await _agent(port, req)
+    # Assert
+    assert not (d / "inbox-files").exists()

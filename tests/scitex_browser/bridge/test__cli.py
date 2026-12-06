@@ -386,8 +386,8 @@ def test_waiting_notice_tells_the_agent_when_an_action_sits_on_the_question(acti
     timer.cancel()
     # Assert
     assert said == [
-        "waiting for the owner's yes/no in the side panel (up to 120 s); "
-        "no answer means no"
+        "no answer from the extension yet; an action that needs the owner's "
+        "yes answers `pending` and waits in his side panel"
     ]
 
 
@@ -550,3 +550,93 @@ def test_setup_ships_extension_whose_signin_suite_passes():
     )
     # Assert
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_purchase_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "purchase.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_approvals_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "approvals.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_images_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "images.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+# ------------------------------------------------------ approvals wait <id>
+def test_approval_wait_returns_the_actions_own_result_once_he_answered():
+    # Arrange: pending, then running, then done
+    done = {"ok": True, "url": "https://example.com/done", "confirmed": "asked"}
+    states = [
+        {"ok": True, "approval": {"id": 5, "status": "pending"}},
+        {"ok": True, "approval": {"id": 5, "status": "running"}},
+        {"ok": True, "approval": {"id": 5, "status": "done", "result": done}},
+    ]
+    # Act
+    out = cli.approval_wait(
+        {}, "kkj", 5, 60, ask=lambda req: states.pop(0), sleep=lambda s: None
+    )
+    # Assert
+    assert out == {**done, "approval": "done"}
+
+
+def test_approval_wait_says_still_waiting_and_never_answers_for_him():
+    # Arrange
+    asked = []
+
+    def ask(req):
+        asked.append(req)
+        return {"ok": True, "approval": {"id": 5, "status": "pending"}}
+
+    # Act
+    out = cli.approval_wait({}, "kkj", 5, 0, ask=ask, sleep=lambda s: None)
+    seen = (out["ok"], out["pending"], [r["args"] for r in asked])
+    # Assert: one look, a status read only
+    assert seen == (False, 5, [{"op": "status", "id": 5}])
+
+
+@pytest.mark.parametrize("status", ["denied", "expired", "cancelled"])
+def test_approval_wait_reports_an_item_that_ended_without_a_yes(status):
+    # Arrange
+    result = {"ok": False, "error": "denied: not approved; nothing was done"}
+    item = {"id": 5, "status": status, "result": result}
+    # Act
+    out = cli.approval_wait(
+        {}, "kkj", 5, 60, ask=lambda req: {"ok": True, "approval": item}
+    )
+    # Assert
+    assert out == {**result, "approval": status}
+
+
+def test_approval_wait_passes_on_a_refusal_from_the_bridge():
+    # Arrange
+    refusal = {"ok": False, "error": "no such approval of yours"}
+    # Act
+    out = cli.approval_wait({}, "kkj", 5, 60, ask=lambda req: refusal)
+    # Assert
+    assert out == refusal
