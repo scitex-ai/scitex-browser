@@ -68,7 +68,11 @@ async function render() {
   // lands on a button that has just been replaced.
   if (st.grant) $("grantLeft").textContent = mmss(st.grant.expiresAt - st.now);
   for (const s of document.querySelectorAll("[data-deadline]")) s.textContent = mmss(Number(s.dataset.deadline) - st.now);
-  const key = JSON.stringify([st.confirms.map((c) => c.id), st.grant && st.grant.expiresAt, st.tabs, st.hosts, st.chat.length, st.log.length, st.paused]);
+  // Patterns Chrome still holds that this version does not honour (for
+  // example a wildcard kept from an older version). Shown so he can drop them.
+  const held = (await chrome.permissions.getAll().catch(() => ({ origins: [] }))).origins || [];
+  const stale = held.filter((o) => !st.hosts.some((h) => o === "https://" + h + "/*"));
+  const key = JSON.stringify([st.confirms.map((c) => c.id), st.grant && st.grant.expiresAt, st.tabs, st.hosts, stale, st.chat.length, st.log.length, st.paused]);
   if (key === lastKey) return;
   lastKey = key;
 
@@ -113,6 +117,16 @@ async function render() {
       });
       li.append(b);
     }
+    return li;
+  }), ...stale.map((o) => {
+    const li = el("li", "row");
+    li.append(el("span", "grow muted", o + " — 旧版の名残・効力なし"));
+    const b = el("button", "quiet", "削除");
+    b.addEventListener("click", async () => {
+      await chrome.permissions.remove({ origins: [o] }).catch(() => false);
+      render();
+    });
+    li.append(b);
     return li;
   }));
 
