@@ -110,28 +110,40 @@ mtime and owner): relay, `gate`, `_pin.py`, vendored deps, `extension/` and
 `extension.sha256`, plus `RELEASE.json` listing each file's hash. Its SHA-256
 is the one value anyone approves.
 
-### A. Operator-typed install, hash-pinned (no new keys)
+### A. Operator-run install, no digits for him (no new keys)
 
-- After the merge, the security owner and the coordinator each build the
-  tarball from the merged commit and each mail him the first 16 hex digits
-  ("two values, two senders", as for the keeper VPS).
-- In his own WSL terminal (not over SSH) he runs
-  `sudo sbb-install 0.5.0 <full sha256 pasted from mail 1>`. He checks that the
-  digits match mail 2 and what `sbb-install` prints back.
+The operator never reads, pastes or compares a hash (standing rule: no check
+codes to the operator). Agents and CI carry the hash; he runs a verb.
+
+- The release tarball is built by the repo's release workflow from a tag on
+  `main` and published with a GitHub artifact attestation (Sigstore build
+  provenance bound to that workflow, repo and commit). An agent cannot mint
+  that attestation without getting a change merged through review.
+- The security owner and the coordinator each rebuild the tarball from the
+  tagged commit and confirm to each other (agent to agent) that their SHA-256
+  equals the published asset ("two values, two senders", kept among agents).
+  Only after both confirm does the coordinator send him one plain line:
+  「更新の準備ができました。ターミナルで sudo sbb-install 0.5.0 を実行してください（確認ずみ）」.
+  The security owner keeps a negative-only channel to him (「実行しないでください」).
+- In his own WSL terminal (not over SSH) he runs `sudo sbb-install 0.5.0`.
 - `sbb-install` (root-owned, put there once at bootstrap and itself pinned)
-  downloads the GitHub release asset, refuses unless its SHA-256 equals the
-  value given, unpacks to `releases/<sha>/`, checks the extension tree hash
-  equals the release's own `extension.sha256`, copies the extension to the
-  Windows folder, flips `current`, restarts `sbb-relay`. The existing panel
-  reload question follows, showing the same digits as its 照合コード.
-- Operator cost: one-time bootstrap (about 15 minutes at the console, two
-  values to compare). Per release: two mails, one pasted command, one panel
-  はい. Releases on this path are batched; target at most one a month.
+  downloads the release asset, refuses unless the attestation verifies for
+  this repo + release workflow + a tag on `main` and the version matches,
+  unpacks to `releases/<sha>/`, checks the extension tree hash equals the
+  release's own `extension.sha256`, copies the extension to the Windows
+  folder, flips `current`, restarts `sbb-relay`, and logs the hash to
+  `audit.jsonl`. It prints only "installed 0.5.0" or a plain refusal. The
+  panel reload question follows as today (one はい).
+- Operator cost: one-time bootstrap (about 15 minutes at the console). Per
+  release: one plain mail, one command with no digits, one panel はい.
+  Releases on this path are batched; target at most one a month.
 - Rollback: `sudo sbb-install --rollback` flips `current` to the previous
   release directory (the last three are kept) and re-stages its extension.
-  No download, no new hash: he approved it before.
-- Weakness: the root of trust is his eyes plus two agents not both
-  compromised. It needs him at the laptop terminal for every release.
+  No download: he approved it before.
+- Weakness: the root of trust is GitHub's attestation plus branch protection
+  and review on `main`, and the two agents' independent rebuild. It needs him
+  at the laptop terminal for every release. It is void while the fleet login
+  has passwordless sudo on the laptop (see Q1: confirmed yes on 2026-12-07).
 
 ### B. Keeper-signed release, the laptop installs by itself
 
@@ -189,10 +201,10 @@ is the one value anyone approves.
 ## 5. Recommendation
 
 1. Phase 0 = F1-F5 plus candidate A. It needs no new keys and no keeper,
-   reuses the "two values, two senders" practice he already knows, and gives
+   keeps "two values, two senders" among agents (he sees no digits), and gives
    P1-P5. All that stays agent-writable is source, CI and mail.
-2. Write `sbb-install` so that it accepts either a typed hash (A) or a valid
-   keeper statement (B). When the keeper is deployed and its signing feature
+2. Write `sbb-install` so that it accepts either a verified attestation (A) or a
+   valid keeper statement (B). When the keeper is deployed and its signing feature
    is reviewed, switch to B: one TOTP reply per batched release, no terminal.
 3. Do not use C for now: store review latency and no rollback cost more than
    it adds once F stops agents from running Windows code.
@@ -226,7 +238,7 @@ through the gate plus his hands where marked.
 4. `python3 -I` with the vendored `websockets` runs the relay; nothing from
    `~/.local` is imported.
 5. `sbb-install`: wrong hash refused, truncated download refused, the
-   extension folder replaced, the panel 照合コード equals the mailed digits,
+   extension folder replaced, a release without a valid attestation refused,
    rollback works and is audited.
 6. The unpacked extension keeps its ID (same folder path). Pairing moves from
    `~/.scitex/browser/bridge` to `/var/lib/sbb`; expect one re-pair (him).
@@ -235,10 +247,15 @@ through the gate plus his hands where marked.
 
 - **Q1** What else uses fleet SSH into his WSL account on laptop-01 today
   (scitex-security controller install and approve, which uses the issuer key
-  through sudo; scitex-audio relay; dotfiles)? Does that login have
-  passwordless sudo? If yes, is moving those off it a precondition of
-  Phase 0 (we think it must be: T6)?
-- **Q2** Is A's root of trust (his eyes + two senders) enough to start Phase
+  through sudo; scitex-audio relay; dotfiles)? It HAS passwordless sudo
+  (checked 2026-12-07 with `sudo -n true`, yes/no only; nothing changed).
+  So T6 holds today and removing fleet-held root is a precondition of
+  Phase 0. Reviewer's preference: move controller approve/install to an
+  operator-run step; narrow sudoers (exact argv, logged, root-owned file) only
+  for a verb that must run unattended. Operator decides (card
+  laptop01-fleet-passwordless-sudo-20261207).
+- **Q2** Is A's root of trust (GitHub attestation + review on `main` + two
+  agents' independent rebuild) enough to start Phase
   1, or must Phase 1 wait for B?
 - **Q3** Is separation inside the same WSL distro enough, given interop and
   drvfs act as his Windows user, as long as agents only reach a forced
@@ -254,3 +271,28 @@ through the gate plus his hands where marked.
   also require GitHub artifact attestations? And for C, if ever revisited:
   does Chrome enforce content verification for an unlisted force-installed
   extension on a non-domain-joined Windows machine?
+
+## 8. Reviewer ruling (security owner, 2026-12-07)
+
+Direction endorsed: F1-F5 + A as Phase 0, B later, C shelved. Each code PR
+(gate, sbb-install, bootstrap, B's keeper signing) is its own [SECURITY GATE].
+
+- Q1: T6 is a hard precondition of Phase 0. Fix fleet-held root first;
+  operator-run approve/install preferred over narrow sudoers.
+- Q2: A is enough for Phase 1 once T6 is fixed, the running release was
+  installed by `sbb-install` (hash in `audit.jsonl`), and section 6 passes.
+- Q3: forced command is acceptable for Phase 0. `gate`: stdlib only,
+  size-capped input, strict allowlist, no shell-out, fuzzed on malformed
+  JSON; `sbb-install` never reachable through it. Section 6 item 2 is the
+  load-bearing proof. "No login at all" is the Phase 2+ direction.
+- Q4: B uses a separate Ed25519 release key (better: a hardware key he holds),
+  never the keeper's secret-custody key.
+- Q5: an agent may request rollback through the gate (audited); the panel
+  はい is still required before the relay restarts on older bytes.
+- Q6: keep the panel reload question.
+- Q7: the two-agent reproducible rebuild is the primary control; GitHub
+  attestations are defence in depth, not a Phase 0 blocker.
+  Open point back to the reviewer: A no longer has him type a hash (no check
+  codes to the operator), so the attestation becomes A's unforgeable anchor
+  and is required for A, not optional.
+
