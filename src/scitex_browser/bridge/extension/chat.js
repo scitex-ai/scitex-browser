@@ -2,7 +2,7 @@
 // when Chrome restarts), and the two system lines the bridge says by itself:
 // why a hard-denied tab is not operated, and that a site needs signing in.
 
-import { resolvePinnedGroup, isLoginUrl, siteName, unlockCovers, PANEL_GESTURE_TIERS } from "./guard.js";
+import { resolvePinnedGroup, isLoginUrl, siteHost, signedOutLine, unlockCovers, PANEL_GESTURE_TIERS } from "./guard.js";
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
 
 const CHAT_KEEP = 200;
@@ -50,9 +50,9 @@ export function notice(key, text, mark) {
 }
 
 export function loginNotice(tab) {
-  const name = siteName(tab.url || "");
-  if (!name) return Promise.resolve();
-  return notice("login:" + tab.id, name + "にログインし直してください", pageOf(tab.url));
+  const host = siteHost(tab.url || "");
+  if (!host) return Promise.resolve();
+  return notice("login:" + tab.id, signedOutLine(host), pageOf(tab.url));
 }
 
 // Looks at the tabs in the group: says, once, why a hard-denied tab is not
@@ -74,7 +74,7 @@ export async function scanGroup() {
     } else if (c) {
       live.set("deny:" + t.id + ":" + c, { text: "このタブ（" + (CATEGORY_JA[c] || c) + "）はエージェントが操作しません", mark: "" });
     } else if (isLoginUrl(t.url)) {
-      live.set("login:" + t.id, { text: siteName(t.url) + "にログインし直してください", mark: pageOf(t.url) });
+      live.set("login:" + t.id, { text: signedOutLine(siteHost(t.url)), mark: pageOf(t.url) });
     }
   }
   const byId = new Map(tabs.map((t) => [String(t.id), t]));
