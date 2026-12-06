@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local bridge between the SciTeX Browser Bridge extension and fleet agents.
+"""Local bridge between the SciTeX Agents extension and fleet agents.
 
 Runs on the laptop (WSL, mirrored networking, so 127.0.0.1 is shared with
 Windows Chrome). Listens on 127.0.0.1 ONLY. Two kinds of client:
@@ -107,6 +107,35 @@ def route_chat(text):
     return (m.group(1) or m.group(2)).lower(), body or text.strip()
 
 
+def clean_version(value):
+    """The version the extension reports, or "" when it is not a plain version."""
+    text = str(value or "")
+    return text if re.fullmatch(r"[0-9]{1,5}(\.[0-9]{1,5}){0,3}", text) else ""
+
+
+def staged_version():
+    """Version of the extension copy that sits next to this relay."""
+    try:
+        manifest = pathlib.Path(__file__).parent / "extension" / "manifest.json"
+        return clean_version(json.loads(manifest.read_text()).get("version"))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def versions(loaded, connected):
+    """What Chrome has loaded against what is staged, and a note when they differ."""
+    staged = staged_version()
+    out = {"extension_version": loaded or "unknown", "staged_version": staged or "unknown"}
+    if connected and loaded and staged and loaded != staged:
+        out["note"] = (
+            "Chrome still runs %s; the operator presses the update button in "
+            "the panel (or reloads in chrome://extensions) to get %s" % (loaded, staged)
+        )
+    if not connected:
+        out["extension_version"] = "not connected"
+    return out
+
+
 def _append_private(path, line):
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     with os.fdopen(fd, "a") as f:
@@ -160,6 +189,7 @@ def make_handler(state_dir, agent_token, state=None):
     state.setdefault("ext", None)
     state.setdefault("pending", {})
     state.setdefault("ids", itertools.count(1))
+    state.setdefault("ext_version", "")
 
     async def handler(ws):
         origin = ws.request.headers.get("Origin", "")
@@ -182,14 +212,19 @@ def make_handler(state_dir, agent_token, state=None):
                 await ws.close(CLOSE_DENIED, "denied")
                 return
             state["ext"] = ws
+            state["ext_version"] = clean_version(hello.get("version"))
             try:
-                await ws.send(json.dumps({"type": "welcome"}))
+                await ws.send(json.dumps({"type": "welcome", "staged": staged_version()}))
                 async for raw in ws:
                     try:
                         msg = json.loads(raw)
                     except ValueError:
                         continue
                     if not isinstance(msg, dict):
+                        continue
+                    if msg.get("type") == "ping":
+                        # The panel offers its update line from this.
+                        await ws.send(json.dumps({"type": "staged", "version": staged_version()}))
                         continue
                     if msg.get("type") == "chat":
                         inbox_put(state_dir, msg.get("text"), next(state["ids"]))
@@ -208,6 +243,7 @@ def make_handler(state_dir, agent_token, state=None):
             finally:
                 if state["ext"] is ws:
                     state["ext"] = None
+                    state["ext_version"] = ""
             return
 
         if role == "agent":
@@ -231,6 +267,7 @@ def make_handler(state_dir, agent_token, state=None):
                             "extension_connected": ext is not None,
                             "paired": (state_dir / "ext.token.sha256").exists(),
                             "pairing_window_open": pairing_open(state_dir),
+                            **versions(state["ext_version"], ext is not None),
                         }
                     )
                 )

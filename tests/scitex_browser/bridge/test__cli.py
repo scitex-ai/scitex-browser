@@ -288,10 +288,11 @@ async def test_call_resends_a_harmless_action_and_parks_nothing(tmp_path):
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_setup_ships_extension_whose_guard_suite_passes():
     # Arrange
-    suite = pathlib.Path(__file__).resolve().parent / "guard.test.mjs"
+    here = pathlib.Path(__file__).resolve().parent
+    suites = [str(here / "guard.test.mjs"), str(here / "panel.test.mjs")]
     # Act
     proc = subprocess.run(
-        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+        ["node", "--test", *suites], capture_output=True, text=True, timeout=120
     )
     # Assert
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]

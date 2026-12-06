@@ -1,13 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "SciTeX Browser Bridge",
-  "version": "0.3.0",
+  "name": "SciTeX Agents",
+  "version": "0.3.1",
   "description": "Lets SciTeX fleet agents operate ONLY the tabs you place in the tab group named \"SciTeX Agents\". Banking, payment, mail, password and sign-in sites are never operated.",
   "minimum_chrome_version": "116",
   "permissions": ["tabGroups", "scripting", "storage", "alarms", "sidePanel"],
   "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "background.js", "type": "module" },
-  "side_panel": { "default_path": "panel.html" },
   "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
-  "action": { "default_title": "SciTeX Browser Bridge", "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" } }
+  "action": { "default_title": "SciTeX Agents", "default_popup": "hint.html", "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" } }
 }

@@ -13,7 +13,7 @@ granted one: the shipped manifest grants none, and Chrome's own permission
 dialog (raised by the enable button) cannot be clicked by automation.
 
 It plays the operator with the real panel page: pairs, answers the yes/no
-line, pauses, types chat, uses the menu, closes the panel. It puts tabs into
+line, pauses, types chat, uses the menu, closes the panel, presses the update button. It puts tabs into
 tab groups "by hand" (through the service worker context; the shipped code
 never groups tabs). Agents are driven separately, through the real CLI.
 
@@ -32,6 +32,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 GROUP = "SciTeX Agents"
+NAME = "SciTeX Agents"  # the extension's own name
 
 ALL_TABS = """async () => {
   const tabs = await chrome.tabs.query({});
@@ -41,9 +42,9 @@ ALL_TABS = """async () => {
            tabs: tabs.map(t => ({ id: t.id, index: t.index, groupId: t.groupId, url: t.url || null, active: t.active })),
            groups: groups.map(g => ({ id: g.id, title: g.title, color: g.color })) };
 }"""
-GROUP_TAB = """async ([index, title]) => {
+GROUP_TAB = """async ([index, title, tabId]) => {
   const tabs = await chrome.tabs.query({});
-  const t = tabs.find(x => x.index === index);
+  const t = tabs.find(x => (tabId ? x.id === tabId : x.index === index));
   const gid = await chrome.tabs.group({ tabIds: [t.id] });
   await chrome.tabGroups.update(gid, { title, color: "blue" });
   return { tabId: t.id, groupId: gid };
@@ -159,9 +160,131 @@ def act(do, req, ctx, sw, pages):
         panel.wait_for_timeout(1500)
         return {"chat": panel.inner_text("#chat")}
     if do == "panel":
+        if req.get("width"):  # he drags the side panel wider or narrower
+            panel.set_viewport_size({"width": int(req["width"]), "height": 720})
+            panel.wait_for_timeout(400)
+        if req.get("scheme"):  # his system is set to light or dark
+            panel.emulate_media(color_scheme=req["scheme"])
+            panel.wait_for_timeout(300)
+        if req.get("draft") is not None:  # text typed but not sent
+            panel.fill("#chatText", req["draft"])
+            panel.wait_for_timeout(300)
+        if req.get("menu"):
+            panel.click("#more")
+            panel.wait_for_timeout(300)
         if req.get("path"):
             panel.screenshot(path=req["path"])
-        return {"text": panel_text(panel)[:1500]}
+        if req.get("menu"):
+            panel.click("#more")
+        box = panel.eval_on_selector(
+            "header .title",
+            "e => ({ text: e.textContent, cut: e.scrollWidth > e.clientWidth + 1,"
+            " lines: Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)) })",
+        )
+        return {"header": box, "text": panel_text(panel)[:1500]}
+    if do == "ime-enter":  # Enter that confirms a Japanese conversion, then a real Enter
+        panel.fill("#chatText", req["text"])
+        before = panel.locator("#chat .msg.out").count()
+        panel.dispatch_event(
+            "#chatText",
+            "keydown",
+            {"key": "Enter", "isComposing": True, "bubbles": True, "cancelable": True},
+        )
+        panel.wait_for_timeout(700)
+        kept = panel.input_value("#chatText")
+        sent_by_ime = panel.locator("#chat .msg.out").count() - before
+        panel.press("#chatText", "Shift+Enter")
+        panel.wait_for_timeout(300)
+        after_shift = panel.input_value("#chatText")
+        sent_by_shift = panel.locator("#chat .msg.out").count() - before
+        panel.press("#chatText", "Enter")
+        panel.wait_for_timeout(900)
+        return {
+            "conversion_enter_sent": sent_by_ime,
+            "text_kept": kept == req["text"],
+            "shift_enter_sent": sent_by_shift,
+            "shift_enter_added_line": after_shift == req["text"] + "\n",
+            "enter_sent": panel.locator("#chat .msg.out").count() - before,
+            "box_after_enter": panel.input_value("#chatText"),
+        }
+    if do == "hint":  # what the toolbar icon shows on a tab outside the group
+        page = ctx.new_page()
+        page.set_viewport_size({"width": 290, "height": 110})
+        page.goto(panel.url.rsplit("/", 1)[0] + "/hint.html")
+        page.wait_for_timeout(400)
+        if req.get("path"):
+            page.screenshot(path=req["path"])
+        text = panel_text(page)
+        page.close()
+        return {"hint": text}
+    if do == "stage":  # a newer copy is put on disk, as `setup --stage-windows` does
+        for d in pages["dirs"]:
+            man = json.loads((d / "manifest.json").read_text())
+            man["version"] = req["version"]
+            (d / "manifest.json").write_text(json.dumps(man, indent=2))
+        return {"staged": req["version"]}
+    if do == "update":  # he presses the update line's button (or the menu item)
+        ask = "() => chrome.runtime.getManifest().version"
+        before = sw.evaluate(ask)
+        line = ""
+        if req.get("via") == "menu":
+            panel.click("#more")
+            about = panel.inner_text("#about")
+            try:
+                panel.click("#reload", no_wait_after=True)
+            except Exception:
+                pass  # the page goes away with the reload
+        else:
+            try:
+                panel.wait_for_selector("#update:not([hidden])", timeout=45000)
+            except Exception:
+                return {"error": "no update line appeared"}
+            line = panel.inner_text("#updateText")
+            about = ""
+            if req.get("path"):
+                panel.screenshot(path=req["path"])
+            try:
+                panel.click("#updateNow", no_wait_after=True)
+            except Exception:
+                pass  # the page goes away with the reload
+        fresh_sw = None
+        for _ in range(150):  # the extension loads again from its folder
+            time.sleep(0.2)
+            for w in ctx.service_workers:
+                if w is sw:
+                    continue
+                try:
+                    if w.evaluate("() => chrome.runtime.getManifest().name") == NAME:
+                        fresh_sw = w
+                except Exception:
+                    pass
+            if fresh_sw:
+                break
+        if fresh_sw is None:
+            return {"error": "the extension did not come back", "line": line}
+        pages["sw"] = fresh_sw
+        time.sleep(1)
+        panel_closed = panel.is_closed()
+        if not panel_closed:
+            panel.close()
+        url = "chrome-extension://%s/panel.html" % fresh_sw.url.split("/")[2]
+        fresh = ctx.new_page()  # he presses the toolbar icon on the group tab
+        fresh.set_viewport_size({"width": 400, "height": 720})
+        fresh.goto(url)
+        pages["panel"] = fresh
+        fresh.wait_for_timeout(5000)
+        if req.get("after"):
+            fresh.screenshot(path=req["after"])
+        return {
+            "line": line,
+            "menu_about": about,
+            "running_before": before,
+            "running_after": fresh_sw.evaluate(ask),
+            "old_panel_closed": panel_closed,
+            "header": fresh.inner_text("header .title"),
+            "status": fresh.inner_text("#status"),
+            "update_line_showing": fresh.is_visible("#update"),
+        }
     if do == "goto":  # the operator navigates his own tab
         agent.goto(req["url"], wait_until="domcontentloaded")
         agent.wait_for_timeout(1200)
@@ -170,6 +293,19 @@ def act(do, req, ctx, sw, pages):
         return agent.evaluate(
             "() => ({ chromeRuntime: typeof chrome !== 'undefined' && !!chrome.runtime,"
             " sendMessage: typeof chrome !== 'undefined' && !!(chrome.runtime && chrome.runtime.sendMessage) })"
+        )
+    if do == "panel-scope":  # where the side panel exists, tab by tab
+        return sw.evaluate(
+            """async () => {
+              const out = [];
+              for (const t of await chrome.tabs.query({})) {
+                const o = await chrome.sidePanel.getOptions({ tabId: t.id });
+                out.push({ index: t.index, groupId: t.groupId, panel: o.enabled === true ? o.path.split('/').pop() : 'none',
+                           iconClick: (await chrome.action.getPopup({ tabId: t.id })).split('/').pop() || 'opens panel' });
+              }
+              const g = await chrome.sidePanel.getOptions({});
+              return { default_panel: g.enabled === true ? g.path : 'none', tabs: out };
+            }"""
         )
     if do == "state":  # what the extension keeps, and where
         return sw.evaluate(
@@ -184,7 +320,8 @@ def act(do, req, ctx, sw, pages):
         agent.wait_for_timeout(800)
         return {"ungrouped": req["tabId"]}
     if do == "regroup":
-        return sw.evaluate(GROUP_TAB, [int(req["index"]), GROUP])
+        # by tab id: a tab's index moves whenever tabs are grouped or closed
+        return sw.evaluate(GROUP_TAB, [-1, GROUP, int(req["tabId"])])
     if do == "dup-group":
         return sw.evaluate(GROUP_TAB, [0, GROUP])
     if do == "field":
@@ -192,12 +329,12 @@ def act(do, req, ctx, sw, pages):
     return {"error": "unknown action"}
 
 
-def serve_actions(ctx, sw, pages, ctl, lifetime_s):
+def serve_actions(ctx, pages, ctl, lifetime_s):
     end = time.time() + lifetime_s
     while time.time() < end:
         req_file = ctl / "in.json"
         if not req_file.exists():
-            pages["panel"].wait_for_timeout(200)
+            time.sleep(0.2)
             continue
         try:
             req = json.loads(req_file.read_text())
@@ -208,7 +345,7 @@ def serve_actions(ctx, sw, pages, ctl, lifetime_s):
             write_json(ctl / "out.json", {"bye": True})
             return
         try:
-            out = act(req.get("do"), req, ctx, sw, pages)
+            out = act(req.get("do"), req, ctx, pages["sw"], pages)
         except Exception as e:
             out = {"error": "%s: %s" % (type(e).__name__, str(e).splitlines()[0][:300])}
         write_json(ctl / "out.json", out)
@@ -247,7 +384,7 @@ def main():
                     name = w.evaluate("() => chrome.runtime.getManifest().name")
                 except Exception:
                     name = None
-                if name == "SciTeX Browser Bridge":
+                if name == NAME:
                     sw = w
             if sw:
                 break
@@ -265,6 +402,14 @@ def main():
             panel.goto("chrome-extension://%s/panel.html" % ext_id)
             panel.wait_for_timeout(1200)
             before = panel.inner_text("#status")
+            panel.screenshot(path=str(ctl / "00_not_paired.png"))
+            panel.fill("#chatText", "まだつながっていない時に書いた文")
+            panel.click("#chatSend")  # a send that cannot go out keeps his text
+            panel.wait_for_timeout(700)
+            send_error = panel.inner_text("#chatMsg")
+            kept = panel.input_value("#chatText")
+            panel.screenshot(path=str(ctl / "00_send_error.png"))
+            panel.fill("#chatText", "")
             panel.click("#pair")  # the operator's pairing click
             panel.wait_for_timeout(3500)
             after = panel.inner_text("#status")
@@ -291,6 +436,7 @@ def main():
                         "async () => (await chrome.permissions.getAll()).origins"
                     ),
                     "panel_before_pairing": before,
+                    "send_before_pairing": {"message": send_error, "text_kept": bool(kept)},
                     "panel_after_pairing": after,
                 },
             )
@@ -299,8 +445,10 @@ def main():
                 "agent": agent,
                 "work": work_tab,
                 "panel": panel,
+                "sw": sw,
+                "dirs": [ext, work],
             }
-            serve_actions(ctx, sw, pages, ctl, lifetime_s)
+            serve_actions(ctx, pages, ctl, lifetime_s)
         ctx.close()
     shutil.rmtree(profile, ignore_errors=True)
     shutil.rmtree(work.parent, ignore_errors=True)

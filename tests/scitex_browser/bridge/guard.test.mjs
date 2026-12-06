@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
   GROUP_TITLE, READ_COMMANDS, WRITE_COMMANDS, BROAD_ORIGIN, FIELD_RULES, ACT_CHOICES,
-  accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, actDeadline, actExpired,
+  accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, panelBelongs, actDeadline, actExpired,
   isLoginUrl, siteName, isMoneyUrl, confirmReason, skipApplies, sensitiveField, authorize,
   isPanelSender, cleanChatText, CHAT_MAX, auditRecord,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
@@ -18,7 +18,7 @@ const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js"];
+const JS = ["background.js", "chat.js", "target.js", "panelscope.js", "panel.js", "markdown.js", "page.js", "guard.js", "denylist.js", "config.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://navi.onamae.com/domain", ...extra });
 
@@ -154,6 +154,34 @@ test("AGENTS CANNOT ADD TABS: there is no such command", () => {
   }
 });
 
+test("PANEL SCOPE: the side panel belongs to tabs in the pinned group and to no other tab", () => {
+  assert.equal(panelBelongs(agentTab, PIN), true);
+  assert.equal(panelBelongs({ id: 5, groupId: -1 }, PIN), false);
+  assert.equal(panelBelongs({ id: 5, groupId: 9 }, PIN), false);
+  for (const pin of [null, undefined, -1, "7"]) assert.equal(panelBelongs(agentTab, pin), false, String(pin));
+  for (const tab of [null, undefined, {}, { groupId: PIN }, { id: "1", groupId: PIN }]) assert.equal(panelBelongs(tab, PIN), false);
+});
+
+test("PANEL SCOPE: no global panel; per-tab on/off follows the browser's own group data", async () => {
+  const scope = await code("panelscope.js");
+  // off by default, on only through panelBelongs()
+  assert.match(scope, /chrome\.sidePanel\.setOptions\(\{ enabled: false \}\)/);
+  assert.match(scope, /const on = panelBelongs\(tab, pinnedGroupId\);\s*await chrome\.sidePanel\.setOptions\(\{ tabId: tab\.id, path: PANEL, enabled: on \}\)/);
+  assert.match(scope, /chrome\.action\.setPopup\(\{ tabId: tab\.id, popup: on \? "" : HINT \}\)/);
+  assert.equal([...scope.matchAll(/sidePanel\.setOptions\(/g)].length, 2);
+  assert.match(scope, /resolvePinnedGroup\(await chrome\.tabGroups\.query\(\{\}\)\)/);
+  // followed on: tab created, activated, moved between windows, group change, load, group renamed or removed, startup
+  for (const ev of ["tabs.onCreated", "tabs.onActivated", "tabs.onAttached", "tabs.onUpdated", "tabGroups.onCreated",
+    "tabGroups.onUpdated", "tabGroups.onRemoved", "runtime.onStartup", "runtime.onInstalled"]) {
+    assert.ok(scope.includes("chrome." + ev + ".addListener("), ev);
+  }
+  assert.match(await code("background.js"), /^watchPanels\(\);$/m);
+  // the hint shown on other tabs is static: no script, nothing from a page
+  const hint = await src("hint.html");
+  assert.equal(/<script|\son[a-z]+=|javascript:/i.test(hint), false);
+  assert.ok(hint.includes("このタブはグループ外です"));
+});
+
 // ================================================================ pause, timer
 test("PAUSE ends access: everything is refused; an unknown pause state counts as paused", () => {
   for (const paused of [true, undefined, null, "false", 0]) {
@@ -244,13 +272,14 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
   // Chrome gives it when the operator presses the enable button and accepts.
   assert.equal(m.host_permissions, undefined);
   assert.deepEqual(m.optional_host_permissions, [BROAD_ORIGIN]);
-  assert.equal(m.action.default_popup, undefined);
-  assert.deepEqual(m.side_panel, { default_path: "panel.html" });
+  // no global side panel: it is switched on per tab, for group tabs only
+  assert.equal(m.side_panel, undefined);
+  assert.equal(m.action.default_popup, "hint.html");
   for (const k of ["optional_permissions", "host_permissions", "content_scripts",
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.3.0");
+  assert.equal(m.version, "0.3.1");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -537,7 +566,7 @@ test("RULING 4: there is NO lasting 'never ask' - the flag lives in memory and i
 test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, the CLI or the config", async () => {
   const panel = await code("panel.js");
   const types = [...panel.matchAll(/type: "([a-z-]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual([...new Set(types)], ["ask-always", "chat-send", "confirm-answer", "new-conversation", "pair", "pause", "state", "timer"]);
+  assert.deepEqual([...new Set(types)], ["ask-always", "chat-send", "confirm-answer", "new-conversation", "pair", "pause", "state", "timer", "update"]);
   const html = await src("panel.html");
   for (const bad of ["今後", "二度と", "常に許可", "ずっと", "never", "always allow"]) {
     assert.equal(html.includes(bad) || panel.includes(bad), false, bad);
@@ -591,12 +620,13 @@ test("panel: operator controls are accepted only from the extension's own panel 
 test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no grant buttons", async () => {
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(ids, ["askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
-    "menu", "more", "newChat", "pair", "setup", "setupText", "status", "statusText", "timerOff", "toggle"]);
+  assert.deepEqual(ids, ["about", "askAlways", "askSep", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "enable",
+    "menu", "more", "newChat", "pair", "reload", "setup", "setupText", "status", "statusText", "timerOff", "toggle",
+    "update", "updateNow", "updateText", "version"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
   }
-  assert.match(html, /<img src="icons\/icon-32\.png"/); // the SciTeX mark
+  assert.match(html, /<img src="icons\/icon-48\.png"/); // the SciTeX mark
   // the worker keeps no log and hands none to the panel; the audit line leaves with the answer
   const bg = await code("background.js");
   assert.equal(/logLine|log:|\blog\b\.push/.test(bg), false);
