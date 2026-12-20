@@ -451,10 +451,14 @@ export const LINK = {
   busy: "refused: another extension is already connected",
 };
 
+const pairingSteps = String.raw`Windowsで Win＋E を押し、エクスプローラーのアドレス欄に次の場所を貼り付けて Enter を押します。
+%USERPROFILE%\scitex-browser-bridge
+「ペアリング開始.cmd」（拡張子が非表示なら「ペアリング開始」）をダブルクリックし、3分以内にこの画面の「ペアリング」を押してください。`;
+
 export function linkAdvice(link, configured) {
-  if (configured !== true) return "ブリッジとつなぎます。フォルダー scitex-browser-bridge の「ペアリング開始」を実行し、3分以内に「ペアリング」を押してください。";
-  if (link === LINK.closed) return "ペアリングの受付が開いていません。先に「ペアリング開始」を実行してから「ペアリング」を押してください。これまでの接続設定は残しています。";
-  if (link === LINK.unpaired) return "ブリッジがこの拡張を登録していません。フォルダー scitex-browser-bridge の「ペアリング開始」を実行し、3分以内に「ペアリング」を押してください。";
+  if (configured !== true) return "ブリッジとつなぎます。\n" + pairingSteps;
+  if (link === LINK.closed) return "受付時間外です。これまでの接続設定は残しています。\n" + pairingSteps;
+  if (link === LINK.unpaired) return "ブリッジにこの拡張が登録されていません。\n" + pairingSteps;
   if (link === LINK.busy) return "別の拡張がすでにブリッジに接続しています。";
   return "ブリッジに接続できません（起動していないか、再起動中です）。30秒以内に自動で再接続します。ペアリングのやり直しは不要です。";
 }

@@ -261,7 +261,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.9");
+  assert.equal(m.version, "0.4.10");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -955,7 +955,15 @@ test("pairing: the panel says why it is not connected, and what to do", () => {
     assert.ok(t.includes("自動で再接続します") && t.includes("ペアリングのやり直しは不要です"), String(link));
   }
   // the bridge does not know this extension: the launcher first, then the button
-  assert.ok(linkAdvice(LINK.unpaired, true).includes("「ペアリング開始」を実行し、3分以内に「ペアリング」"));
+  for (const [link, configured] of [["", false], [LINK.unpaired, true], [LINK.closed, true]]) {
+    const advice = linkAdvice(link, configured);
+    assert.ok(advice.includes("\n%USERPROFILE%\\scitex-browser-bridge\n"));
+    assert.ok(advice.includes("ペアリング開始.cmd"));
+    assert.ok(advice.includes("3分以内にこの画面の「ペアリング」"));
+  }
+  for (const link of [LINK.busy, "disconnected"]) {
+    assert.ok(!linkAdvice(link, true).includes("ペアリング開始.cmd"));
+  }
   // he pressed the button with no pairing window open: nothing was lost
   assert.ok(linkAdvice(LINK.closed, true).includes("これまでの接続設定は残しています"));
   assert.ok(linkAdvice(LINK.busy, true).includes("別の拡張"));
