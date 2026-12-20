@@ -5,7 +5,7 @@ import {
   GROUP_TITLE, READ_COMMANDS, WRITE_COMMANDS, BROAD_ORIGIN, FIELD_RULES, ACT_CHOICES,
   accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, actDeadline, actExpired,
   isLoginUrl, siteHost, signedOutLine, isMoneyUrl, confirmReason, sensitiveField, authorize,
-  isPanelSender, cleanChatText, CHAT_MAX, auditRecord, panelTitle, LINK, linkAdvice,
+  isPanelSender, cleanChatText, CHAT_MAX, auditRecord, panelTitle, LINK, needsPairing, linkAdvice,
   UNLOCK_MS, PANEL_GESTURE_TIERS, OWNER_HINT, denialReason, unlockCovers,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
 import {
@@ -261,7 +261,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.10");
+  assert.equal(m.version, "0.4.11");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -952,10 +952,13 @@ test("pairing: the panel says why it is not connected, and what to do", () => {
   // the bridge restarted or is down: wait, do not pair again
   for (const link of ["bridge not reachable", "disconnected", "never connected", "", undefined]) {
     const t = linkAdvice(link, true);
-    assert.ok(t.includes("自動で再接続します") && t.includes("ペアリングのやり直しは不要です"), String(link));
+    assert.equal(needsPairing(link, true), false);
+    assert.ok(t.includes("操作不要") && t.includes("もう一度送信"));
+    assert.ok(t.includes("自動で再接続を試みます") && t.includes("ペアリングのやり直しは不要です"), String(link));
   }
   // the bridge does not know this extension: the launcher first, then the button
   for (const [link, configured] of [["", false], [LINK.unpaired, true], [LINK.closed, true]]) {
+    assert.equal(needsPairing(link, configured), true);
     const advice = linkAdvice(link, configured);
     assert.ok(advice.includes("\n%USERPROFILE%\\scitex-browser-bridge\n"));
     assert.ok(advice.includes("ペアリング開始.cmd"));
@@ -966,6 +969,7 @@ test("pairing: the panel says why it is not connected, and what to do", () => {
   }
   // he pressed the button with no pairing window open: nothing was lost
   assert.ok(linkAdvice(LINK.closed, true).includes("これまでの接続設定は残しています"));
+  assert.equal(needsPairing(LINK.busy, true), false);
   assert.ok(linkAdvice(LINK.busy, true).includes("別の拡張"));
   for (const configured of [false, undefined, null]) assert.ok(linkAdvice("anything", configured).startsWith("ブリッジとつなぎます。"), String(configured));
 });

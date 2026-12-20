@@ -455,12 +455,16 @@ const pairingSteps = String.raw`Windowsで Win＋E を押し、エクスプロ�
 %USERPROFILE%\scitex-browser-bridge
 「ペアリング開始.cmd」（拡張子が非表示なら「ペアリング開始」）をダブルクリックし、3分以内にこの画面の「ペアリング」を押してください。`;
 
+export function needsPairing(link, configured) {
+  return configured !== true || link === LINK.unpaired || link === LINK.closed;
+}
+
 export function linkAdvice(link, configured) {
   if (configured !== true) return "ブリッジとつなぎます。\n" + pairingSteps;
   if (link === LINK.closed) return "受付時間外です。これまでの接続設定は残しています。\n" + pairingSteps;
   if (link === LINK.unpaired) return "ブリッジにこの拡張が登録されていません。\n" + pairingSteps;
   if (link === LINK.busy) return "別の拡張がすでにブリッジに接続しています。";
-  return "ブリッジに接続できません（起動していないか、再起動中です）。30秒以内に自動で再接続します。ペアリングのやり直しは不要です。";
+  return "接続待ちです。今は操作不要です。\nペアリングのやり直しは不要です。30秒ごとに自動で再接続を試みます。\n送信に失敗した場合はこの案内が消えてから、もう一度送信してください。";
 }
 
 // ------------------------------------------- the one press on a sign-in page

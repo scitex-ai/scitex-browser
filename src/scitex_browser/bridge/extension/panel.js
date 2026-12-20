@@ -1,7 +1,7 @@
 // Side panel: a chat, a pause button and one status line. Everything shown
 // here is written with textContent; nothing from a web page is ever inserted
 // as HTML. The input box is the only source of operator -> agent messages.
-import { BROAD_ORIGIN, panelTitle, linkAdvice } from "./guard.js";
+import { BROAD_ORIGIN, panelTitle, needsPairing, linkAdvice } from "./guard.js";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
 import { shortHash, KIND_JA } from "./approvals.js";
 import { createAttachments } from "./attach.js";
@@ -187,7 +187,7 @@ async function render() {
   const needPair = st.access && !st.connected;
   $("setup").hidden = st.access && !needPair;
   $("enable").hidden = st.access;
-  $("pair").hidden = !needPair;
+  $("pair").hidden = !needPair || !needsPairing(st.link, st.configured);
   $("setupText").textContent = !st.access
     ? "最初に1回だけ押してください（Chrome の確認が出ます）。"
     : needPair ? linkAdvice(st.link, st.configured) : "";
