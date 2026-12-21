@@ -269,7 +269,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.11");
+  assert.equal(m.version, "0.4.12");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -463,8 +463,8 @@ test("FLOOR B: the page applies that same rule, counting every password input, h
   assert.equal([...page.matchAll(/const loginUrl = new RegExp\(rules\.loginHost, "i"\)\.test\(location\.hostname\) \|\| new RegExp\(rules\.loginPath, "i"\)\.test\(location\.pathname\);/g)].length, 2);
   assert.equal(/passwordInputs = [^;]*(visible|shown)/.test(page), false);
   // used after the type and autocomplete checks, and only to clear an `ident` match
-  assert.match(page, /if \(ac && new RegExp\(rules\.autocomplete, "i"\)\.test\(ac\)\) return true;\s*const ident = [^;]+;\s*return new RegExp\(rules\.ident, "i"\)\.test\(ident\) && !plainUser\(t, ident\);/);
-  assert.match(page, /const ident = \[f\.name, f\.id, f\.label, f\.placeholder\]\.join\(" "\);\s*const m = new RegExp\(rules\.ident, "i"\)\.exec\(ident\);\s*return m && !plainUser\(f\.type, ident\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
+  assert.match(page, /if \(ac && new RegExp\(rules\.autocomplete, "i"\)\.test\(ac\)\) return true;\s*const own = [^;]+;\s*const ident = new RegExp\(rules\.describes, "i"\)\.test\(own\) \? own : [^;]+;\s*return new RegExp\(rules\.ident, "i"\)\.test\(ident\) && !plainUser\(t, ident\);/);
+  assert.match(page, /const own = \[f\.name, f\.id\]\.join\(" "\);\s*const ident = new RegExp\(rules\.describes, "i"\)\.test\(own\) \? own : \[own, f\.label, f\.placeholder\]\.join\(" "\);\s*const m = new RegExp\(rules\.ident, "i"\)\.exec\(ident\);\s*return m && !plainUser\(f\.type, ident\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
   assert.equal([...page.matchAll(/plainUser\(/g)].length, 2);
   // the page's line, run on the cases: the page's own facts decide
   const run = (type, ident, passwordInputs, loginUrl) => new Function("rules", "passwordInputs", "loginUrl", "type", "ident",
@@ -541,8 +541,8 @@ test("USERNAME 5: autocomplete=username with no password box is refused", async 
   }
   // in the page the autocomplete check returns before the user-name rule is reached
   const page = await code("page.js");
-  assert.match(page, /if \(ac && new RegExp\(rules\.autocomplete, "i"\)\.test\(ac\)\) return true;\s*const ident = /);
-  assert.match(page, /if \(f\.autocomplete && new RegExp\(rules\.autocomplete, "i"\)\.test\(f\.autocomplete\)\) return "autocomplete=" \+ f\.autocomplete;\s*const ident = /);
+  assert.match(page, /if \(ac && new RegExp\(rules\.autocomplete, "i"\)\.test\(ac\)\) return true;\s*const own = /);
+  assert.match(page, /if \(f\.autocomplete && new RegExp\(rules\.autocomplete, "i"\)\.test\(f\.autocomplete\)\) return "autocomplete=" \+ f\.autocomplete;\s*const own = /);
 });
 
 test("USERNAME 6: a 'GitHub username' text input on a no-password, non-sign-in form is fillable and shown", async () => {
@@ -975,4 +975,19 @@ test("pairing: pressing the button NEVER throws away the pairing he has", async 
   // the panel shows the reason, in the words of steps.js (steps.test.mjs)
   const panel = await code("panel.js");
   assert.match(panel, /renderStep\(st && \{ \.\.\.st, pairing: pairSteps, triedAt \}\);/);
+});
+
+test("a free-text note about a token is ordinary; the token and auth fields are still secret", () => {
+  const free = { passwordInputs: 0, loginUrl: false };
+  // GitHub's classic-token Note (2026-12-22: refused as 'auth' from 'oauth', then 'token' from its placeholder)
+  assert.equal(sensitiveField({ type: "text", name: "oauth_access[description]", id: "oauth_access_description",
+    label: "Note", placeholder: "What’s this token for?", ...free }), "");
+  assert.equal(sensitiveField({ type: "text", name: "comment", label: "Why do you need this secret?", ...free }), "");
+  // still secret: a description-named field of a secret type, secret words in its own name, real auth/token fields
+  assert.notEqual(sensitiveField({ type: "password", name: "description", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "text", name: "note_token", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "text", name: "auth_code", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "text", name: "x-auth", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "text", name: "q", label: "Access token", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "text", name: "q", placeholder: "Paste your token", ...free }), "");
 });

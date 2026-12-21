@@ -470,21 +470,21 @@ test("C: on an unlocked host secret fields are exactly as secret as anywhere", a
 const button = { label: "次へ", kind: "button", isLink: false, isField: false, submits: false };
 const link = { label: "迷惑メール設定", kind: "link", isLink: true, href: "https://cp.onamae.ne.jp/mail/spam" };
 
-test("D: on an unlocked host every fill and every click that is not a plain link is asked", () => {
+test("D: on an unlocked host his unlock is the grant; irreversible steps are still asked one by one", () => {
   const u = "cp.onamae.ne.jp";
-  assert.notEqual(confirmReason({ cmd: "fill", element: { isField: true, label: "差出人" }, unlocked: u }), "");
-  assert.notEqual(confirmReason({ cmd: "click", element: button, unlocked: u }), "");
-  assert.notEqual(confirmReason({ cmd: "click", element: { ...button, label: "x", submits: true, formMethod: "get" }, unlocked: u }), "");
-  assert.notEqual(confirmReason({ cmd: "click", element: { label: "タブ", kind: "button" }, unlocked: u }), "");
-  assert.notEqual(confirmReason({ cmd: "click", element: undefined, unlocked: u }), "");
-  assert.notEqual(confirmReason({ cmd: "click", element: { ...link, isLink: "true" }, unlocked: u }), "");
-  // a plain link is a navigation: asked by its address, as everywhere
+  // ordinary typing and clicking: not asked, exactly as on an ordinary site (operator 2026-12-22)
+  assert.equal(confirmReason({ cmd: "fill", element: { isField: true, label: "差出人" }, unlocked: u }), "");
+  assert.equal(confirmReason({ cmd: "click", element: button, unlocked: u }), "");
+  assert.equal(confirmReason({ cmd: "click", element: { label: "repo", kind: "checkbox", isLink: false }, unlocked: u }), "");
   assert.equal(confirmReason({ cmd: "click", element: link, unlocked: u }), "");
+  // still asked there, each time: unknown element, POST submit, action labels, money links and pages, dialog buttons
+  assert.notEqual(confirmReason({ cmd: "click", element: undefined, unlocked: u }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: { ...button, label: "x", submits: true, formMethod: "post" }, unlocked: u }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: { ...button, label: "Generate token", submits: true, formMethod: "post" }, unlocked: u }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: { ...button, label: "送信" }, unlocked: u }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: { ...button, label: "続ける", inDialog: true }, unlocked: u }), "");
   assert.notEqual(confirmReason({ cmd: "click", element: { ...link, href: "https://cp.onamae.ne.jp/mail/delete?id=3" }, unlocked: u }), "");
   assert.notEqual(confirmReason({ cmd: "open", targetUrl: "https://cp.onamae.ne.jp/account/cancel", unlocked: u }), "");
-  // the same elements on an ordinary site are not asked: the stricter rule is the unlock's
-  assert.equal(confirmReason({ cmd: "fill", element: { isField: true, label: "差出人" }, unlocked: "" }), "");
-  assert.equal(confirmReason({ cmd: "click", element: { label: "メニュー", kind: "button", isLink: false }, unlocked: "" }), "");
 });
 
 test("TIER 1: a domain-management host is refused for every command until the owner unlocks it, and only that host", () => {
@@ -506,12 +506,12 @@ test("TIER 1: a domain-management host is refused for every command until the ow
     rec({ host: "onamae.com", category: "domain management" })]) {
     assert.equal(authorize({ ...base, cmd: "click", tab, unlocks: [other], now: NOW + 1000 }).ok, false, JSON.stringify(other));
   }
-  // and once unlocked, every click that is not a plain link and every fill is asked
-  assert.notEqual(confirmReason({ cmd: "click", element: { label: "次へ", kind: "button", isLink: false }, unlocked: host }), "");
-  assert.notEqual(confirmReason({ cmd: "fill", element: { isField: true, label: "ネームサーバー1" }, unlocked: host }), "");
+  // and once unlocked, ordinary steps run; a submit is still asked
+  assert.equal(confirmReason({ cmd: "fill", element: { isField: true, label: "ネームサーバー1" }, unlocked: host }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: { label: "設定する", kind: "button", isLink: false }, unlocked: host }), "");
 });
 
-test("D: on an unlocked host every question is asked, one by one, and a yes is void if anything changed", async () => {
+test("D: on an unlocked host every question that is asked is asked one by one, and a yes is void if anything changed", async () => {
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   assert.match(handle, /if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked \}\)\) \{\s*const text = unlocked && cmd !== "open"/);

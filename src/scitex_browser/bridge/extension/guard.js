@@ -30,11 +30,13 @@
 //       line (confirmReason), each one by itself. Nothing silences that, for
 //       any length of time: there is no "do not ask".
 //
-// OWNER UNLOCK: on an unlocked host (B) is unchanged, and (C) is stricter:
-// every fill and every click that is not a plain link is asked, each time,
-// and "not in this conversation" does not apply there.
+// OWNER UNLOCK: lifts (A) for one host and tab; (B) and (C) stay as everywhere.
+// His unlock IS the grant for ordinary typing and clicking (operator 2026-12-22:
+// a question per checkbox is a broken tool); money, irreversible actions, form
+// submissions and dialog buttons are still asked, each one by itself.
 
 import { urlDenial } from "./denylist.js";
+import { LOGIN_HOST, LOGIN_PATH } from "./fields.js";
 
 export const GROUP_TITLE = "SciTeX Agents";
 
@@ -113,9 +115,6 @@ export function actExpired(actUntil, now) {
 // Signing in is the operator's alone. Used to tell him, in one chat line, that
 // a site has signed him out.
 // The same two patterns go to the page (FIELD_RULES.loginHost / loginPath).
-const LOGIN_HOST = "(^|\\.)(login|signin|sso|auth|idp)\\d*\\.";
-// a whole path segment: /login, /users/sign_in, /Login.aspx - not /blog/login-tips
-const LOGIN_PATH = "(^|\\/)(log[-_]?in|sign[-_]?in|logon|sso|authenticate|reauth)(\\.[a-z0-9]+)?(\\/|$)";
 export function isLoginUrl(url) {
   let u;
   try {
@@ -177,16 +176,10 @@ export function isMoneyUrl(url) {
 // element: what page.js reports for the target of a click
 //   { label, href, isLink, submits, formMethod, formAction, inDialog }
 // unlocked: the host the owner unlocked for this command ("" on ordinary sites).
+// The rules are the same there: his unlock is the grant (see OWNER UNLOCK);
+// `unlocked` only changes how a question is worded (unlockedQuestion).
 // Returns "" when no confirmation is needed, else the reason shown to him.
-export function confirmReason({ cmd, targetUrl, element, unlocked }) {
-  if (unlocked) {
-    // Mail and console pages: typing and every control that is not a plain
-    // link is asked, whatever its label says.
-    if (cmd === "fill") return "typing on a site the owner unlocked";
-    if (cmd === "click" && !(element && typeof element === "object" && element.isLink === true)) {
-      return "action on a site the owner unlocked";
-    }
-  }
+export function confirmReason({ cmd, targetUrl, element }) {
   if (cmd === "open") return isMoneyUrl(targetUrl) ? "money or irreversible page" : "";
   if (cmd === "fill") return ""; // typing changes nothing by itself; secret fields are refused elsewhere
   if (cmd !== "click") return "";
@@ -207,50 +200,9 @@ export function confirmReason({ cmd, targetUrl, element, unlocked }) {
   return "";
 }
 
-// -------------------------------------------------------------------- fields
-// Fields whose value is never shown to an agent and that an agent never
-// fills. The same rules are handed to the injected page functions.
-// USERNAME: a name a person signs in with. Secret wherever there is something
-// to sign in to; an ordinary field on a page that has none (plainUsername).
-const USERNAME = "login|user.?(id|name)|ログイン";
-// IDENT_OTHER: secret everywhere, whatever the page.
-const IDENT_OTHER = [
-    "passw|pwd|passcode|passphrase|passkey|member.?(id|no)|account.?(no|num|id)",
-    "card|cvv|cvc|csc|security.?code|expir|secret|otp|one.?time|totp|mfa|2fa|verif|auth|token|\\bpin\\b|\\bcode\\b",
-    "ninsho|ninshou|anshou|kouza|bangou",
-    "認証|暗証|パスワード|カード|セキュリティコード|ワンタイム|確認コード|口座|有効期限|会員番号|お客様番号|秘密",
-].join("|");
-export const FIELD_RULES = {
-  types: ["password", "hidden", "file"],
-  autocomplete: "^cc-|password|username|one-time-code|webauthn",
-  ident: USERNAME + "|" + IDENT_OTHER, username: USERNAME, identOther: IDENT_OTHER,
-  loginHost: LOGIN_HOST, loginPath: LOGIN_PATH,
-};
-
-// A public form may ask for a user name on some other service
-// with nothing to sign in to. Such a field is ordinary ONLY when all hold:
-//   - it is a text input (the type and autocomplete rules have already passed);
-//   - its names match USERNAME and nothing in IDENT_OTHER;
-//   - the page reports no password input at all, hidden ones counted;
-//   - the page's address is not a sign-in address.
-// A fact the page did not report counts against it.
-function plainUsername(field, type, ident) {
-  return type === "text" && field.passwordInputs === 0 && field.loginUrl === false &&
-    new RegExp(FIELD_RULES.username, "i").test(ident) && !new RegExp(FIELD_RULES.identOther, "i").test(ident);
-}
-
-// field: { type, autocomplete, name, id, label, placeholder, passwordInputs, loginUrl }
-// Returns "" for an ordinary field, else why it is treated as secret.
-export function sensitiveField(field) {
-  if (!field || typeof field !== "object") return "unknown field";
-  const type = String(field.type || "text").toLowerCase();
-  if (FIELD_RULES.types.includes(type)) return type + " field";
-  const ac = String(field.autocomplete || "").toLowerCase();
-  if (ac && new RegExp(FIELD_RULES.autocomplete, "i").test(ac)) return "autocomplete=" + ac;
-  const ident = [field.name, field.id, field.label, field.placeholder].map((v) => String(v || "")).join(" ");
-  const m = new RegExp(FIELD_RULES.ident, "i").exec(ident);
-  return m && !plainUsername(field, type, ident) ? "field named like a secret (" + m[0] + ")" : "";
-}
+// ---------------------------------------- fields: FIELD_RULES, sensitiveField
+// live in fields.js, re-exported here so every importer keeps one entry point.
+export { FIELD_RULES, sensitiveField } from "./fields.js";
 
 // ----------------------------------------------------------------- authorize
 const deny = (reason) => ({ ok: false, reason });

@@ -19,7 +19,8 @@ export function pageSnapshot(maxText, rules) {
     if (rules.types.includes(t)) return true;
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
     if (ac && new RegExp(rules.autocomplete, "i").test(ac)) return true;
-    const ident = [el.getAttribute("name"), el.id, labelOf(el), el.getAttribute("placeholder")].map((v) => v || "").join(" ");
+    const own = [el.getAttribute("name"), el.id].map((v) => v || "").join(" ");
+    const ident = new RegExp(rules.describes, "i").test(own) ? own : [own, labelOf(el), el.getAttribute("placeholder") || ""].join(" ");
     return new RegExp(rules.ident, "i").test(ident) && !plainUser(t, ident);
   };
   const visible = (el) => {
@@ -115,7 +116,8 @@ export function pageAct(action, selector, value, rules) {
     const f = fieldInfo(el);
     if (rules.types.includes(f.type)) return f.type + " field";
     if (f.autocomplete && new RegExp(rules.autocomplete, "i").test(f.autocomplete)) return "autocomplete=" + f.autocomplete;
-    const ident = [f.name, f.id, f.label, f.placeholder].join(" ");
+    const own = [f.name, f.id].join(" ");
+    const ident = new RegExp(rules.describes, "i").test(own) ? own : [own, f.label, f.placeholder].join(" ");
     const m = new RegExp(rules.ident, "i").exec(ident);
     return m && !plainUser(f.type, ident) ? "field named like a secret (" + m[0] + ")" : "";
   };
