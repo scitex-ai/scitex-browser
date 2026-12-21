@@ -62,6 +62,7 @@ rule and empirical verification table.
 * [14_auth-stealth-remote](14_auth-stealth-remote.md) — OAuth, stealth, ZenRows, CAPTCHA
 * [15_flows-dedicated-profile](15_flows-dedicated-profile.md) — Dedicated-profile launcher; GitHub fine-grained token flow (value to a callback only)
 * [16_bridge](16_bridge.md) — `scitex-browser-bridge`: agents operate the operator's own Chrome, tab group "SciTeX Agents" only, with a chat side panel and a fixed safety floor
+* [17_agent-browser](17_agent-browser.md) — `scitex-browser-agent`: a separate research profile over loopback DevTools for public and low-consequence sites; refused sites stop the job
 
 
 ## Environment

@@ -205,6 +205,55 @@ test("store: session storage only; an item is claimed once, so two clicks cannot
   assert.equal([...st.matchAll(/chrome\.storage\.session\.set\(/g)].length, 5);
 });
 
+test("SAFETY: cancelling a queued item can only end it cancelled or denied - never running, never done", async () => {
+  const live = (id) => item({ id, created: Date.now(), expires: Date.now() + APPROVAL_TTL_MS });
+  const status = (c, id) => c.data.approvals.find((it) => it.id === id).status;
+  const c = fakeChrome();
+  // the agent withdraws its own item (the call background.js makes for `approvals cancel`)
+  await addApproval(live(1));
+  const gone = await finishApproval(1, [PENDING], "cancelled", cancelled("cancelled by the agent"));
+  assert.deepEqual([gone.status, gone.result.ok], ["cancelled", false]);
+  // nothing afterwards moves it on: no claim (his late yes), no done, no second ending
+  assert.equal(await claimApproval(1), null);
+  assert.equal(await finishApproval(1, [RUNNING], "done", { ok: true }), null);
+  assert.equal(await finishApproval(1, [PENDING], "denied", { ...DENIED }), null);
+  assert.equal(status(c, 1), "cancelled");
+  // pause, new conversation, new pairing: the same for every waiting item
+  await addApproval(live(2));
+  assert.deepEqual((await cancelApprovals("new conversation")).map((it) => [it.id, it.status]), [[2, "cancelled"]]);
+  assert.equal(await claimApproval(2), null);
+  assert.equal(await finishApproval(2, [RUNNING], "done", { ok: true }), null);
+  assert.equal(status(c, 2), "cancelled");
+  // a cancel racing his yes: exactly one wins, and a won cancel leaves nothing to run
+  for (const order of ["cancel-first", "claim-first"]) {
+    await addApproval(live(3));
+    const cancel = () => finishApproval(3, [PENDING], "cancelled", cancelled("cancelled by the agent"));
+    const claim = () => claimApproval(3);
+    const [a, b] = order === "cancel-first" ? await Promise.all([cancel(), claim()]) : (await Promise.all([claim(), cancel()])).reverse();
+    assert.equal([a, b].filter(Boolean).length, 1, order);
+    if (a) {
+      assert.equal(status(c, 3), "cancelled", order);
+      assert.equal(await finishApproval(3, [RUNNING], "done", { ok: true }), null, order);
+    } else {
+      assert.equal(status(c, 3), RUNNING, order); // his yes won; the cancel did not relabel it
+    }
+    c.data.approvals = c.data.approvals.filter((it) => it.id !== 3);
+  }
+  // a running item is not cancelled after the fact: cancel never claims an outcome it did not cause
+  await addApproval(live(4));
+  await claimApproval(4);
+  assert.equal(await finishApproval(4, [PENDING], "cancelled", cancelled("cancelled by the agent")), null);
+  assert.deepEqual(await cancelApprovals("paused"), []);
+  assert.equal(status(c, 4), RUNNING);
+  // in the shipped code every ending from PENDING is cancelled or denied; done comes only from RUNNING
+  const bg = await code("background.js");
+  const endings = [...bg.matchAll(/finishApproval\([^,]+, \[(\w+)\], "(\w+)"/g)].map((m) => m[1] + "->" + m[2]);
+  assert.equal(endings.length, [...bg.matchAll(/finishApproval\(/g)].length);
+  assert.deepEqual([...new Set(endings)].sort(), ["PENDING->cancelled", "PENDING->denied", "RUNNING->done"]);
+  const st = await code("approvalstore.js");
+  assert.match(st, /if \(approvals\[i\] && approvals\[i\]\.status === PENDING\) \{\s*approvals\[i\] = finish\(approvals\[i\], "cancelled", cancelled\(reason\), Date\.now\(\)\);/);
+});
+
 test("SAFETY: the yes comes from the panel page only - no agent command, relay message or web page can approve", async () => {
   const bg = await code("background.js");
   // answer() and answerBatch(): defined once, called once, from the panel-gated listener

@@ -51,6 +51,7 @@ all = [
 
 [project.scripts]
 scitex-browser-bridge = "scitex_browser.bridge._cli:main"
+scitex-browser-agent = "scitex_browser.agent_browser._agent_cli:main"
 
 [project.urls]
 Homepage = "https://github.com/ywatanabe1989/scitex-browser"

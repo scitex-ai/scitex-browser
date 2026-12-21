@@ -25,6 +25,12 @@ Full description, permissions and known limits:
   Go on with other work and collect the result with `approvals wait <id>`.
   Never resend the command; a "no", an expiry or a "changed" is an answer.
 - Password, one-time-code and card fields are never read or filled.
+  A user-name field is secret too, except (since 0.4.9) a plain text input
+  on a page with no password input and no sign-in address, such as a public
+  form asking for a "GitHub username". Residual: password boxes are counted
+  in the top document only. A login that puts its password field in a frame
+  is not detected, so a username there may be filled; the password itself
+  is never filled and no login completes.
 - An answer with `signInRequired: true`, or `denied: sign-in page`, means the
   site signed him out. Stop. The panel has already asked him to sign in again;
   never touch a sign-in form. The one thing possible there, only when he asks
