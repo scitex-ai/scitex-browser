@@ -544,12 +544,12 @@ def test_setup_ships_extension_whose_panelscope_suite_passes():
 
 def test_setup_ships_the_relay_with_its_pin_module_and_pin_file():
     # Arrange
-    source = pathlib.Path(cli.__file__).read_text()
+    source = (pathlib.Path(cli.__file__).parent / "_host.py").read_text()
     start = source.index("def setup(cfg, stage):")
     # Act
     shipped = source[start : source.index("capture_output=True", start)]
     # Assert: test__pin.py keeps that pin file equal to the extension sources
-    assert all(name in shipped for name in ('"_server.py"', '"_pin.py"', '"extension.sha256"', '"extension"'))
+    assert all(name in shipped for name in ('"_server.py"', '"_pin.py"', '"_files.py"', '"_inbox.py"', '"extension.sha256"', '"extension"'))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

@@ -44,18 +44,25 @@ import time
 from websockets.asyncio.server import serve
 
 try:
-    from . import _files, _pin
+    from . import _files, _inbox, _pin
 except ImportError:  # run as a script on the browser host, the modules beside it
     import _files
+    import _inbox
     import _pin
 
+# The chat inbox lives in _inbox.py; these names stay importable from here.
+CHAT_MAX = _inbox.CHAT_MAX
+INBOX_KEEP = _inbox.INBOX_KEEP
+PROVENANCE = _inbox.PROVENANCE
+ROUTE = _inbox.ROUTE
+route_chat = _inbox.route_chat
+default_agent = _inbox.default_agent
+inbox_put = _inbox.inbox_put
+inbox_take = _inbox.inbox_take
+_write_private = _files._write_private
+_append_private = _files._append_private
+
 MAX_SIZE = 8 * 1024 * 1024
-CHAT_MAX = 2000
-INBOX_KEEP = 200
-PROVENANCE = "operator via browser chat"
-ROUTE = re.compile(
-    r"^\s*(?:\[([A-Za-z0-9_-]{1,40})\]|@([A-Za-z0-9_-]{1,40}))[\s:：,、]*"
-)
 VERSION = re.compile(r"^\d+(\.\d+){1,3}$")
 RELOAD = _pin.RELOAD
 HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
@@ -63,12 +70,6 @@ UNLOCKS_KEEP = 8
 CLOSE_DENIED = 4001
 CLOSE_BUSY = 4003
 
-
-def _write_private(path, text):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.chmod(path, 0o600)
 
 
 def read_or_create_token(path):
@@ -111,73 +112,6 @@ def note(text):
     """One line in bridge.log (stderr). Never a token, never page content."""
     sys.stderr.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), text))
     sys.stderr.flush()
-
-
-def route_chat(text):
-    """Split a leading `[name]` or `@name` tag off a chat line.
-
-    Returns (to, body). `to` is "" when there is no tag: the default agent
-    takes it. The tag form is the one used for mail routing.
-    """
-    m = ROUTE.match(text)
-    if not m:
-        return "", text.strip()
-    body = text[m.end() :].strip()
-    return (m.group(1) or m.group(2)).lower(), body or text.strip()
-
-
-def _append_private(path, line):
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a") as f:
-        f.write(line + "\n")
-
-
-def inbox_put(state_dir, text, seq, files=()):
-    """Store one operator message. Called only from the extension connection.
-
-    ``files``: paths of images he attached, saved by `_files.save_image`.
-    """
-    files = [str(p) for p in files][: _files.IMAGES_MAX]
-    if not isinstance(text, str):
-        return None
-    text = text.strip()[:CHAT_MAX]
-    if not text and not files:
-        return None
-    to, body = route_chat(text)
-    rec = {
-        "id": "%d-%d" % (int(time.time() * 1000), seq),
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "from": PROVENANCE,
-        "to": to,
-        "text": body,
-    }
-    if files:
-        rec["files"] = files
-    _append_private(state_dir / "inbox.jsonl", json.dumps(rec, ensure_ascii=False))
-    return rec
-
-
-def inbox_take(state_dir, agent, take_default):
-    """The latest messages addressed to `agent` (read-only).
-
-    Reading changes nothing here, so a poll whose answer is lost on the way
-    loses no message; the caller remembers which ids it has already seen.
-    """
-    agent = str(agent or "").lower()
-    out = []
-    try:
-        lines = (state_dir / "inbox.jsonl").read_text().splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        mine = rec.get("to") == agent or (rec.get("to") == "" and take_default)
-        if agent and mine:
-            out.append(rec)
-    return out[-INBOX_KEEP:]
 
 
 def clean_unlocks(value):
@@ -307,19 +241,24 @@ def make_handler(
                     if msg.get("type") == "chat":
                         asked = msg.get("images")
                         files = _files.claim_files(state["images"], asked)
-                        inbox_put(
+                        rec = inbox_put(
                             state_dir, msg.get("text") or "", next(state["ids"]), files
                         )
-                        if isinstance(asked, list) and asked:
-                            await ws.send(
-                                json.dumps(
-                                    {
-                                        "type": "chat-saved",
-                                        "saved": len(files),
-                                        "refused": max(0, len(asked) - len(files)),
-                                    }
-                                )
+                        # Said back at once: stored, for whom (the panel shows it
+                        # under his line), and how many of his images were kept.
+                        asked = asked if isinstance(asked, list) else []
+                        await ws.send(
+                            json.dumps(
+                                {
+                                    "type": "chat-saved",
+                                    "ref": str(msg.get("ref") or "")[:40],
+                                    "stored": rec is not None,
+                                    "to": rec["to"] if rec else "",
+                                    "saved": len(files),
+                                    "refused": max(0, len(asked) - len(files)),
+                                }
                             )
+                        )
                         continue
                     if msg.get("type") == "reload-approved":
                         # He said yes in the panel, perhaps hours after the

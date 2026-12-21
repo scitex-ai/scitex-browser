@@ -22,7 +22,11 @@ const base = { allowWrite: false, paused: false, expired: false, access: true, p
 const inGroup = { ...base, tab: agentTab, group: agentGroup };
 const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
-const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
+// The service worker is background.js and the modules split out of it
+// (link.js, owner.js, queue.js): read as one text wherever a test reads background.js.
+const WORKER = ["link.js", "owner.js", "queue.js", "background.js"];
+const read = (n) => readFile(new URL(ALL + "extension/" + n, import.meta.url), "utf8");
+const src = async (name) => (name === "background.js" ? (await Promise.all(WORKER.map(read))).join("\n") : read(name));
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
 const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js", "steps.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
@@ -180,7 +184,7 @@ test("PAUSE stops in-flight actions and cancels everything waiting for his yes",
   const bg = await code("background.js");
   const m = /if \(changes\.paused\.newValue !== false\) \{([\s\S]*?)\}/.exec(bg);
   assert.ok(m);
-  for (const part of ["killGen++;", "reloadArmed = null;", "denyAllConfirms();"]) assert.ok(m[1].includes(part), part);
+  for (const part of ["killGen++;", "armReload(null);", "denyAllConfirms();"]) assert.ok(m[1].includes(part), part);
   assert.match(bg, /if \(stopped\(\) && result\.ok\) result = \{ ok: false/);
 });
 
@@ -897,8 +901,8 @@ test("panel: nothing is ever inserted as HTML, and no page content reaches the c
   assert.match(panel, /const text = \$\("chatText"\)\.value;[\s\S]{0,80}send\(\{ type: "chat-send", text, images: await attachments\.take\(\) \}\)/);
   const bg = await code("background.js");
   assert.equal([...bg.matchAll(/type: "chat"/g)].length, 1); // one place sends operator text to the bridge
-  const chatSend = bg.slice(bg.indexOf("async function chatSend("), bg.indexOf("async function paint("));
-  assert.match(chatSend, /const line = \{ type: "chat", text \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
+  const chatSend = bg.slice(bg.indexOf("async function chatSend("), bg.indexOf("function linkOpen("));
+  assert.match(chatSend, /const line = \{ type: "chat", text, ref \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
   assert.equal(/inject\(|pageSnapshot|pageAct|tab\.title|\.url/.test(chatSend), false);
   const html = await src("panel.html");
   assert.equal(/<script(?![^>]*src="panel\.js")/.test(html), false); // no inline script
@@ -955,7 +959,7 @@ test("panel: the header shows the loaded extension's version, read from its mani
 test("pairing: pressing the button NEVER throws away the pairing he has", async () => {
   const bg = await code("background.js");
   // the new secret is only tried; nothing is stored when the button is pressed
-  const start = bg.slice(bg.indexOf("async function startPairing()"), bg.indexOf("async function newConversation()"));
+  const start = bg.slice(bg.indexOf("async function startPairing()"), bg.indexOf("async function chatSend("));
   assert.equal(/storage/.test(start), false);
   assert.match(start, /if \(ws\) ws\.close\(\);\s*ws = null;\s*await connect\(true, secret\);/);
   // it is stored in one place: when the bridge has welcomed a connection made with it

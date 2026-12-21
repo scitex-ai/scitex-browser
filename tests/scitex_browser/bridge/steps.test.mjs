@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { LINK, GROUP_TITLE } from "../../../src/scitex_browser/bridge/extension/guard.js";
 import {
-  STRINGS, FOLDER, TRY_MS, WINDOW_MS, pickLang, needsPairing, keepPairing, panelStep, toggleLabel,
+  STRINGS, FOLDER, TRY_MS, WINDOW_MS, UNREAD_MS, pickLang, needsPairing, keepPairing, panelStep, toggleLabel, deliveryLine,
 } from "../../../src/scitex_browser/bridge/extension/steps.js";
 
 const EXT = "../../../src/scitex_browser/bridge/extension/";
@@ -172,7 +172,7 @@ test("steps: English for an English Chrome, with the same keys", () => {
 test("panel: the status line and the next action come from steps.js; the old words are gone", async () => {
   const panel = await code("panel.js");
   const html = await src("panel.html");
-  assert.match(panel, /import \{ STRINGS, pickLang, panelStep, keepPairing, toggleLabel \} from "\.\/steps\.js";/);
+  assert.match(panel, /import \{ STRINGS, pickLang, panelStep, keepPairing, toggleLabel, deliveryLine \} from "\.\/steps\.js";/);
   assert.match(panel, /const LANG = pickLang\(chrome\.i18n\.getUILanguage\(\)\);/);
   assert.match(panel, /\$\("statusText"\)\.textContent = s\.status;/);
   assert.match(panel, /\$\("toggle"\)\.textContent = toggleLabel\(st\.paused, LANG\);/);
@@ -191,4 +191,37 @@ test("launcher: the black window names the panel's button by its label", async (
   const sh = await readFile(new URL("../../../src/scitex_browser/bridge/laptop/pair.sh", import.meta.url), "utf8");
   assert.ok(sh.includes("「" + STRINGS.ja.pairButton + "」"));
   assert.equal(sh.includes("ブリッジとペアリング"), false);
+});
+
+// ============================================================ chat delivery
+test("chat: under his line - delivered to whom at once, unread after 5 minutes, read when it answers", () => {
+  const sent = { kind: "out", text: "もしもし", ref: "c1", to: "affairs", deliveredAt: NOW };
+  assert.equal(deliveryLine(sent, NOW, "ja"), "affairs に届きました");
+  assert.equal(deliveryLine(sent, NOW + UNREAD_MS - 1, "ja"), "affairs に届きました");
+  assert.equal(deliveryLine(sent, NOW + UNREAD_MS, "ja"), "affairs に届きました。まだ読まれていません");
+  assert.equal(deliveryLine({ ...sent, readAt: NOW + 1 }, NOW + UNREAD_MS * 3, "ja"), "affairs が読みました");
+  assert.equal(UNREAD_MS, 5 * 60000);
+  // the relay has not said yet (or an older relay never says): nothing is claimed
+  assert.equal(deliveryLine({ kind: "out", text: "x", ref: "c2" }, NOW, "ja"), "");
+  assert.equal(deliveryLine({ ...sent, to: "" }, NOW, "ja"), "届きましたが、受け取る AI が決まっていません");
+  assert.equal(deliveryLine({ kind: "out", ref: "c3", lost: true }, NOW, "ja"), "届きませんでした。もう一度送ってください");
+  // only his own lines carry it
+  for (const kind of ["in", "sys", "ask"]) assert.equal(deliveryLine({ ...sent, kind }, NOW, "ja"), "");
+  assert.equal(deliveryLine(sent, NOW + UNREAD_MS, "en"), "Delivered to affairs. Not read yet");
+  assert.equal(deliveryLine({ ...sent, readAt: NOW }, NOW, "en"), "Read by affairs");
+});
+
+test("chat: the worker keys each line, records the relay's answer, and an answer from that agent marks it read", async () => {
+  const link = await code("link.js");
+  const chat = await code("chat.js");
+  const panel = await code("panel.js");
+  assert.match(link, /const line = \{ type: "chat", text, ref \};/);
+  assert.match(link, /await chatAppend\(\{ kind: "out", text, ref,/);
+  assert.match(link, /await chatDelivered\(String\(msg\.ref \|\| ""\), String\(msg\.to \|\| ""\)\.slice\(0, 40\), msg\.stored !== false\);/);
+  assert.match(link, /if \(text\) await chatAppend\(\{ kind: "in", agent, text \}\);\s*if \(text\) await chatReadBy\(agent\);/);
+  // read only by the agent it was delivered to, and only his own lines
+  assert.match(chat, /m\.kind === "out" && m\.deliveredAt && !m\.readAt && m\.to && m\.to === String\(agent \|\| ""\)\.toLowerCase\(\)/);
+  // shown as text under the line; the list is rebuilt when a line's state changes
+  assert.match(panel, /const said = deliveryLine\(m, now, LANG\);\s*if \(said\) d\.append\(el\("div", "said", said\)\);/);
+  assert.match(panel, /st\.chat\.map\(\(m\) => m\.answer \|\| deliveryLine\(m, st\.now, LANG\)\)/);
 });

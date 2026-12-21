@@ -9,6 +9,24 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge chat: a line the operator types without `@name` is no longer stored
+  with an empty addressee. The relay gives it to the default agent and
+  records it in the inbox entry (`"to": "<agent>", "routed": "default"`).
+  `scitex-browser-bridge setup` writes that agent, taken from `default_agent`
+  in the agent host's config, to `default-agent` on the browser host. The
+  relay now answers every chat line with `chat-saved`, which says who it was
+  stored for, and the panel shows a line under his message:
+  「affairs に届きました」 at once, then 「…まだ読まれていません」 after 5 minutes
+  without an answer, and 「affairs が読みました」 once that agent answers with
+  `scitex-browser-bridge reply`. Older lines with `"to": ""` still reach the
+  agent that reads with the default flag.
+- Bridge internals (no behaviour change): the service worker is split into
+  `background.js`, `link.js` (the connection to the relay), `owner.js` (the
+  owner's panel controls) and `queue.js` (the approvals queue and the
+  indicator). The relay's chat inbox moved to `_inbox.py`, which `setup`
+  now ships. The SSH transport and `setup` moved from `_cli.py` to
+  `_host.py`. All names stay importable from their old modules.
+
 - Bridge (extension 0.4.11): the side panel says where things stand in plain
   words, as one status line and one next action, numbered — 「① ペアリングする」
   with the folder and three steps, then 「② 操作させたいタブを『SciTeX Agents』

@@ -7,6 +7,7 @@ import { LINK, GROUP_TITLE } from "./guard.js";
 export const FOLDER = String.raw`%USERPROFILE%\scitex-browser-bridge`;
 export const TRY_MS = 2500; // a press that has not connected after this did not work
 export const WINDOW_MS = 180000; // the launcher's pairing window: 3 minutes
+export const UNREAD_MS = 5 * 60000; // a line no agent has answered after this is said to be unread
 
 export const STRINGS = {
   ja: {
@@ -53,6 +54,11 @@ export const STRINGS = {
     expiredBody: "右上の「…」から「15分だけ動かす」などを選んでください。",
     pause: "AI を一時停止",
     resume: "AI の操作を再開",
+    delivered: (to) => to + " に届きました",
+    unread: (to) => to + " に届きました。まだ読まれていません",
+    read: (to) => to + " が読みました",
+    noAddressee: "届きましたが、受け取る AI が決まっていません",
+    lost: "届きませんでした。もう一度送ってください",
   },
   en: {
     noWorker: "Cannot reach the extension. Please reopen Chrome.",
@@ -98,6 +104,11 @@ export const STRINGS = {
     expiredBody: "Choose \"15分だけ動かす\" (run 15 min) or another time from the \"…\" menu at the top right.",
     pause: "Pause the AI",
     resume: "Resume the AI",
+    delivered: (to) => "Delivered to " + to,
+    unread: (to) => "Delivered to " + to + ". Not read yet",
+    read: (to) => "Read by " + to,
+    noAddressee: "Delivered, but no AI is set to receive it",
+    lost: "Not delivered. Please send it again",
   },
 };
 
@@ -149,4 +160,17 @@ export function panelStep(st, lang = "ja") {
 export function toggleLabel(paused, lang = "ja") {
   const t = STRINGS[lang] || STRINGS.ja;
   return paused ? t.resume : t.pause;
+}
+
+// The line under a message he sent: who it was delivered to, then whether
+// that agent has read it (an answer from it counts as read). "" while the
+// relay has not said yet (an older relay never says).
+export function deliveryLine(m, now, lang = "ja") {
+  const t = STRINGS[lang] || STRINGS.ja;
+  if (!m || m.kind !== "out") return "";
+  if (m.lost) return t.lost;
+  if (!m.deliveredAt) return "";
+  if (!m.to) return t.noAddressee;
+  if (m.readAt) return t.read(m.to);
+  return now - m.deliveredAt >= UNREAD_MS ? t.unread(m.to) : t.delivered(m.to);
 }

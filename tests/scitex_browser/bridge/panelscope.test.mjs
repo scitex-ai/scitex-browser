@@ -11,7 +11,11 @@ import { RELOCK_JA } from "../../../src/scitex_browser/bridge/extension/unlock.j
 import { syncPanels, watchPanels, scopeNow } from "../../../src/scitex_browser/bridge/extension/panelscope.js";
 
 const ALL = "../../../src/scitex_browser/bridge/";
-const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
+// The service worker is background.js and the modules split out of it
+// (link.js, owner.js, queue.js): read as one text wherever a test reads background.js.
+const WORKER = ["link.js", "owner.js", "queue.js", "background.js"];
+const read = (n) => readFile(new URL(ALL + "extension/" + n, import.meta.url), "utf8");
+const src = async (name) => (name === "background.js" ? (await Promise.all(WORKER.map(read))).join("\n") : read(name));
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
 
@@ -238,12 +242,14 @@ test("RELOAD: the worker asks every time, arms on yes, and reloads in one place 
   assert.match(block, /const d = reloadDecision\(\{\s*allowWrite: msg\.allowWrite === true, paused: await isPaused\(\), expired: \(await timerState\(\)\)\.expired, staged: args\.staged,\s*\}\);\s*if \(!d\.ok\) return \{ ok: false, error: "denied: " \+ d\.reason \};/);
   // asked through the queue, like every question; the item shows the staged hash
   assert.match(block, /const wait = await queued\(msg, approved, null, reloadQuestion\(agent, VERSION, args\.staged, args\.stagedVersion\), "reload",\s*\[String\(args\.staged\), String\(args\.stagedVersion\)\]\);/);
-  assert.match(block, /if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*reloadArmed = \{ staged: args\.staged, until: Date\.now\(\) \+ RELOAD_GO_MS \};/);
-  assert.ok(block.indexOf("queued(") < block.indexOf("reloadArmed = {"));
+  assert.match(block, /if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*armReload\(\{ staged: args\.staged, until: Date\.now\(\) \+ RELOAD_GO_MS \}\);/);
+  assert.ok(block.indexOf("queued(") < block.indexOf("armReload({"));
   // armed in that one place; disarmed by the go itself and by a pause
-  assert.deepEqual([...bg.matchAll(/\breloadArmed = ([^;]+);/g)].map((m) => m[1]).sort(),
-    ["null", "null", "null", "null", "{ staged: args.staged, until: Date.now() + RELOAD_GO_MS }"]); // go, refused by the relay, pause (twice)
-  assert.match(bg, /killGen\+\+;\s*reloadArmed = null;/);
+  // (link.js owns it; armReload() is its one setter, for handle() and the pause)
+  assert.deepEqual([...bg.matchAll(/\breloadArmed = ([^;]+);/g)].map((m) => m[1]).sort(), ["null", "null", "null", "value"]); // declaration, go, refused by the relay, the setter
+  assert.deepEqual([...bg.matchAll(/\barmReload\(([^;]+)\);/g)].map((m) => m[1]).sort(),
+    ["null", "{ staged: args.staged, until: Date.now() + RELOAD_GO_MS }"]); // pause, his yes
+  assert.match(bg, /killGen\+\+;\s*armReload\(null\);/);
   // the go: used once, checked by reloadGo(), then every unlock is ended and the extension reloads
   assert.match(bg, /if \(msg\.type === "reload-go"\) \{\s*const armed = reloadArmed;\s*reloadArmed = null;\s*if \(!reloadGo\(armed, msg, Date\.now\(\), await isPaused\(\)\)\) return;\s*await relock\("extension reloaded"\);\s*setTimeout\(\(\) => chrome\.runtime\.reload\(\), RELOAD_AFTER_MS\);\s*return;\s*\}/);
   // one reload in the whole extension, and it is that one

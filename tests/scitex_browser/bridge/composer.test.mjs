@@ -10,7 +10,11 @@ import {
 } from "../../../src/scitex_browser/bridge/extension/voice.js";
 
 const EXT = "../../../src/scitex_browser/bridge/extension/";
-const src = (name) => readFile(new URL(EXT + name, import.meta.url), "utf8");
+// The service worker is background.js and the modules split out of it
+// (link.js, owner.js, queue.js): read as one text wherever a test reads background.js.
+const WORKER = ["link.js", "owner.js", "queue.js", "background.js"];
+const read = (n) => readFile(new URL(EXT + n, import.meta.url), "utf8");
+const src = async (name) => (name === "background.js" ? (await Promise.all(WORKER.map(read))).join("\n") : read(name));
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 
 // ==================================================================== Enter
@@ -276,7 +280,7 @@ test("SAFETY: dictated or typed words are chat text only - they can NEVER answer
   const bg = await code("background.js");
   const chatSend = bg.slice(bg.indexOf("async function chatSend(raw, attached)"), bg.indexOf("function linkOpen()"));
   assert.match(chatSend, /async function chatSend\(raw, attached\) \{\s*const text = cleanChatText\(raw\);[\s\S]{0,260}if \(!text && !pics\.images\.length\) return/);
-  assert.match(chatSend, /const line = \{ type: "chat", text \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
+  assert.match(chatSend, /const line = \{ type: "chat", text, ref \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
   for (const bad of ["confirms", "resolve", "answer", "approve", "skip", "askOperator", "unlock"]) assert.equal(chatSend.includes(bad), false, bad);
   assert.match(bg, /if \(m\.type === "chat-send"\) return send\(chatSend\(m\.text, m\.images\)\);/);
   // 5. A question is answered in one place, by the boolean of the button; it reads no text.
