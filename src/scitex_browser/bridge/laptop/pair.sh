@@ -3,7 +3,7 @@
 # ペアリング開始.cmd. Every run is a FRESH pairing: the previous pairing is
 # discarded, the bridge is restarted (dropping any connected extension) and a
 # 3-minute pairing window is opened. Nothing is paired unless the operator
-# clicks "ブリッジとペアリング" in the extension popup within that window.
+# clicks 「ペアリングする」 in the extension side panel within that window.
 #   pair.sh          real run
 #   pair.sh --dry    print what would happen; change nothing
 set -u
@@ -44,15 +44,15 @@ fi
 echo "$(($(date +%s) + WINDOW))" >"$D/pair-until"
 
 echo
-echo "  3分以内に拡張のボタンを押してください"
-echo "  （Chrome 右上の拡張アイコン → 横に開くパネルの「ブリッジとペアリング」）"
+echo "  3分以内に Chrome の SciTeX パネルで「ペアリングする」を押してください"
+echo "  （パネルが閉じていたら、Chrome 右上の SciTeX アイコンを押すと開きます）"
 echo
 left=$WINDOW
 while [ "$left" -gt 0 ]; do
     if [ -f "$D/ext.token.sha256" ]; then
         printf '\r                              \r'
         echo "結果: ペアリング完了。"
-        echo "拡張の表示が「接続中」なら成功です。"
+        echo "パネルの表示が「接続済み」なら成功です。"
         echo "「拒否」などが出ていたら、この画面を閉じてもう一度実行してください。"
         exit 0
     fi

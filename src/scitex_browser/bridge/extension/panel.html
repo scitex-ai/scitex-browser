@@ -20,7 +20,7 @@
   header img { width: 20px; height: 20px; }
   header .title { font-weight: 600; white-space: nowrap; flex: none; margin-right: auto; }
   /* The status has a row of its own under the title, so it is shown in full. */
-  #status { order: 9; flex: 1 0 100%; color: var(--mute); font-size: 12px; overflow-wrap: anywhere; }
+  #status { order: 9; flex: 1 0 100%; color: var(--fg); font-size: 13px; overflow-wrap: anywhere; }
   #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mute); margin-right: 4px; }
   #dot.on { background: var(--ok); }
   #dot.hold { background: var(--warn); }
@@ -30,9 +30,14 @@
   #menu button { display: block; width: 100%; text-align: left; padding: 7px 10px; font-size: 13px; }
   #menu button:hover { background: var(--bubble); }
   #menu .sep { border-top: 1px solid var(--line); margin: 4px 0; }
-  #setup { padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--mute); }
-  #setupText { display: block; white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
-  #setup button { background: var(--accent); color: var(--on); padding: 6px 12px; margin-right: 6px; }
+  /* The one next action: what to do, in numbered steps, and its button. */
+  #setup { padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; background: var(--bubble); }
+  #stepTitle { font-weight: 600; font-size: 14px; margin-bottom: 2px; }
+  #setupText { display: block; color: var(--mute); white-space: pre-line; overflow-wrap: anywhere; user-select: text; margin-bottom: 4px; }
+  #stepDetail div { margin: 3px 0; overflow-wrap: anywhere; user-select: text; }
+  #stepDetail div.path { font-family: Consolas, "Liberation Mono", monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; margin-left: 1.2em; }
+  #setup button { background: var(--accent); color: var(--on); padding: 7px 16px; margin: 6px 6px 0 0; font-weight: 600; }
+  #setup button#stepAlt { background: none; color: var(--mute); text-decoration: underline; padding: 6px 0; font-weight: 400; font-size: 12px; }
   #unlock { padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
   #unlock .row { display: flex; align-items: center; gap: 8px; margin: 3px 0; overflow-wrap: anywhere; }
   #unlock .row span { flex: 1; min-width: 0; }
@@ -97,9 +102,12 @@
     </div>
   </header>
   <div id="setup" hidden>
-    <button id="enable" hidden>有効にする</button>
-    <button id="pair" hidden>ペアリング</button>
+    <div id="stepTitle"></div>
     <span id="setupText"></span>
+    <div id="stepDetail"></div>
+    <button id="enable" hidden></button>
+    <button id="pair" hidden></button>
+    <button id="stepAlt" hidden></button>
   </div>
   <div id="pending" hidden></div>
   <div id="unlock" hidden></div>
@@ -111,11 +119,11 @@
     <button id="capClear">消す</button>
     <div id="capInfo"></div>
   </div>
-  <div id="chat"><div id="empty">グループ「SciTeX Agents」に入れたタブを、エージェントが操作します。</div></div>
+  <div id="chat"><div id="empty">「SciTeX Agents」グループに入れたタブを、AI が操作します。</div></div>
   <footer>
     <div id="attached" hidden></div>
     <div id="composer">
-      <textarea id="chatText" rows="4" maxlength="2000" placeholder="エージェントに指示する（@kkj で宛先）"></textarea>
+      <textarea id="chatText" rows="4" maxlength="2000" placeholder="AI への指示を書いて Enter で送信"></textarea>
       <button id="attachBtn" type="button" title="画像を添付（貼り付け・ドラッグでも可）" aria-label="画像を添付">画像</button>
       <input id="attachFile" type="file" multiple hidden>
       <button id="voice" type="button" aria-pressed="false" aria-label="音声入力">音声</button>
