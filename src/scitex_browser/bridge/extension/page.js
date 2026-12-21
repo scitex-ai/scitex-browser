@@ -21,7 +21,8 @@ export function pageSnapshot(maxText, rules) {
     if (ac && new RegExp(rules.autocomplete, "i").test(ac)) return true;
     const own = [el.getAttribute("name"), el.id].map((v) => v || "").join(" ");
     const ident = new RegExp(rules.describes, "i").test(own) ? own : [own, labelOf(el), el.getAttribute("placeholder") || ""].join(" ");
-    return new RegExp(rules.ident, "i").test(ident) && !plainUser(t, ident);
+    const seen = rules.dateTypes.includes(t) ? ident.replace(new RegExp(rules.dateNotSecret, "gi"), "") : ident;
+    return new RegExp(rules.ident, "i").test(seen) && !plainUser(t, seen);
   };
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -118,8 +119,9 @@ export function pageAct(action, selector, value, rules) {
     if (f.autocomplete && new RegExp(rules.autocomplete, "i").test(f.autocomplete)) return "autocomplete=" + f.autocomplete;
     const own = [f.name, f.id].join(" ");
     const ident = new RegExp(rules.describes, "i").test(own) ? own : [own, f.label, f.placeholder].join(" ");
-    const m = new RegExp(rules.ident, "i").exec(ident);
-    return m && !plainUser(f.type, ident) ? "field named like a secret (" + m[0] + ")" : "";
+    const seen = rules.dateTypes.includes(f.type) ? ident.replace(new RegExp(rules.dateNotSecret, "gi"), "") : ident;
+    const m = new RegExp(rules.ident, "i").exec(seen);
+    return m && !plainUser(f.type, seen) ? "field named like a secret (" + m[0] + ")" : "";
   };
   let matches;
   if (selector.startsWith("text=")) {

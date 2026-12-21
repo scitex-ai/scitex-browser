@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge (extension 0.4.13): ticking a checkbox or radio is never asked (the
+  submit is); a date picker named like `expires_at` is a date, not a card
+  expiry (text/month expiry fields stay secret).
 - Bridge (extension 0.4.12): on a site the owner unlocked from the side panel,
   his unlock is the grant. Ordinary typing and clicking (checkboxes, plain
   buttons) are no longer asked one by one; money, irreversible actions, form

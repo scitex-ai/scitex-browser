@@ -184,6 +184,8 @@ export function confirmReason({ cmd, targetUrl, element }) {
   if (cmd === "fill") return ""; // typing changes nothing by itself; secret fields are refused elsewhere
   if (cmd !== "click") return "";
   if (!element || typeof element !== "object") return "unknown element"; // cannot tell: ask
+  // Ticking a box or a radio commits nothing; the form's submit is what is asked.
+  if (/^input:(checkbox|radio)$/.test(String(element.control || "")) && element.inDialog !== true) return "";
   const label = String(element.label || "");
   if (MONEY.test(label)) return "money or irreversible action";
   if (element.isLink === true) {

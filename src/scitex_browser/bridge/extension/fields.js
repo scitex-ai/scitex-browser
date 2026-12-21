@@ -24,10 +24,15 @@ const IDENT_OTHER = [
 // oauth_access[description], placeholder "What's this token for?"). Its label and
 // placeholder say what the thing is for, so only its own name and id are judged.
 const DESCRIBES = "(^|[^a-z])(description|note|notes|comment|memo)([^a-z]|$)";
+// A date picker (type date / datetime-local) is never a card expiry (cards ask
+// MM/YY in text or month fields): "expires_at" on such a field is just a date.
+const DATE_TYPES = ["date", "datetime-local"];
+const DATE_NOT_SECRET = "expir\\w*|有効期限";
 export const FIELD_RULES = {
   types: ["password", "hidden", "file"],
   autocomplete: "^cc-|password|username|one-time-code|webauthn",
   ident: USERNAME + "|" + IDENT_OTHER, username: USERNAME, identOther: IDENT_OTHER, describes: DESCRIBES,
+  dateTypes: DATE_TYPES, dateNotSecret: DATE_NOT_SECRET,
   loginHost: LOGIN_HOST, loginPath: LOGIN_PATH,
 };
 
@@ -54,7 +59,8 @@ export function sensitiveField(field) {
   const own = [field.name, field.id].map((v) => String(v || "")).join(" ");
   const ident = new RegExp(DESCRIBES, "i").test(own) ? own
     : [field.name, field.id, field.label, field.placeholder].map((v) => String(v || "")).join(" ");
-  const m = new RegExp(FIELD_RULES.ident, "i").exec(ident);
-  return m && !plainUsername(field, type, ident) ? "field named like a secret (" + m[0] + ")" : "";
+  const seen = DATE_TYPES.includes(type) ? ident.replace(new RegExp(DATE_NOT_SECRET, "gi"), "") : ident;
+  const m = new RegExp(FIELD_RULES.ident, "i").exec(seen);
+  return m && !plainUsername(field, type, seen) ? "field named like a secret (" + m[0] + ")" : "";
 }
 

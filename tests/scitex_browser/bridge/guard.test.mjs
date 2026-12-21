@@ -269,7 +269,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.12");
+  assert.equal(m.version, "0.4.13");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -463,8 +463,8 @@ test("FLOOR B: the page applies that same rule, counting every password input, h
   assert.equal([...page.matchAll(/const loginUrl = new RegExp\(rules\.loginHost, "i"\)\.test\(location\.hostname\) \|\| new RegExp\(rules\.loginPath, "i"\)\.test\(location\.pathname\);/g)].length, 2);
   assert.equal(/passwordInputs = [^;]*(visible|shown)/.test(page), false);
   // used after the type and autocomplete checks, and only to clear an `ident` match
-  assert.match(page, /if \(ac && new RegExp\(rules\.autocomplete, "i"\)\.test\(ac\)\) return true;\s*const own = [^;]+;\s*const ident = new RegExp\(rules\.describes, "i"\)\.test\(own\) \? own : [^;]+;\s*return new RegExp\(rules\.ident, "i"\)\.test\(ident\) && !plainUser\(t, ident\);/);
-  assert.match(page, /const own = \[f\.name, f\.id\]\.join\(" "\);\s*const ident = new RegExp\(rules\.describes, "i"\)\.test\(own\) \? own : \[own, f\.label, f\.placeholder\]\.join\(" "\);\s*const m = new RegExp\(rules\.ident, "i"\)\.exec\(ident\);\s*return m && !plainUser\(f\.type, ident\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
+  assert.match(page, /if \(ac && new RegExp\(rules\.autocomplete, "i"\)\.test\(ac\)\) return true;\s*const own = [^;]+;\s*const ident = new RegExp\(rules\.describes, "i"\)\.test\(own\) \? own : [^;]+;\s*const seen = [^;]+;\s*return new RegExp\(rules\.ident, "i"\)\.test\(seen\) && !plainUser\(t, seen\);/);
+  assert.match(page, /const own = \[f\.name, f\.id\]\.join\(" "\);\s*const ident = new RegExp\(rules\.describes, "i"\)\.test\(own\) \? own : \[own, f\.label, f\.placeholder\]\.join\(" "\);\s*const seen = [^;]+;\s*const m = new RegExp\(rules\.ident, "i"\)\.exec\(seen\);\s*return m && !plainUser\(f\.type, seen\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
   assert.equal([...page.matchAll(/plainUser\(/g)].length, 2);
   // the page's line, run on the cases: the page's own facts decide
   const run = (type, ident, passwordInputs, loginUrl) => new Function("rules", "passwordInputs", "loginUrl", "type", "ident",
@@ -531,7 +531,7 @@ test("USERNAME 4: a member or account number on a no-password page is refused an
   }
   // what the page's rule keeps secret, the snapshot shows as [HIDDEN]
   const page = await code("page.js");
-  assert.match(page, /return new RegExp\(rules\.ident, "i"\)\.test\(ident\) && !plainUser\(t, ident\);/);
+  assert.match(page, /return new RegExp\(rules\.ident, "i"\)\.test\(seen\) && !plainUser\(t, seen\);/);
   assert.match(page, /else if \(secret\(el\)\) o\.value = "\[HIDDEN\]";/);
 });
 
@@ -550,7 +550,7 @@ test("USERNAME 6: a 'GitHub username' text input on a no-password, non-sign-in f
   assert.equal(pageSaysPlain("text", GH_IDENT, 0, false), true);
   // fillable: both checks before a fill use this rule; shown: so does the snapshot
   const page = await code("page.js");
-  assert.match(page, /return m && !plainUser\(f\.type, ident\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
+  assert.match(page, /return m && !plainUser\(f\.type, seen\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
   assert.match(await code("background.js"), /const secret = element\.secret \|\| sensitiveField\(element\.field\);/);
 });
 
@@ -990,4 +990,22 @@ test("a free-text note about a token is ordinary; the token and auth fields are 
   assert.notEqual(sensitiveField({ type: "text", name: "x-auth", ...free }), "");
   assert.notEqual(sensitiveField({ type: "text", name: "q", label: "Access token", ...free }), "");
   assert.notEqual(sensitiveField({ type: "text", name: "q", placeholder: "Paste your token", ...free }), "");
+});
+
+test("a date picker named expires_at is a date, not a card expiry; card expiry fields stay secret", () => {
+  const free = { passwordInputs: 0, loginUrl: false };
+  assert.equal(sensitiveField({ type: "date", name: "oauth_access[custom_expires_at]", id: "oauth_access_custom_expires_at", ...free }), "");
+  assert.equal(sensitiveField({ type: "datetime-local", name: "expires", label: "有効期限", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "text", name: "cc-exp", label: "Expiry (MM/YY)", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "month", name: "card_expiry", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "date", name: "token_expires", ...free }), "");
+  assert.notEqual(sensitiveField({ type: "date", name: "card_expires", ...free }), "");
+});
+
+test("ticking a checkbox or radio is not asked, whatever its label; in a dialog it still is", () => {
+  const box = { label: "delete_repo Delete repositories", kind: "button", isLink: false, isField: false, submits: false, control: "input:checkbox" };
+  assert.equal(confirmReason({ cmd: "click", element: box }), "");
+  assert.equal(confirmReason({ cmd: "click", element: { ...box, control: "input:radio", label: "購入する" } }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: { ...box, inDialog: true } }), "");
+  assert.notEqual(confirmReason({ cmd: "click", element: { ...box, control: "button" } }), "");
 });
