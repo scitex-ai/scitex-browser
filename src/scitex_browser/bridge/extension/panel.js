@@ -2,7 +2,7 @@
 // here is written with textContent; nothing from a web page is ever inserted
 // as HTML. The input box is the only source of operator -> agent messages.
 import { BROAD_ORIGIN, panelTitle } from "./guard.js";
-import { STRINGS, pickLang, panelStep, keepPairing, toggleLabel } from "./steps.js";
+import { STRINGS, pickLang, panelStep, keepPairing, toggleLabel, deliveryLine } from "./steps.js";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
 import { shortHash, KIND_JA } from "./approvals.js";
 import { createAttachments } from "./attach.js";
@@ -77,7 +77,7 @@ function renderStep(st) {
   $("stepAlt").dataset.alt = n.alt || "";
 }
 
-function line(m, open) {
+function line(m, open, now) {
   if (m.kind === "out") {
     const d = el("div", "msg out");
     if (m.text) d.append(el("span", "", m.text));
@@ -93,6 +93,9 @@ function line(m, open) {
       if (!pics.childElementCount) pics.append(el("span", "", "（画像 " + m.images + " 枚）"));
       d.append(pics);
     }
+    // Under his line: who it went to, and whether that agent has read it.
+    const said = deliveryLine(m, now, LANG);
+    if (said) d.append(el("div", "said", said));
     return d;
   }
   if (m.kind === "in") {
@@ -226,11 +229,11 @@ async function render() {
 
   // The list is rebuilt only when it changes, so a click never lands on a
   // button that has just been replaced.
-  const key = JSON.stringify([st.chat.length, st.chat.map((m) => m.answer || ""), st.open]);
+  const key = JSON.stringify([st.chat.length, st.chat.map((m) => m.answer || deliveryLine(m, st.now, LANG)), st.open]);
   if (key === lastKey) return;
   lastKey = key;
   const chat = $("chat");
-  const rows = st.chat.map((m) => line(m, st.open));
+  const rows = st.chat.map((m) => line(m, st.open, st.now));
   chat.replaceChildren(...(rows.length ? rows : [el("div", "", "「" + st.group + "」グループに入れたタブを、AI が操作します。")]));
   if (!rows.length) chat.firstChild.id = "empty";
   chat.scrollTop = chat.scrollHeight;

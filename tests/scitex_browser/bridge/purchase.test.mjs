@@ -14,7 +14,11 @@ import { unlockDecision } from "../../../src/scitex_browser/bridge/extension/unl
 import { attentionNotice } from "../../../src/scitex_browser/bridge/extension/attention.js";
 
 const ALL = "../../../src/scitex_browser/bridge/";
-const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
+// The service worker is background.js and the modules split out of it
+// (link.js, owner.js, queue.js): read as one text wherever a test reads background.js.
+const WORKER = ["link.js", "owner.js", "queue.js", "background.js"];
+const read = (n) => readFile(new URL(ALL + "extension/" + n, import.meta.url), "utf8");
+const src = async (name) => (name === "background.js" ? (await Promise.all(WORKER.map(read))).join("\n") : read(name));
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 
 const cache = {};

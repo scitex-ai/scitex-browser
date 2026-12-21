@@ -22,46 +22,39 @@
 // There is no key, anywhere, that turns the yes/no question off for good.
 
 import {
-  GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, resolvePinnedGroup, authorize,
-  accessGranted, actDeadline, actExpired, confirmReason, sensitiveField,
-  isLoginUrl, auditRecord, isPanelSender, cleanChatText, unlockCovers, denialReason, UNLOCK_MS,
-  RELOAD_COMMAND, reloadDecision, reloadQuestion, reloadGo, RELOAD_GO_MS, LINK,
+  GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, authorize,
+  accessGranted, actExpired, confirmReason, sensitiveField,
+  isLoginUrl, auditRecord, isPanelSender, unlockCovers, denialReason,
+  RELOAD_COMMAND, reloadDecision, reloadQuestion, RELOAD_GO_MS,
   signInPress, signInQuestion, withoutValues, STILL_SIGN_IN,
 } from "./guard.js";
-import { urlDenial, CATEGORY_JA } from "./denylist.js";
-import { unlockDecision, unlockable, unlockAudit, unlockedQuestion, RELOCK_JA } from "./unlock.js";
-import { liveUnlocks, addUnlock, dropUnlock, auditKeep, auditTake } from "./unlockstore.js";
-import { merchantOf, purchaseQuestion, orderKey, orderReceipt, cleanCaps, yen, sha256Hex, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
-import { purchaseGate, writeCaps, ledgerAdd, capsState } from "./purchasestore.js";
-import { raise, lower, listen } from "./attention.js";
+import { urlDenial } from "./denylist.js";
+import { unlockedQuestion } from "./unlock.js";
+import { merchantOf, purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
+import { purchaseGate, ledgerAdd } from "./purchasestore.js";
+import { listen } from "./attention.js";
 import {
-  APPROVALS_COMMAND, PENDING, RUNNING, DENIED, cancelled, fingerprint, controlPrint, newItem, sameRequest,
-  agentView, ownItem, panelView, pendingOf,
+  APPROVALS_COMMAND, PENDING, RUNNING, DENIED, cancelled, controlPrint,
+  agentView, ownItem,
 } from "./approvals.js";
-import { liveApprovals, addApproval, claimApproval, finishApproval, cancelApprovals, pendingCount } from "./approvalstore.js";
-import { cleanImages } from "./images.js";
+import { claimApproval, finishApproval } from "./approvalstore.js";
 import { watchPanels, syncPanels, scopeNow } from "./panelscope.js";
 import { pageSnapshot, pageAct } from "./page.js";
-import { BRIDGE_PORT } from "./config.js";
 import {
-  pageOf, chatAppend, chatPatch, loginNotice, scanGroup, resetConversation,
+  pageOf, loginNotice, scanGroup, resetConversation,
 } from "./chat.js";
 import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js";
+// The connection to the relay, the owner's panel controls and the approvals
+// queue live in their own modules (link.js, owner.js, queue.js).
+import { ws, startPairing, chatSend, linkOpen, ownerAudit, connect, armReload } from "./link.js";
+import { unlocksNow, relock, unlockHost, relockHost, panelState, setTimer, setCaps } from "./owner.js";
+import { paint, CHANGED, queued, settled, sweepApprovals, denyAllConfirms, question } from "./queue.js";
 
-const KEEPALIVE_MS = 20000;
-const RETRY_MS = 3000; // after a connection drops; the alarm retries every 30 s after that
-const QUEUE_NOTICE = "queue"; // the one desktop notification for the whole queue
-const RELOAD_AFTER_MS = 800; // the answer and its audit line leave first
 const VERSION = chrome.runtime.getManifest().version;
 const PANEL_URL = chrome.runtime.getURL("panel.html");
-let lastLink = "never connected";
 
-let ws = null;
-let keepalive = null;
-let connected = false;
 let busy = 0;
 let killGen = 0; // bumped when the operator pauses: in-flight actions stop
-let reloadArmed = null; // { staged, until }: his yes to a reload, waiting for the relay's go
 const panels = new Set(); // open side panel ports
 
 // The toolbar icon is handled here, not by Chrome: on a group tab it opens the
@@ -85,23 +78,6 @@ async function hasAccess() {
   return accessGranted(p.origins);
 }
 
-// The pairing secret is generated here, on the operator's click, and lives only
-// in chrome.storage (his Chrome profile). It is never written to a file in the
-// extension folder and never shown to an agent.
-async function loadConfig() {
-  const s = await chrome.storage.local.get({ pairSecret: null });
-  return s.pairSecret ? { token: s.pairSecret, port: BRIDGE_PORT } : null;
-}
-
-async function startPairing() {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const secret = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-  // Nothing is stored yet. The pairing he has stays until the bridge accepts
-  // this new secret, which it does only while its pairing window is open.
-  if (ws) ws.close();
-  ws = null;
-  await connect(true, secret);
-}
 
 async function newConversation() {
   denyAllConfirms("new conversation");
@@ -109,160 +85,10 @@ async function newConversation() {
   await scanGroup().catch(() => {});
 }
 
-// Operator -> agents. The text comes from the panel's own input box and from
-// nowhere else; it is sent only over the paired connection.
-// images: what he attached in the panel ({ base64, thumb } each). Each is
-// checked (images.js) and sent to the relay in its own message, then the
-// line that names them. The chat keeps only the small previews.
-async function chatSend(raw, attached) {
-  const text = cleanChatText(raw);
-  const pics = cleanImages(attached, (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
-  if (!pics.ok) return { ok: false, error: pics.reason };
-  if (!text && !pics.images.length) return { ok: false, error: "empty" };
-  if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return { ok: false, error: "bridge not connected" };
-  const ids = pics.images.map((_, i) => Date.now() + "-" + i);
-  pics.images.forEach((p, i) => ws.send(JSON.stringify({ type: "chat-image", id: ids[i], kind: p.kind, data: p.base64 })));
-  const line = { type: "chat", text };
-  if (ids.length) line.images = ids;
-  ws.send(JSON.stringify(line));
-  await chatAppend({ kind: "out", text, ...(ids.length ? { thumbs: pics.images.map((p) => p.thumb), images: ids.length } : {}) });
-  return { ok: true };
-}
 
-// ------------------------------------------------------------- owner unlock
-// The owner allows one tier-1 host on one tab for 30 minutes (unlock.js). The
-// request comes from the side panel page only; the host is read from the tab.
-function linkOpen() {
-  return connected && ws && ws.readyState === WebSocket.OPEN;
-}
 
-// The relay shows the current unlocks in `status`. It decides nothing with them.
-function pushUnlocks(unlocks) {
-  if (linkOpen()) ws.send(JSON.stringify({ type: "unlocks", unlocks: unlocks.map((r) => ({ host: r.host, until: r.until })) }));
-}
 
-async function ownerAudit(rec) {
-  if (linkOpen()) ws.send(JSON.stringify({ type: "audit", audit: rec }));
-  else await auditKeep(rec);
-}
 
-async function announce(event, rec, reason) {
-  const text = event === "unlock"
-    ? "操作を許可しました: " + rec.host + "（" + UNLOCK_MS / 60000 + "分）"
-    : "操作の許可を終了しました: " + rec.host + "（" + (RELOCK_JA[reason] || reason) + "）";
-  await chatAppend({ kind: "sys", text });
-  await ownerAudit(unlockAudit(event, rec, reason, Date.now()));
-}
-
-// The unlocks that hold at this moment. Ended ones are dropped, said and audited.
-async function unlocksNow(force) {
-  const r = await liveUnlocks(force);
-  for (const e of r.ended) await announce("relock", e.rec, e.reason);
-  if (r.ended.length) pushUnlocks(r.unlocks);
-  return r.unlocks;
-}
-const relock = (force) => unlocksNow(force).catch(() => {});
-
-async function unlockHost(m, sender) {
-  const t = await resolveTarget({ tabId: Number(m.tabId) });
-  const s = await chrome.storage.local.get({ pairedAt: null });
-  const d = unlockDecision({
-    sender, runtimeId: chrome.runtime.id, panelUrl: PANEL_URL, tab: t.tab, group: t.group,
-    pinnedGroupId: t.pinnedGroupId, paused: await isPaused(), pairedAt: s.pairedAt, now: Date.now(),
-  });
-  if (!d.ok) return { ok: false, error: d.reason };
-  await addUnlock(d.record);
-  await announce("unlock", d.record, "");
-  pushUnlocks(await unlocksNow());
-  scanGroup().catch(() => {});
-  return { ok: true, host: d.record.host, until: d.record.until };
-}
-
-async function relockHost(m) {
-  for (const rec of await dropUnlock(String(m.host || ""), Number(m.tabId))) await announce("relock", rec, "owner");
-  pushUnlocks(await unlocksNow());
-  scanGroup().catch(() => {});
-  return { ok: true };
-}
-
-// ---------------------------------------------------------------- indicator
-async function paint() {
-  const paused = await isPaused();
-  const acting = busy > 0;
-  const waiting = await pendingCount();
-  const asking = waiting > 0;
-  let text = "";
-  let badge = "#1E293B";
-  if (asking) { text = String(Math.min(waiting, 99)); badge = "#D93025"; }
-  else if (acting) { text = "AGT"; badge = "#D93025"; }
-  else if (paused) { text = "II"; badge = "#5F6368"; }
-  else if (!connected) { text = "off"; badge = "#5F6368"; }
-  await chrome.action.setBadgeBackgroundColor({ color: badge });
-  await chrome.action.setBadgeText({ text });
-  const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
-  if (pinned != null) {
-    const color = asking || acting ? "red" : paused ? "grey" : "blue";
-    await chrome.tabGroups.update(pinned, { color }).catch(() => {});
-  }
-}
-
-// ------------------------------------------------------- the approvals queue
-// A command that needs his yes does not wait for it: it is put in the queue
-// (approvals.js) and the agent is told `pending: <id>` at once. He answers in
-// the side panel when he has time. So that he cannot miss it: the badge shows
-// the count, one desktop notification is raised when the queue stops being
-// empty (attention.js; it has no buttons), and the items are pinned at the
-// top of the panel.
-const CHANGED = { ok: false, error: "denied: what was asked has changed since the request was queued; nothing was done" };
-
-// The question, reached while a command is handled.
-//   first time (approved == null): the command is queued; returns the answer for the agent.
-//   after his yes (approved = the item): returns null when this is the question he
-//   answered, by its fingerprint; otherwise the refusal.
-// parts: what the question was built from (see fingerprint() in approvals.js).
-async function queued(msg, approved, tab, text, kind, parts) {
-  const print = fingerprint(kind, parts);
-  if (approved) return sameRequest(approved, kind, print) ? null : { ...CHANGED };
-  const id = Date.now() * 100 + Math.floor(Math.random() * 100);
-  // The hash he sees for an item: for a reload, the hash of the staged folder as the relay computed it.
-  const hash = kind === "reload" ? String(parts[0]) : await sha256Hex(print);
-  const item = newItem({ id, now: Date.now(), msg, text, kind, print, hash, tab });
-  const before = await pendingCount();
-  await addApproval(item);
-  await chatAppend({ kind: "ask", id, agent: item.agent, text, answer: "" });
-  // one notification for the whole queue, not one per item
-  if (before === 0) raise(QUEUE_NOTICE, text);
-  paint().catch(() => {});
-  return { ok: true, pending: id, kind: item.kind, expires: item.expires, note: "waiting for the owner; ask with `approvals wait " + id + "`" };
-}
-
-// An item has been answered or has ended: say so in the chat, clear the notice.
-async function settled(item, answer, result) {
-  await chatPatch(item.id, { answer });
-  if (result && !result.ok) await chatAppend({ kind: "sys", text: "実行しませんでした: " + String(result.error || "").slice(0, 200) });
-  if ((await pendingCount()) === 0) lower(QUEUE_NOTICE);
-  paint().catch(() => {});
-}
-
-// Ends what has ended (time, tab closed, another page) and returns the queue.
-async function sweepApprovals() {
-  const r = await liveApprovals();
-  for (const it of r.ended) await settled(it, "expired");
-  return r.items;
-}
-
-// Pause and a new pairing cancel everything that is still waiting.
-function denyAllConfirms(reason) {
-  cancelApprovals(reason || "paused").then(async (gone) => {
-    for (const it of gone) await settled(it, "cancelled");
-  }).catch(() => {});
-}
-
-function question(cmd, agent, args, element) {
-  if (cmd === "open") return agent + ": " + pageOf(args.url) + " を開いてよいですか？";
-  const what = element.kind === "link" ? "リンク" : "ボタン";
-  return agent + ": " + what + "「" + (element.label || String(args.selector || "").slice(0, 60)) + "」を押してよいですか？";
-}
 
 // ----------------------------------------------------------------- dispatch
 async function check(msg, args) {
@@ -326,7 +152,7 @@ async function handle(msg, stopped, approved) {
     if (wait) return wait;
     if (stopped()) throw new Stopped();
     // Not reloaded here: the relay checks the folder once more and says go (below).
-    reloadArmed = { staged: args.staged, until: Date.now() + RELOAD_GO_MS };
+    armReload({ staged: args.staged, until: Date.now() + RELOAD_GO_MS });
     return { ok: true, reloading: true, version: VERSION, confirmed: "asked" };
   }
 
@@ -519,118 +345,12 @@ async function run(msg, approved) {
   return result;
 }
 
-// --------------------------------------------------------------- connection
-// secret: a new pairing secret to try (startPairing); otherwise the stored one is used.
-async function connect(pairing, secret) {
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-  const cfg = secret ? { token: secret, port: BRIDGE_PORT } : await loadConfig();
-  if (!cfg) {
-    lastLink = "not paired";
-    return;
-  }
-  const sock = new WebSocket("ws://127.0.0.1:" + Number(cfg.port) + "/");
-  ws = sock;
-  sock.onopen = () => {
-    sock.send(JSON.stringify({
-      role: "extension", token: cfg.token, pair: pairing === true, version: VERSION,
-    }));
-    paint().catch(() => {});
-    clearInterval(keepalive);
-    keepalive = setInterval(() => {
-      if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "ping" }));
-    }, KEEPALIVE_MS);
-  };
-  sock.onmessage = async (ev) => {
-    let msg;
-    try {
-      msg = JSON.parse(ev.data);
-    } catch {
-      return;
-    }
-    if (msg.type === "welcome") {
-      if (secret) await chrome.storage.local.set({ pairSecret: secret, pairedAt: Date.now() });
-      connected = true;
-      lastLink = "paired and connected";
-      paint().catch(() => {});
-      // Unlock and relock lines written while the bridge was away, then the current state.
-      for (const rec of await auditTake()) sock.send(JSON.stringify({ type: "audit", audit: rec }));
-      pushUnlocks(await unlocksNow());
-      return;
-    }
-    // The relay hashed the staged folder again after his yes and it is unchanged.
-    // Used once; void after a few seconds, after a pause, or for another hash.
-    if (msg.type === "reload-go") {
-      const armed = reloadArmed;
-      reloadArmed = null;
-      if (!reloadGo(armed, msg, Date.now(), await isPaused())) return;
-      // Every 30-minute unlock ends with the reload (session storage is cleared); say so in the audit log.
-      await relock("extension reloaded");
-      setTimeout(() => chrome.runtime.reload(), RELOAD_AFTER_MS);
-      return;
-    }
-    if (msg.type === "reload-refused") {
-      // The relay hashed the staged folder after his yes and it is not what he was shown.
-      reloadArmed = null;
-      await chatAppend({ kind: "sys", text: "再読み込みしませんでした: " + cleanChatText(String(msg.error || "")).slice(0, 200) });
-      return;
-    }
-    if (msg.type === "chat-saved") {
-      // The relay says how many of the attached images it kept.
-      const refused = Number(msg.refused) || 0;
-      if (refused > 0) await chatAppend({ kind: "sys", text: "画像 " + refused + " 枚は保存できませんでした（形式またはサイズ）" });
-      return;
-    }
-    if (msg.type === "chat-reply") {
-      const text = cleanChatText(msg.text);
-      if (text) await chatAppend({ kind: "in", agent: String(msg.agent || "agent").slice(0, 60), text });
-      return;
-    }
-    if (msg.id == null || typeof msg.cmd !== "string") return;
-    const result = await run(msg);
-    if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ id: msg.id, ...result }));
-  };
-  sock.onclose = (ev) => {
-    const was = connected && ws === sock;
-    if (ws === sock || ws === null) {
-      if (ev.code === 4001) lastLink = secret ? LINK.closed : LINK.unpaired;
-      else if (ev.code === 4003) lastLink = LINK.busy;
-      else lastLink = connected ? "disconnected" : "bridge not reachable";
-    }
-    if (ws === sock) {
-      ws = null;
-      connected = false;
-      clearInterval(keepalive);
-      paint().catch(() => {});
-    }
-    // A new secret the bridge refused: the pairing he had still stands, use it.
-    if (secret && ev.code === 4001) connect(false);
-    else if (was && ev.code !== 4001 && ev.code !== 4003) setTimeout(() => connect(false), RETRY_MS);
-  };
-  sock.onerror = () => {};
-}
 
-chrome.alarms.create("reconnect", { periodInMinutes: 0.5 });
-chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name !== "reconnect") return;
-  connect(false);
-  relock(); // an unlock whose 30 minutes are over ends here at the latest
-  scanGroup().then(() => paint()).catch(() => {});
-});
-chrome.runtime.onStartup.addListener(() => {
-  relock("Chrome restarted"); // session storage is already empty; this says so in the audit if not
-  connect(false);
-});
-chrome.runtime.onInstalled.addListener(() => {
-  // Left over from earlier versions: the in-browser log and the timed grant.
-  chrome.storage.local.remove(["log"]).catch(() => {});
-  chrome.storage.session.remove(["grant"]).catch(() => {});
-  connect(false);
-});
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.paused) {
     if (changes.paused.newValue !== false) {
       killGen++;
-      reloadArmed = null;
+      armReload(null);
       denyAllConfirms();
       relock("paused");
     }
@@ -663,50 +383,6 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-async function panelState() {
-  const waiting = pendingOf(await sweepApprovals());
-  const cfg = await loadConfig();
-  const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
-  const tabCount = await scanGroup().catch(() => 0);
-  const timer = await timerState();
-  const { chat } = await chrome.storage.session.get({ chat: [] });
-  const unlocks = await unlocksNow();
-  const inGroup = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
-  const unlockableTabs = (await isPaused()) ? [] : unlockable(inGroup, unlocks, Date.now())
-    .map((u) => ({ tabId: u.tabId, host: u.host, category: CATEGORY_JA[u.category] || u.category }));
-  return {
-    unlocked: unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })), unlockable: unlockableTabs,
-    connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
-    paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
-    now: Date.now(), open: waiting.map((it) => it.id), approvals: waiting.map(panelView), chat, purchase: await capsState(Date.now()),
-  };
-}
-
-async function setTimer(choice) {
-  if (choice === "off") {
-    await chrome.storage.local.set({ actUntil: null });
-    return { ok: true };
-  }
-  const until = actDeadline(choice, Date.now());
-  if (until == null) return { ok: false, error: "unknown choice" };
-  await chrome.storage.local.set({ actUntil: until });
-  return { ok: true };
-}
-
-// The spending caps for purchases. The side-panel listener below is the only caller.
-async function setCaps(m) {
-  const caps = m.clear === true ? null : cleanCaps(m);
-  if (!caps && m.clear !== true) return { ok: false, error: "caps must be whole yen, 1 or more, per order not above per 24 hours" };
-  await writeCaps(caps);
-  await chatAppend({
-    kind: "sys", text: caps ? "購入の上限を設定しました: 1回 " + yen(caps.perOrder) + " ／ 24時間 " + yen(caps.perWindow) : "購入の上限を消しました（購入はできません）",
-  });
-  await ownerAudit({
-    ts: new Date().toISOString(), cmd: "owner-purchase-caps", ok: true, by: "owner (side panel)",
-    perOrder: caps ? caps.perOrder : null, perWindow: caps ? caps.perWindow : null,
-  });
-  return { ok: true };
-}
 
 // His answer to one item. The side-panel listener below is the only caller.
 // yes: the item is claimed (once), and its command runs again from the top
@@ -758,3 +434,6 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 watchPanels();
 listen(scopeNow, syncPanels);
 connect(false);
+
+// For link.js, owner.js and queue.js.
+export { VERSION, PANEL_URL, busy, isPaused, timerState, hasAccess, run };

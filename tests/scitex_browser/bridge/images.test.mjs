@@ -9,7 +9,11 @@ import {
 } from "../../../src/scitex_browser/bridge/extension/images.js";
 
 const ALL = "../../../src/scitex_browser/bridge/";
-const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
+// The service worker is background.js and the modules split out of it
+// (link.js, owner.js, queue.js): read as one text wherever a test reads background.js.
+const WORKER = ["link.js", "owner.js", "queue.js", "background.js"];
+const read = (n) => readFile(new URL(ALL + "extension/" + n, import.meta.url), "utf8");
+const src = async (name) => (name === "background.js" ? (await Promise.all(WORKER.map(read))).join("\n") : read(name));
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
 
@@ -110,9 +114,9 @@ test("WORKER: images are checked, sent one per message, and never become anythin
   assert.match(fn, /const pics = cleanImages\(attached, \(b64\) => Uint8Array\.from\(atob\(b64\), \(c\) => c\.charCodeAt\(0\)\)\);\s*if \(!pics\.ok\) return \{ ok: false, error: pics\.reason \};/);
   assert.ok(fn.indexOf("if (!pics.ok) return") < fn.indexOf("ws.send("));
   assert.match(fn, /ws\.send\(JSON\.stringify\(\{ type: "chat-image", id: ids\[i\], kind: p\.kind, data: p\.base64 \}\)\)/);
-  assert.match(fn, /const line = \{ type: "chat", text \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
+  assert.match(fn, /const line = \{ type: "chat", text, ref \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
   // the chat line keeps previews, never the image itself
-  assert.match(fn, /await chatAppend\(\{ kind: "out", text, \.\.\.\(ids\.length \? \{ thumbs: pics\.images\.map\(\(p\) => p\.thumb\), images: ids\.length \} : \{\}\) \}\);/);
+  assert.match(fn, /await chatAppend\(\{ kind: "out", text, ref, \.\.\.\(ids\.length \? \{ thumbs: pics\.images\.map\(\(p\) => p\.thumb\), images: ids\.length \} : \{\}\) \}\);/);
   for (const bad of ["confirm", "approve", "unlock", "inject(", "chrome.tabs", "chrome.scripting", "eval(", "importScripts", "fetch("]) assert.equal(fn.includes(bad), false, bad);
   // only the side panel page reaches chatSend
   const listener = bg.slice(bg.indexOf("chrome.runtime.onMessage.addListener("));
@@ -120,7 +124,7 @@ test("WORKER: images are checked, sent one per message, and never become anythin
   assert.ok(gate > 0 && gate < listener.indexOf('if (m.type === "chat-send") return send(chatSend(m.text, m.images));'));
   assert.equal([...bg.matchAll(/chatSend\(/g)].length, 2);
   // the relay's answer about refused images becomes one fixed line; its text is not shown
-  assert.match(bg, /if \(msg\.type === "chat-saved"\) \{\s*const refused = Number\(msg\.refused\) \|\| 0;\s*if \(refused > 0\) await chatAppend\(\{ kind: "sys", text: "画像 " \+ refused \+ " 枚は保存できませんでした（形式またはサイズ）" \}\);\s*return;/);
+  assert.match(bg, /if \(msg\.type === "chat-saved"\) \{\s*await chatDelivered\(String\(msg\.ref \|\| ""\), String\(msg\.to \|\| ""\)\.slice\(0, 40\), msg\.stored !== false\);\s*const refused = Number\(msg\.refused\) \|\| 0;\s*if \(refused > 0\) await chatAppend\(\{ kind: "sys", text: "画像 " \+ refused \+ " 枚は保存できませんでした（形式またはサイズ）" \}\);\s*return;/);
 });
 
 test("PANEL: paste, drop and a button; previews with a remove button; nothing leaves before he sends", async () => {

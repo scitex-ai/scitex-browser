@@ -39,6 +39,33 @@ export function chatPatch(askId, patch) {
   });
 }
 
+// The relay stored his line (ref: the key chatSend gave it) for `to`, the
+// agent it decided on: said under his line at once (steps.js deliveryLine).
+export function chatDelivered(ref, to, stored) {
+  return serial(async () => {
+    const { chat } = await chrome.storage.session.get({ chat: [] });
+    const m = chat.find((x) => x.kind === "out" && x.ref && x.ref === ref);
+    if (!m) return;
+    Object.assign(m, stored ? { to: String(to || ""), deliveredAt: Date.now() } : { lost: true });
+    await chrome.storage.session.set({ chat });
+  });
+}
+
+// An agent's reply arrived: his lines delivered to that agent count as read.
+export function chatReadBy(agent) {
+  return serial(async () => {
+    const { chat } = await chrome.storage.session.get({ chat: [] });
+    let changed = false;
+    for (const m of chat) {
+      if (m.kind === "out" && m.deliveredAt && !m.readAt && m.to && m.to === String(agent || "").toLowerCase()) {
+        m.readAt = Date.now();
+        changed = true;
+      }
+    }
+    if (changed) await chrome.storage.session.set({ chat });
+  });
+}
+
 // A system line that is said once, not on every command.
 export function notice(key, text, mark) {
   return serial(async () => {

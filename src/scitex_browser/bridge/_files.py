@@ -94,3 +94,17 @@ def claim_files(pending, ids):
             out.append(path)
     pending.clear()
     return out[:IMAGES_MAX]
+
+
+# Private files on the browser host: mode 0600, from the first byte.
+def _write_private(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
+def _append_private(path, line):
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a") as f:
+        f.write(line + "\n")
