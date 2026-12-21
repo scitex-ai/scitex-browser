@@ -519,6 +519,18 @@ def test_setup_ships_extension_whose_composer_suite_passes():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_setup_ships_extension_whose_steps_suite_passes():
+    # Arrange
+    suite = pathlib.Path(__file__).resolve().parent / "steps.test.mjs"
+    # Act
+    proc = subprocess.run(
+        ["node", "--test", str(suite)], capture_output=True, text=True, timeout=120
+    )
+    # Assert
+    assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_setup_ships_extension_whose_panelscope_suite_passes():
     # Arrange
     suite = pathlib.Path(__file__).resolve().parent / "panelscope.test.mjs"

@@ -1,7 +1,8 @@
 // Side panel: a chat, a pause button and one status line. Everything shown
 // here is written with textContent; nothing from a web page is ever inserted
 // as HTML. The input box is the only source of operator -> agent messages.
-import { BROAD_ORIGIN, panelTitle, linkAdvice } from "./guard.js";
+import { BROAD_ORIGIN, panelTitle } from "./guard.js";
+import { STRINGS, pickLang, panelStep, keepPairing, toggleLabel } from "./steps.js";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
 import { shortHash, KIND_JA } from "./approvals.js";
 import { createAttachments } from "./attach.js";
@@ -16,6 +17,24 @@ const el = (tag, cls, text) => {
   return e;
 };
 let lastKey = "";
+// The words of the status line and the next action: Japanese for a Japanese Chrome.
+const LANG = pickLang(chrome.i18n.getUILanguage());
+const T = STRINGS[LANG];
+let lastState = null;
+let pressing = false;
+let triedAt = 0; // his last press of the pairing button: an unanswered one is said so
+// The pairing steps stay on screen from the moment pairing is needed (or he
+// presses the button) until this Chrome is connected or he presses "cancel"
+// (keepPairing in steps.js). Kept for the browser session, so closing and
+// reopening the panel, or the bridge restarting, does not take them away.
+let pairSteps = false;
+const pairStepsLoaded = chrome.storage.session.get({ pairSteps: false })
+  .then((s) => { pairSteps = pairSteps || s.pairSteps === true; }, () => {});
+function setPairSteps(v) {
+  if (pairSteps === v) return;
+  pairSteps = v;
+  chrome.storage.session.set({ pairSteps: v }).catch(() => {});
+}
 
 // "SciTeX Agents (vN.N.N)": the version is the loaded manifest's, read here.
 $("title").textContent = panelTitle(chrome.runtime.getManifest().version);
@@ -29,15 +48,33 @@ function hold() {
 }
 hold();
 
-function statusOf(st) {
-  if (st.paused) return ["hold", "一時停止中"];
-  if (!st.access) return ["", "未設定"];
-  if (!st.configured) return ["", "未ペアリング"];
-  if (!st.connected) return ["", "未接続"];
-  if (st.expired) return ["hold", "時間切れ"];
-  if (!st.groupFound || !st.tabCount) return ["", "グループにタブなし"];
-  if (st.actUntil) return ["on", "接続中・あと" + Math.max(1, Math.ceil((st.actUntil - st.now) / 60000)) + "分"];
-  return ["on", "接続中"];
+// One status line, and under it the one thing to do next (steps.js).
+let stepKey = "";
+function renderStep(st) {
+  const s = panelStep(st, LANG);
+  $("dot").className = s.dot;
+  $("statusText").textContent = s.status;
+  const n = s.next;
+  $("setup").hidden = !n;
+  if (!n) {
+    stepKey = "";
+    return;
+  }
+  // Rebuilt only when it changes: text he is selecting or copying stays put.
+  const key = JSON.stringify([n, pressing]);
+  if (key === stepKey) return;
+  stepKey = key;
+  $("stepTitle").textContent = n.title;
+  $("setupText").textContent = n.body;
+  $("stepDetail").replaceChildren(...n.steps.map((t) => el("div", t.startsWith("%") ? "path" : "", t)));
+  $("pair").hidden = n.button !== "pair";
+  $("pair").textContent = pressing ? T.pairing : T.pairButton;
+  $("pair").disabled = pressing;
+  $("enable").hidden = n.button !== "enable";
+  $("enable").textContent = T.accessButton;
+  $("stepAlt").hidden = !n.alt;
+  $("stepAlt").textContent = n.alt === "cancel" ? T.pairCancel : n.alt === "again" ? T.pairAgain : "";
+  $("stepAlt").dataset.alt = n.alt || "";
 }
 
 function line(m, open) {
@@ -174,23 +211,14 @@ $("capClear").addEventListener("click", () => send({ type: "purchase-caps", clea
 
 async function render() {
   const st = await send({ type: "state" });
-  if (!st) {
-    $("statusText").textContent = "拡張と通信できません";
-    return;
-  }
-  const [dot, text] = statusOf(st);
-  $("dot").className = dot;
-  $("statusText").textContent = text;
-  $("toggle").textContent = st.paused ? "再開" : "一時停止";
+  if (st) setPairSteps(keepPairing(pairSteps, st));
+  if (st && st.connected) triedAt = 0; // that press worked: a later drop is not "it did not connect"
+  lastState = st;
+  renderStep(st && { ...st, pairing: pairSteps, triedAt });
+  if (!st) return;
+  $("toggle").textContent = toggleLabel(st.paused, LANG);
   $("toggle").dataset.paused = st.paused ? "1" : "";
 
-  const needPair = st.access && !st.connected;
-  $("setup").hidden = st.access && !needPair;
-  $("enable").hidden = st.access;
-  $("pair").hidden = !needPair;
-  $("setupText").textContent = !st.access
-    ? "最初に1回だけ押してください（Chrome の確認が出ます）。"
-    : needPair ? linkAdvice(st.link, st.configured) : "";
   $("timerOff").textContent = (st.actUntil ? "" : "✓ ") + "タイマーなし（グループ内は常に）";
   renderUnlock(st);
   renderPending(st);
@@ -203,7 +231,7 @@ async function render() {
   lastKey = key;
   const chat = $("chat");
   const rows = st.chat.map((m) => line(m, st.open));
-  chat.replaceChildren(...(rows.length ? rows : [el("div", "", "グループ「" + st.group + "」に入れたタブを、エージェントが操作します。")]));
+  chat.replaceChildren(...(rows.length ? rows : [el("div", "", "「" + st.group + "」グループに入れたタブを、AI が操作します。")]));
   if (!rows.length) chat.firstChild.id = "empty";
   chat.scrollTop = chat.scrollHeight;
 }
@@ -213,20 +241,28 @@ $("toggle").addEventListener("click", async () => {
   render();
 });
 
-// One click, once: Chrome's own dialog asks him for access to https sites.
+// Chrome's own dialog asks him for access to https sites: on the pairing
+// button the first time, or on its own button if the access was removed.
 // Which tabs agents may touch is decided by the tab group and the denylist.
-$("enable").addEventListener("click", () => {
-  chrome.permissions.request({ origins: [BROAD_ORIGIN] }).then(render, (e) => {
-    $("setupText").textContent = String((e && e.message) || e);
-  });
-});
+const askAccess = () => chrome.permissions.request({ origins: [BROAD_ORIGIN] }).catch(() => false);
+$("enable").addEventListener("click", () => askAccess().then(render));
 $("pair").addEventListener("click", async () => {
-  $("pair").disabled = true;
+  pressing = true;
+  triedAt = Date.now();
+  setPairSteps(true);
+  renderStep(lastState && { ...lastState, pairing: true });
+  if (lastState && !lastState.access) await askAccess();
   await send({ type: "pair" });
   setTimeout(() => {
-    $("pair").disabled = false;
+    pressing = false;
     render();
   }, 1500);
+});
+// "cancel" puts the pairing steps away (the previous pairing stays in use);
+// "pair again" brings them back. Neither changes the pairing itself.
+$("stepAlt").addEventListener("click", () => {
+  setPairSteps($("stepAlt").dataset.alt === "again");
+  render();
 });
 
 $("more").addEventListener("click", (e) => {
@@ -327,5 +363,7 @@ $("chatText").addEventListener("keydown", (e) => {
   sendChat();
 });
 
-render();
-setInterval(render, 1000);
+pairStepsLoaded.then(() => {
+  render();
+  setInterval(render, 1000);
+});

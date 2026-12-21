@@ -451,13 +451,7 @@ export const LINK = {
   busy: "refused: another extension is already connected",
 };
 
-export function linkAdvice(link, configured) {
-  if (configured !== true) return "ブリッジとつなぎます。フォルダー scitex-browser-bridge の「ペアリング開始」を実行し、3分以内に「ペアリング」を押してください。";
-  if (link === LINK.closed) return "ペアリングの受付が開いていません。先に「ペアリング開始」を実行してから「ペアリング」を押してください。これまでの接続設定は残しています。";
-  if (link === LINK.unpaired) return "ブリッジがこの拡張を登録していません。フォルダー scitex-browser-bridge の「ペアリング開始」を実行し、3分以内に「ペアリング」を押してください。";
-  if (link === LINK.busy) return "別の拡張がすでにブリッジに接続しています。";
-  return "ブリッジに接続できません（起動していないか、再起動中です）。30秒以内に自動で再接続します。ペアリングのやり直しは不要です。";
-}
+// The words the panel shows for each of these, and the steps to pair, are in steps.js.
 
 // ------------------------------------------- the one press on a sign-in page
 // Signing in stays the operator's: on a sign-in page (a sign-in address, or a

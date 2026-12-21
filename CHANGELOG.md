@@ -9,6 +9,20 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge (extension 0.4.11): the side panel says where things stand in plain
+  words, as one status line and one next action, numbered — 「① ペアリングする」
+  with the folder and three steps, then 「② 操作させたいタブを『SciTeX Agents』
+  グループに入れる」 with how (right-click the tab), then 「接続済み：AI が…
+  操作できます」. 「再開」「グループにタブなし」「未ペアリング」「時間切れ」 and the
+  other short labels are gone; the pause button reads 「AI を一時停止」 /
+  「AI の操作を再開」. The words live in `steps.js`, in Japanese and English
+  (chosen by Chrome's UI language). Fix: the pairing steps no longer vanish
+  while the bridge restarts (the launcher restarts it) or before it is up;
+  they stay until this Chrome is connected or he presses 「やめる」. The first
+  press of 「ペアリングする」 also asks Chrome for the site access, so there is
+  no separate 「有効にする」 step. The launcher's black window names the same
+  button.
+
 - Bridge: `cp.onamae.ne.jp` and the other `onamae.ne.jp` hosts are classed as
   "mail/account console" instead of "webmail" (hosts with a `webmail`/`mail`
   label keep "webmail"). A tier-1 refusal now reads

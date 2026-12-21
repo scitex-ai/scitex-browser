@@ -5,7 +5,7 @@ import {
   GROUP_TITLE, READ_COMMANDS, WRITE_COMMANDS, BROAD_ORIGIN, FIELD_RULES, ACT_CHOICES,
   accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, actDeadline, actExpired,
   isLoginUrl, siteHost, signedOutLine, isMoneyUrl, confirmReason, sensitiveField, authorize,
-  isPanelSender, cleanChatText, CHAT_MAX, auditRecord, panelTitle, LINK, linkAdvice,
+  isPanelSender, cleanChatText, CHAT_MAX, auditRecord, panelTitle, LINK,
   UNLOCK_MS, PANEL_GESTURE_TIERS, OWNER_HINT, denialReason, unlockCovers,
 } from "../../../src/scitex_browser/bridge/extension/guard.js";
 import {
@@ -24,7 +24,7 @@ const TAB_COMMANDS = ["open", "snapshot", "wait", "click", "fill"];
 const ALL = "../../../src/scitex_browser/bridge/";
 const src = (name) => readFile(new URL(ALL + "extension/" + name, import.meta.url), "utf8");
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js", "steps.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://www.example.com/domain", ...extra });
 
@@ -225,7 +225,11 @@ test("RULING 1 (host access): commands run only after the operator has enabled a
 test("host access is asked for in one place: a click handler in the panel, https only", async () => {
   const panel = await code("panel.js");
   assert.equal([...panel.matchAll(/chrome\.permissions\.request\(/g)].length, 1);
-  assert.match(panel, /\$\("enable"\)\.addEventListener\("click", \(\) => \{\s*chrome\.permissions\.request\(\{ origins: \[BROAD_ORIGIN\] \}\)/);
+  assert.match(panel, /const askAccess = \(\) => chrome\.permissions\.request\(\{ origins: \[BROAD_ORIGIN\] \}\)\.catch\(\(\) => false\);/);
+  // asked from his clicks only: the access button, and the pairing button the first time
+  assert.equal([...panel.matchAll(/askAccess\(\)/g)].length, 2);
+  assert.match(panel, /\$\("enable"\)\.addEventListener\("click", \(\) => askAccess\(\)\.then\(render\)\);/);
+  assert.match(panel, /\$\("pair"\)\.addEventListener\("click", async \(\) => \{\s*pressing = true;\s*triedAt = Date\.now\(\);\s*setPairSteps\(true\);\s*renderStep\([^;]*\);\s*if \(lastState && !lastState\.access\) await askAccess\(\);/);
   for (const name of ["background.js", "chat.js", "target.js", "page.js"]) {
     assert.equal((await code(name)).includes("permissions.request"), false, name);
   }
@@ -261,7 +265,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.9");
+  assert.equal(m.version, "0.4.11");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -752,7 +756,7 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
   assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger"]);
-  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "chat", "conversationId", "noticed", "unlocks"]);
+  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "chat", "conversationId", "noticed", "pairSteps", "unlocks"]);
 });
 
 test("RULING 4: there is NO 'do not ask' of any kind - no memory, no flag, no control, no message", async () => {
@@ -870,7 +874,7 @@ test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no 
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(ids, ["attachBtn", "attachFile", "attached", "capClear", "capInfo", "capOrder", "capSave", "capWindow", "caps", "capsOpen", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
-    "menu", "micSetup", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "timerOff", "title", "toggle", "unlock", "voice"]);
+    "menu", "micSetup", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "stepAlt", "stepDetail", "stepTitle", "timerOff", "title", "toggle", "unlock", "voice"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
   }
@@ -948,20 +952,6 @@ test("panel: the header shows the loaded extension's version, read from its mani
 });
 
 // ================================================================== pairing
-test("pairing: the panel says why it is not connected, and what to do", () => {
-  // the bridge restarted or is down: wait, do not pair again
-  for (const link of ["bridge not reachable", "disconnected", "never connected", "", undefined]) {
-    const t = linkAdvice(link, true);
-    assert.ok(t.includes("自動で再接続します") && t.includes("ペアリングのやり直しは不要です"), String(link));
-  }
-  // the bridge does not know this extension: the launcher first, then the button
-  assert.ok(linkAdvice(LINK.unpaired, true).includes("「ペアリング開始」を実行し、3分以内に「ペアリング」"));
-  // he pressed the button with no pairing window open: nothing was lost
-  assert.ok(linkAdvice(LINK.closed, true).includes("これまでの接続設定は残しています"));
-  assert.ok(linkAdvice(LINK.busy, true).includes("別の拡張"));
-  for (const configured of [false, undefined, null]) assert.ok(linkAdvice("anything", configured).startsWith("ブリッジとつなぎます。"), String(configured));
-});
-
 test("pairing: pressing the button NEVER throws away the pairing he has", async () => {
   const bg = await code("background.js");
   // the new secret is only tried; nothing is stored when the button is pressed
@@ -978,7 +968,7 @@ test("pairing: pressing the button NEVER throws away the pairing he has", async 
   assert.match(connect, /if \(secret && ev\.code === 4001\) connect\(false\);/);
   // a connection that drops (the bridge restarted) is tried again soon, not only on the 30 s alarm
   assert.match(connect, /else if \(was && ev\.code !== 4001 && ev\.code !== 4003\) setTimeout\(\(\) => connect\(false\), RETRY_MS\);/);
-  // the panel shows the reason
+  // the panel shows the reason, in the words of steps.js (steps.test.mjs)
   const panel = await code("panel.js");
-  assert.match(panel, /: needPair \? linkAdvice\(st\.link, st\.configured\) : "";/);
+  assert.match(panel, /renderStep\(st && \{ \.\.\.st, pairing: pairSteps, triedAt \}\);/);
 });
