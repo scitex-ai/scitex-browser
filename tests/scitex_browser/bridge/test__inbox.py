@@ -69,11 +69,19 @@ def test_inbox_put_keeps_his_own_addressee(tmp_path):
     assert (rec["to"], rec["routed"], rec["text"]) == ("kkj", "named", "見て")
 
 
-@pytest.mark.parametrize("content", [None, "", "  \n", "cc affairs", "x" * 41, "../etc", "AFF;rm"])
-def test_inbox_put_without_a_usable_default_records_no_addressee(tmp_path, content):
+def test_inbox_put_without_a_default_agent_file_records_no_addressee(tmp_path):
     # Arrange
-    if content is not None:
-        (tmp_path / "default-agent").write_text(content)
+    line = "もしもし"
+    # Act
+    rec = inbox.inbox_put(tmp_path, line, 1)
+    # Assert
+    assert (rec["to"], rec["routed"]) == ("", "none")
+
+
+@pytest.mark.parametrize("content", ["", "  \n", "cc affairs", "x" * 41, "../etc", "AFF;rm"])
+def test_inbox_put_with_an_unusable_default_records_no_addressee(tmp_path, content):
+    # Arrange
+    (tmp_path / "default-agent").write_text(content)
     # Act
     rec = inbox.inbox_put(tmp_path, "もしもし", 1)
     # Assert
@@ -101,8 +109,10 @@ def test_inbox_take_still_hands_old_unaddressed_lines_to_the_default_taker(tmp_p
 
 
 def test_server_keeps_the_inbox_names_importable():
-    # Arrange / Act
-    names = [getattr(bridge, n) for n in ("inbox_put", "inbox_take", "route_chat", "default_agent")]
+    # Arrange
+    wanted = ("inbox_put", "inbox_take", "route_chat", "default_agent")
+    # Act
+    names = [getattr(bridge, n) for n in wanted]
     # Assert
     assert names == [inbox.inbox_put, inbox.inbox_take, inbox.route_chat, inbox.default_agent]
 
@@ -117,8 +127,10 @@ async def test_relay_tells_the_panel_at_once_who_received_the_line(paired):
     said = json.loads(await asyncio.wait_for(ext.recv(), timeout=2))
     got = await _agent(port, {"cmd": "inbox", "agent": "affairs"})
     # Assert
-    assert said == {"type": "chat-saved", "ref": "c1-2", "stored": True, "to": "affairs", "saved": 0, "refused": 0}
-    assert [m["text"] for m in got["messages"]] == ["もしもし"]
+    assert (said, [m["text"] for m in got["messages"]]) == (
+        {"type": "chat-saved", "ref": "c1-2", "stored": True, "to": "affairs", "saved": 0, "refused": 0},
+        ["もしもし"],
+    )
 
 
 async def test_relay_says_when_nothing_was_stored(paired):
@@ -138,7 +150,7 @@ async def test_an_agent_reply_reaches_the_panel_with_the_agent_name(paired):
     res = await _agent(port, {"cmd": "reply", "agent": "affairs", "text": "届いています"})
     got = json.loads(await asyncio.wait_for(ext.recv(), timeout=2))
     # Assert
-    assert res["ok"] and got == {"type": "chat-reply", "agent": "affairs", "text": "届いています"}
+    assert (res["ok"], got) == (True, {"type": "chat-reply", "agent": "affairs", "text": "届いています"})
 
 
 # --------------------------------------------------------- setup writes it
@@ -154,8 +166,10 @@ async def test_an_agent_reply_reaches_the_panel_with_the_agent_name(paired):
     ],
 )
 def test_setup_records_only_a_plain_default_agent_name(name, line):
-    # Arrange / Act
-    got = host.default_agent_line(name)
+    # Arrange
+    configured = name
+    # Act
+    got = host.default_agent_line(configured)
     # Assert
     assert got == line
 
