@@ -60,6 +60,12 @@
   .msg.out span { background: var(--bubble); border-radius: 16px; padding: 7px 12px; max-width: 85%; }
   .msg.out .said { font-size: 11px; color: var(--mute); margin-top: 2px; }
   .msg.in .who { display: block; font-size: 11px; color: var(--mute); }
+  .msg.in .code { position: relative; margin: 6px 0; }
+  .msg.in .code pre { margin: 0; padding: 8px 10px; background: var(--bubble); border: 1px solid var(--line); border-radius: 6px;
+    font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; white-space: pre; overflow-x: auto; user-select: text; }
+  .msg details.fold summary { cursor: pointer; color: var(--mute); }
+  .msg details.fold[open] summary { margin-bottom: 4px; }
+  .msg.in .code .copy { position: absolute; top: 4px; right: 4px; border: 1px solid var(--line); padding: 1px 8px; font-size: 11px; }
   .msg.sys, .msg.ask { font-size: 12px; color: var(--mute); }
   .msg.ask { color: var(--fg); }
   .msg.ask button { border: 1px solid var(--line); padding: 2px 10px; margin: 2px 4px 0 0; font-size: 12px; }

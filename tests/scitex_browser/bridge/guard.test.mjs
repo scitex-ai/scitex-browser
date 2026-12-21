@@ -1011,3 +1011,24 @@ test("ticking a checkbox or radio is not asked, whatever its label; in a dialog 
   assert.notEqual(confirmReason({ cmd: "click", element: { ...box, inDialog: true } }), "");
   assert.notEqual(confirmReason({ cmd: "click", element: { ...box, control: "button" } }), "");
 });
+
+test("agent chat lines: fenced code becomes its own block; nothing is parsed as markup", async () => {
+  const { textBlocks } = await import("../../../src/scitex_browser/bridge/extension/textblocks.js");
+  assert.deepEqual(textBlocks("前\n```\nsed -i 's/a/b/' f\n  x <y>\n```\n後"), [
+    { code: false, text: "前" }, { code: true, text: "sed -i 's/a/b/' f\n  x <y>" }, { code: false, text: "後" }]);
+  assert.deepEqual(textBlocks("ただの文"), [{ code: false, text: "ただの文" }]);
+  assert.deepEqual(textBlocks("```bash\nopen"), [{ code: true, text: "open" }]);
+  assert.deepEqual(textBlocks(""), []);
+  const panel = await code("panel.js");
+  assert.match(panel, /box\.append\(folded\("pre", "", b\.text, m\.id \+ ":" \+ i\), copy\);/);
+  assert.equal(/innerHTML/.test(panel), false);
+});
+
+test("long lines fold: more than 8 lines or 600 characters; the summary is the first line and the size", async () => {
+  const { isLong, foldSummary } = await import("../../../src/scitex_browser/bridge/extension/textblocks.js");
+  assert.equal(isLong("a\n".repeat(8).trim()), false);
+  assert.equal(isLong("a\n".repeat(9).trim()), true);
+  assert.equal(isLong("x".repeat(601)), true);
+  assert.equal(foldSummary("\n  Connected.\nline2\nline3"), "Connected.（全 4 行・クリックで開く）");
+  assert.equal(foldSummary("y".repeat(50)).startsWith("y".repeat(40) + "…"), true);
+});

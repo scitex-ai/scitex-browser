@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge panel (0.4.14): an agent's fenced code (```) is shown monospace with
+  a コピー button; long lines (over 8 lines or 600 characters), his and the
+  agents', fold into an expandable block showing the first line and the size.
+  Rendering stays textContent-only.
+
 - Bridge (extension 0.4.14): owner-only no-ask. A side-panel button
   「確認なしで任せる（30 分）」 per agent-group tab lets agents go on there for
   30 minutes without his yes for form submissions, dialog buttons and action

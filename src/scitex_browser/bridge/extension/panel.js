@@ -6,6 +6,7 @@ import { STRINGS, pickLang, panelStep, keepPairing, toggleLabel, deliveryLine } 
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
 import { shortHash, KIND_JA } from "./approvals.js";
 import { createAttachments } from "./attach.js";
+import { textBlocks, isLong, foldSummary } from "./textblocks.js";
 import { VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -77,10 +78,25 @@ function renderStep(st) {
   $("stepAlt").dataset.alt = n.alt || "";
 }
 
+// Long text folds into <details>; what he opened stays open across re-renders.
+const expanded = new Set();
+function folded(tag, cls, text, key) {
+  if (!isLong(text)) return el(tag, cls, text);
+  const det = el("details", "fold");
+  det.open = expanded.has(key);
+  det.addEventListener("toggle", () => { if (det.open) expanded.add(key); else expanded.delete(key); });
+  det.append(el("summary", "", foldSummary(text)), el(tag, cls, text));
+  return det;
+}
+
 function line(m, open, now) {
   if (m.kind === "out") {
     const d = el("div", "msg out");
-    if (m.text) d.append(el("span", "", m.text));
+    if (m.text) {
+      const bubble = el("span", "");
+      bubble.append(folded("div", "", m.text, m.id + ":out"));
+      d.append(bubble);
+    }
     if (m.images) {
       // The small previews kept with the line; an image without one is counted in words.
       const pics = el("div", "pics");
@@ -100,7 +116,15 @@ function line(m, open, now) {
   }
   if (m.kind === "in") {
     const d = el("div", "msg in");
-    d.append(el("span", "who", m.agent || "agent"), document.createTextNode(m.text));
+    d.append(el("span", "who", m.agent || "agent"));
+    for (const [i, b] of textBlocks(m.text).entries()) {
+      if (!b.code) { d.append(folded("div", "txt", b.text, m.id + ":" + i)); continue; }
+      const box = el("div", "code");
+      const copy = el("button", "copy", "コピー");
+      copy.addEventListener("click", () => navigator.clipboard.writeText(b.text).then(() => { copy.textContent = "コピーしました"; }, () => {}));
+      box.append(folded("pre", "", b.text, m.id + ":" + i), copy);
+      d.append(box);
+    }
     return d;
   }
   if (m.kind === "ask") {
