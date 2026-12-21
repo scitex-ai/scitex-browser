@@ -10,16 +10,18 @@
 // activated only by his own click on the toolbar icon or on a notification,
 // to show him the agent group (attention.js); never for an agent command.
 //
-// Operator-only controls (pairing, pause, timer, chat, yes/no answers, and the
-// 30-minute unlock of a mail or console site) arrive from the side panel page
-// of this extension only (isPanelSender). No agent command reaches them.
+// Operator-only controls (pairing, pause, timer, chat, yes/no answers, the
+// 30-minute unlock of a mail or console site, and the 30-minute no-ask of one
+// tab) arrive from the side panel page of this extension only (isPanelSender).
+// No agent command reaches them.
 //
 // What is kept where:
 //   chrome.storage.local    pairing secret and its time, paused, the optional timer's end
 //   chrome.storage.session  the chat of the current conversation (chat.js);
 //                           the owner's unlocks (unlockstore.js)
-//   memory only             "don't ask again in this conversation"
-// There is no key, anywhere, that turns the yes/no question off for good.
+//                           the owner's no-asks, 30 minutes each (noaskstore.js)
+// There is no key, anywhere, that turns the yes/no question off for good, and
+// nothing turns it off for money.
 
 import {
   GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, authorize,
@@ -47,7 +49,7 @@ import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js
 // The connection to the relay, the owner's panel controls and the approvals
 // queue live in their own modules (link.js, owner.js, queue.js).
 import { ws, startPairing, chatSend, linkOpen, ownerAudit, connect, armReload } from "./link.js";
-import { unlocksNow, relock, unlockHost, relockHost, panelState, setTimer, setCaps } from "./owner.js";
+import { unlocksNow, relock, unlockHost, relockHost, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps } from "./owner.js";
 import { paint, CHANGED, queued, settled, sweepApprovals, denyAllConfirms, question } from "./queue.js";
 
 const VERSION = chrome.runtime.getManifest().version;
@@ -100,7 +102,9 @@ async function check(msg, args) {
     tab: t.tab, group: t.group, pinnedGroupId: t.pinnedGroupId, targetUrl: args.url,
     unlocks, now: Date.now(),
   });
-  return { ...t, decision, unlocks };
+  // His no-ask for this tab (noask.js): read fresh, like the unlocks.
+  const noAsk = !!t.tab && Number.isInteger(t.tab.id) && await noAskOn(t.tab.id);
+  return { ...t, decision, unlocks, noAsk };
 }
 
 const SIGN_IN = "denied: sign-in page; the operator signs in himself, agents never touch a sign-in form";
@@ -199,8 +203,10 @@ async function handle(msg, stopped, approved) {
 
   // Money and irreversible actions: one yes/no item each, every time. On a
   // host he unlocked, every fill and every click that is not a plain link is
-  // asked, with what is about to be sent.
+  // asked, with what is about to be sent. On a tab under his no-ask only money
+  // is asked (confirmReason); the sign-in press and the purchase above stay asked.
   const unlocked = t.decision.unlocked || "";
+  const noAsk = t.noAsk === true;
   let confirmed = "";
   if (press) {
     // Never skipped, never answered by a timer or an unlock: his yes, this time.
@@ -216,7 +222,7 @@ async function handle(msg, stopped, approved) {
     if (wait) return wait;
     if (stopped()) throw new Stopped();
     confirmed = "asked";
-  } else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked })) {
+  } else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked, noAsk })) {
     // Asked every time, each by itself: nothing remembers an earlier yes.
     const text = unlocked && cmd !== "open"
       ? unlockedQuestion({ cmd, agent, host: unlocked, element, value: args.value, selector: args.selector })
@@ -236,6 +242,7 @@ async function handle(msg, stopped, approved) {
   t = await check(msg, args);
   if (!t.decision.ok) return { ok: false, error: "denied: " + t.decision.reason };
   if ((t.decision.unlocked || "") !== unlocked) return { ok: false, error: "denied: the page changed while the command was waiting; send the command again" };
+  if (noAsk && t.noAsk !== true) return { ok: false, error: "denied: the owner's no-ask ended while the command was waiting; send the command again" };
   if (stopped()) throw new Stopped();
   if (element && confirmed === "asked") {
     // He said yes to what the page showed then: it must still be that,
@@ -274,7 +281,7 @@ async function handle(msg, stopped, approved) {
     }
     case "open": {
       await chrome.tabs.update(tab.id, { url: args.url });
-      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked });
+      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, noAsk });
     }
     case "snapshot": {
       const snap = await inject(tab.id, pageSnapshot, [Number(args.maxText) || 20000, FIELD_RULES]);
@@ -295,7 +302,7 @@ async function handle(msg, stopped, approved) {
       const r = await inject(tab.id, pageAct, [press || buy ? "press" : cmd, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES]);
       if (!r || !r.ok) return { ok: false, error: (r && r.error) || "page action failed" };
       await sleep(500);
-      const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}), ...(buy ? { order: await orderReceipt(buy.merchant, buy.order) } : {}) });
+      const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}), ...(buy ? { order: await orderReceipt(buy.merchant, buy.order) } : {}), noAsk });
       if (press && out.signInRequired) out.note = STILL_SIGN_IN;
       if (buy && merchantOf(out.url) !== buy.merchant) {
         out.ownersHands = true;
@@ -334,6 +341,7 @@ async function run(msg, approved) {
   }
   if (!result.confirmed) delete result.confirmed;
   if (!result.unlocked) delete result.unlocked;
+  if (result.noAsk !== true) delete result.noAsk;
   // The audit record travels with the answer and is written to disk outside
   // the browser. Nothing of it is kept or shown here.
   result.audit = auditRecord(msg.cmd, msg.args, result, result && result.url, msg.agent);
@@ -428,6 +436,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   // The owner's unlock: this listener is its only caller (see the gate above).
   if (m.type === "unlock-host") return send(unlockHost(m, sender));
   if (m.type === "relock-host") return send(relockHost(m));
+  // The owner's no-ask: this listener is its only caller (see the gate above).
+  if (m.type === "noask-start") return send(noAskStart(m, sender));
+  if (m.type === "noask-stop") return send(noAskStop(m));
   if (m.type === "purchase-caps") return send(setCaps(m));
   return false;
 });

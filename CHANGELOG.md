@@ -9,6 +9,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge (extension 0.4.14): owner-only no-ask. A side-panel button
+  「確認なしで任せる（30 分）」 per agent-group tab lets agents go on there for
+  30 minutes without his yes for form submissions, dialog buttons and action
+  words (submit, generate, confirm, 送信, 確定); money is still asked (money
+  words, money addresses, the purchase flow), as are the sign-in press and the
+  extension reload. Made only from the panel page, kept in session storage,
+  ended by 「やめる」, time, closing the tab, leaving the group, pause, a new
+  pairing or a Chrome restart. The denylist, secret fields, sign-in pages and
+  per-run `--allow-write` are unchanged. Commands run under it carry
+  `noAsk: true` in their audit line. Operator, 2026-12-22.
 - Bridge (extension 0.4.13): ticking a checkbox or radio is never asked (the
   submit is); a date picker named like `expires_at` is a date, not a card
   expiry (text/month expiry fields stay secret).

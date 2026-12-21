@@ -127,7 +127,8 @@ function line(m, open, now) {
 // Everything waiting for his yes, pinned at the top in one list: who asks, on
 // which site, what, since when, and the item's own hash. Each item has its own
 // はい / いいえ, and that is the only way to answer: there is no button that
-// answers several, and none that stops the asking.
+// answers several. (His no-ask, renderNoAsk below, keeps new questions from
+// being raised on one tab for 30 minutes, money excepted; it answers none.)
 function renderPending(st) {
   const open = st.approvals;
   const since = (m) => "確認待ち・" + Math.max(0, Math.floor((st.now - m.created) / 60000)) + " 分前から（答えるまで実行しません）";
@@ -193,6 +194,42 @@ function renderUnlock(st) {
   $("unlock").hidden = !rows.length;
 }
 
+// Each tab in the group: one button lets the agent go on there for 30 minutes
+// without his yes, except for money (noask.js); while it holds, the time left
+// and a stop button.
+let noAskKey = "";
+function renderNoAsk(st) {
+  const on = st.noAsk || [];
+  const off = st.noAskable || [];
+  const left = (u) => Math.max(1, Math.ceil((u.until - st.now) / 60000));
+  const key = JSON.stringify([on.map((u) => [u.tabId, u.host, left(u)]), off.map((u) => [u.tabId, u.host])]);
+  if (key === noAskKey) return;
+  noAskKey = key;
+  const fail = (r) => {
+    if (r && !r.ok) $("chatMsg").textContent = "できませんでした（" + (r.error || "no reply") + "）";
+    render();
+  };
+  const rows = [];
+  for (const u of on) {
+    const row = el("div", "row on");
+    row.append(el("span", "", "確認なしで任せ中（残り " + left(u) + " 分）: " + u.host + "　お金に関わる操作だけは確認します"));
+    const b = el("button", "", "やめる");
+    b.addEventListener("click", () => send({ type: "noask-stop", tabId: u.tabId }).then(fail));
+    row.append(b);
+    rows.push(row);
+  }
+  for (const u of off) {
+    const row = el("div", "row");
+    row.append(el("span", "", u.host));
+    const b = el("button", "go", "確認なしで任せる（30 分）");
+    b.addEventListener("click", () => send({ type: "noask-start", tabId: u.tabId }).then(fail));
+    row.append(b);
+    rows.push(row);
+  }
+  $("noask").replaceChildren(...rows);
+  $("noask").hidden = !rows.length;
+}
+
 // Spending caps for purchases: set here, by him, and nowhere else.
 const yen = (n) => "￥" + Number(n).toLocaleString("ja-JP");
 function renderCaps(st) {
@@ -225,6 +262,7 @@ async function render() {
   $("timerOff").textContent = (st.actUntil ? "" : "✓ ") + "タイマーなし（グループ内は常に）";
   renderUnlock(st);
   renderPending(st);
+  renderNoAsk(st);
   renderCaps(st);
 
   // The list is rebuilt only when it changes, so a click never lands on a

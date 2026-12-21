@@ -38,12 +38,12 @@
   #stepDetail div.path { font-family: Consolas, "Liberation Mono", monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; margin-left: 1.2em; }
   #setup button { background: var(--accent); color: var(--on); padding: 7px 16px; margin: 6px 6px 0 0; font-weight: 600; }
   #setup button#stepAlt { background: none; color: var(--mute); text-decoration: underline; padding: 6px 0; font-weight: 400; font-size: 12px; }
-  #unlock { padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
-  #unlock .row { display: flex; align-items: center; gap: 8px; margin: 3px 0; overflow-wrap: anywhere; }
-  #unlock .row span { flex: 1; min-width: 0; }
-  #unlock .row.on span { color: var(--warn); font-weight: 600; }
-  #unlock button { border: 1px solid var(--line); padding: 3px 10px; font-size: 12px; }
-  #unlock button.go { background: var(--accent); color: var(--on); border-color: var(--accent); }
+  #unlock, #noask { padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  #unlock .row, #noask .row { display: flex; align-items: center; gap: 8px; margin: 3px 0; overflow-wrap: anywhere; }
+  #unlock .row span, #noask .row span { flex: 1; min-width: 0; }
+  #unlock .row.on span, #noask .row.on span { color: var(--warn); font-weight: 600; }
+  #unlock button, #noask button { border: 1px solid var(--line); padding: 3px 10px; font-size: 12px; }
+  #unlock button.go, #noask button.go { background: var(--accent); color: var(--on); border-color: var(--accent); }
   #caps { padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
   #caps input { width: 7em; font: inherit; }
   #caps button { border: 1px solid var(--line); padding: 3px 10px; font-size: 12px; }
@@ -112,6 +112,7 @@
   </div>
   <div id="pending" hidden></div>
   <div id="unlock" hidden></div>
+  <div id="noask" hidden></div>
   <div id="caps" hidden>
     <div>購入の上限（円）。超える注文は、きかずに断ります。未設定なら購入しません。</div>
     <label>1回 <input id="capOrder" type="number" min="1" step="1" inputmode="numeric"></label>

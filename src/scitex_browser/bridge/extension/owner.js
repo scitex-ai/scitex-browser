@@ -1,11 +1,13 @@
 // The owner's own controls from the side panel (split out of background.js):
-// the 30-minute unlock of one site and its end, the panel's state, the timer
-// and the purchase caps. The side-panel listener in background.js is the only
+// the 30-minute unlock of one site and its end, the 30-minute no-ask of one
+// tab and its end, the panel's state, the timer and the purchase caps. The side-panel listener in background.js is the only
 // caller of these.
-import { GROUP_TITLE, UNLOCK_MS, resolvePinnedGroup, actDeadline } from "./guard.js";
+import { GROUP_TITLE, UNLOCK_MS, resolvePinnedGroup, actDeadline, siteHost } from "./guard.js";
 import { CATEGORY_JA } from "./denylist.js";
 import { unlockDecision, unlockable, unlockAudit, RELOCK_JA } from "./unlock.js";
 import { liveUnlocks, addUnlock, dropUnlock } from "./unlockstore.js";
+import { NOASK_MS, noAskDecision, noAskCovers, noAskRows, noAskAudit } from "./noask.js";
+import { liveNoAsks, addNoAsk, dropNoAsk } from "./noaskstore.js";
 import { cleanCaps, yen } from "./purchase.js";
 import { writeCaps, capsState } from "./purchasestore.js";
 import { pendingOf, panelView } from "./approvals.js";
@@ -33,7 +35,9 @@ async function unlocksNow(force) {
   if (r.ended.length) pushUnlocks(r.unlocks);
   return r.unlocks;
 }
-const relock = (force) => unlocksNow(force).catch(() => {});
+// Every trigger that ends an unlock (pause, pairing, tab closed or moved,
+// Chrome restart, the clock) ends a no-ask too: one call, both records.
+const relock = (force) => Promise.all([unlocksNow(force).catch(() => {}), noAsksNow(force).catch(() => {})]);
 
 async function unlockHost(m, sender) {
   const t = await resolveTarget({ tabId: Number(m.tabId) });
@@ -57,6 +61,53 @@ async function relockHost(m) {
   return { ok: true };
 }
 
+// ------------------------------------------------------------- owner no-ask
+// The owner turns the questions off, except for money, on one tab for 30
+// minutes (noask.js). From the side panel page only; the tab is read from the browser.
+async function tabHost(tabId) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  return (tab && siteHost(tab.url || "")) || "タブ " + tabId;
+}
+
+async function sayNoAsk(event, rec, reason) {
+  const host = await tabHost(rec.tabId);
+  const text = event === "start"
+    ? "確認なしで任せました: " + host + "（" + NOASK_MS / 60000 + "分）。お金に関わる操作だけは確認します"
+    : "確認なしを終えました: " + host + "（" + (RELOCK_JA[reason] || reason) + "）";
+  await chatAppend({ kind: "sys", text });
+  await ownerAudit(noAskAudit(event, rec, reason, Date.now(), host));
+}
+
+// The no-asks that hold at this moment. Ended ones are dropped, said and audited.
+async function noAsksNow(force) {
+  const r = await liveNoAsks(force);
+  for (const e of r.ended) await sayNoAsk("end", e.rec, e.reason);
+  return r.noAsks;
+}
+
+// For check() in background.js: does his no-ask cover this tab now?
+async function noAskOn(tabId) {
+  return noAskCovers(await noAsksNow(), tabId, Date.now());
+}
+
+async function noAskStart(m, sender) {
+  const t = await resolveTarget({ tabId: Number(m.tabId) });
+  const s = await chrome.storage.local.get({ pairedAt: null });
+  const d = noAskDecision({
+    sender, runtimeId: chrome.runtime.id, panelUrl: PANEL_URL, tab: t.tab, group: t.group,
+    pinnedGroupId: t.pinnedGroupId, paused: await isPaused(), pairedAt: s.pairedAt, now: Date.now(),
+  });
+  if (!d.ok) return { ok: false, error: d.reason };
+  await addNoAsk(d.record);
+  await sayNoAsk("start", d.record, "");
+  return { ok: true, tabId: d.record.tabId, until: d.record.until };
+}
+
+async function noAskStop(m) {
+  for (const rec of await dropNoAsk(Number(m.tabId))) await sayNoAsk("end", rec, "owner");
+  return { ok: true };
+}
+
 async function panelState() {
   const waiting = pendingOf(await sweepApprovals());
   const cfg = await loadConfig();
@@ -68,7 +119,9 @@ async function panelState() {
   const inGroup = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
   const unlockableTabs = (await isPaused()) ? [] : unlockable(inGroup, unlocks, Date.now())
     .map((u) => ({ tabId: u.tabId, host: u.host, category: CATEGORY_JA[u.category] || u.category }));
+  const noAsk = noAskRows(inGroup, await noAsksNow(), Date.now());
   return {
+    noAsk: noAsk.on, noAskable: (await isPaused()) ? [] : noAsk.off,
     unlocked: unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })), unlockable: unlockableTabs,
     connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
     paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
@@ -102,4 +155,4 @@ async function setCaps(m) {
   return { ok: true };
 }
 
-export { unlocksNow, relock, unlockHost, relockHost, panelState, setTimer, setCaps };
+export { unlocksNow, relock, unlockHost, relockHost, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps };
