@@ -49,9 +49,9 @@ test("composer: the box's Enter handler is that rule and nothing else sends", as
 // ===================================================================== size
 test("composer: about four lines high, grows to 40% of the panel, then scrolls", async () => {
   const html = await src("panel.html");
-  assert.match(html, /<textarea id="chatText" rows="4" maxlength="2000"/);
+  assert.match(html, /<textarea id="chatText" rows="4" maxlength="20000"/);
   assert.match(html, /#chatText \{[^}]*line-height: 1\.55; min-height: 6\.2em; max-height: 40vh; overflow-y: auto; \}/);
-  assert.equal(COMPOSER_MAX, 2000);
+  assert.equal(COMPOSER_MAX, 20000);
   const panel = await code("panel.js");
   assert.match(panel, /function fit\(\) \{\s*const box = \$\("chatText"\);\s*box\.style\.height = "auto";\s*box\.style\.height = box\.scrollHeight \+ "px";\s*\}/);
   assert.match(panel, /\$\("chatText"\)\.addEventListener\("input", fit\);/);
@@ -73,11 +73,11 @@ test("insertAt: dictated text goes where the cursor is, replaces the selection, 
 });
 
 test("insertAt: never longer than the box allows; what he typed is kept", () => {
-  const full = "a".repeat(1998);
-  assert.deepEqual(insertAt(full, 1998, 1998, "xyz"), { value: full + "xy", caret: 2000 });
-  assert.equal(insertAt("a".repeat(2000), 5, 5, "xyz").value, "a".repeat(2000));
+  const full = "a".repeat(19998);
+  assert.deepEqual(insertAt(full, 19998, 19998, "xyz"), { value: full + "xy", caret: 20000 });
+  assert.equal(insertAt("a".repeat(20000), 5, 5, "xyz").value, "a".repeat(20000));
   assert.equal(insertAt("abc", 3, 3, "defgh", 5).value, "abcde");
-  assert.equal(insertAt("x".repeat(10), 0, 10, "y".repeat(5000)).value.length, 2000);
+  assert.equal(insertAt("x".repeat(10), 0, 10, "y".repeat(50000)).value.length, 20000);
 });
 
 // ==================================================================== voice

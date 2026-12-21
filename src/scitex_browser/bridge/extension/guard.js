@@ -305,7 +305,7 @@ export function isPanelSender(sender, runtimeId, panelUrl) {
     (sender.url === panelUrl || sender.url.startsWith(panelUrl + "?") || sender.url.startsWith(panelUrl + "#"));
 }
 
-export const CHAT_MAX = 2000;
+export const CHAT_MAX = 20000; // long pastes; the panel folds them
 export function cleanChatText(text) {
   if (typeof text !== "string") return "";
   // eslint-disable-next-line no-control-regex

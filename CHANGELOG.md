@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge (0.4.15): a chat line may be 20000 characters (was 2000; long console
+  pastes were cut at 2000 with no sign). The panel folds long lines.
 - Bridge panel (0.4.14): an agent's fenced code (```) is shown monospace with
   a コピー button; long lines (over 8 lines or 600 characters), his and the
   agents', fold into an expandable block showing the first line and the size.
