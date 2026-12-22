@@ -1,4 +1,4 @@
-"""laptop/relay.sh, run for real in a temporary folder, without systemd."""
+"""What _host.setup installs to start and stop the relay (laptop/relay.sh), run for real without systemd."""
 
 import os
 import pathlib
