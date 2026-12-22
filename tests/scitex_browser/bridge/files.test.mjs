@@ -79,7 +79,7 @@ test("REFUSED: every refusal names the file and says why, in plain Japanese", ()
     ["a.txt", utf8("#!/bin/sh\nrm -rf ~\n"), "プログラムやスクリプト"], ["a.txt", utf8("MZ\u0000\u0001"), "プログラムやスクリプト"],
     ["a.txt", Uint8Array.from([0x7f, 0x45, 0x4c, 0x46, 1]), "プログラムやスクリプト"],
     ["a.zip", DOCX, "この種類は受け取れません"], ["a.gif", utf8("GIF89a......"), "この種類は受け取れません"], ["README", utf8("hello"), "この種類は受け取れません"],
-    ["a.csv", Uint8Array.from([0x93, 0xfa, 0x96, 0x7b]), "UTF-8 で保存し直して"], ["a.txt", utf8("a\u0000b"), "UTF-8 で保存し直して"],
+    ["a.csv", Uint8Array.from([0x93, 0xfa, 0x01, 0x7b]), "UTF-8 で保存し直して"], ["a.txt", Uint8Array.from([0xff, 0xfe, 0x42, 0x30]), "UTF-8 で保存し直して"], ["a.txt", utf8("a\u0000b"), "UTF-8 で保存し直して"],
     ["a.txt", new Uint8Array(0), "中身が空です"], ["a.txt", new Uint8Array(DOC_MAX_BYTES + 1).fill(97), "書類は1件 5 MB までです"],
     ["a.png", new Uint8Array(IMAGE_MAX_BYTES + 1).fill(97), "画像は1枚 4 MB までです"],
   ];
@@ -146,4 +146,11 @@ test("NOTHING IS RUN: files.js reads bytes only - no DOM, no storage, no network
   // the panel shows a sent document as text: its name and size
   const panel = await pkg("extension/panel.js");
   assert.ok(panel.includes('for (const f of m.docs || []) d.append(el("div", "doc", f.name + "（" + sizeText(f.size) + "）"));'));
+});
+
+test("Shift_JIS text, as Japanese Excel saves a CSV, is accepted; the page and script rules still hold", () => {
+  const nihon = [0x93, 0xfa, 0x96, 0x7b]; // 日本
+  assert.equal(checkFile("a.csv", Uint8Array.from([...nihon, ...utf8(",1\r\n")])).kind, "text");
+  assert.equal(checkFile("a.txt", Uint8Array.from([...utf8("<html>"), ...nihon])).ok, false);
+  assert.equal(checkFile("a.txt", Uint8Array.from([...utf8("#!/bin/sh "), ...nihon])).ok, false);
 });

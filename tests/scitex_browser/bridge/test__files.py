@@ -252,7 +252,7 @@ def test_decode_document_takes_a_name_and_content_that_agree(name, data, suffix)
         ("a.txt", b"<!DOCTYPE html><html></html>"),
         ("a.md", b"\xef\xbb\xbf  <SCRIPT>alert(1)</SCRIPT>"),
         ("a.txt", b"<?xml version='1.0'?>\n<!-- a --><!-- b -->\n<svg xmlns='x'/>"),
-        ("a.csv", "日本語".encode("shift_jis")),
+        ("a.csv", "日本語\x01".encode("cp932")),
         ("a.txt", "text".encode("utf-16")),
         ("a.txt", b"a\x00b"),
         ("a.txt", b""),
@@ -381,3 +381,12 @@ def test_setup_ships_extension_whose_new_suites_pass(name):
     )
     # Assert
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-1000:]
+
+
+def test_decode_document_accepts_shift_jis_text():
+    # Arrange
+    data = "名前,金額\r\n渡邉,1000\r\n".encode("cp932")
+    # Act
+    got = files.decode_document("a.csv", B64(data))
+    # Assert
+    assert got == (".csv", data)

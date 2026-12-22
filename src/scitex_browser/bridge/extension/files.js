@@ -5,8 +5,8 @@
 // where it is saved for the agent. Images follow images.js. Documents are
 // decided here, in the panel and again in the worker, and once more in the
 // relay (_files.py), which holds the same rules:
-//   - the type is told by the bytes: %PDF- for a PDF; valid UTF-8 without NUL
-//     for text; for Office a ZIP that lists [Content_Types].xml and exactly
+//   - the type is told by the bytes: %PDF- for a PDF; valid UTF-8 without NUL,
+//     or Shift_JIS without control characters (Japanese Excel), for text; for Office a ZIP that lists [Content_Types].xml and exactly
 //     one of word/, xl/, ppt/;
 //   - the file name's extension must be on the list and agree with that;
 //   - refused, by name and by content: macro files, HTML, SVG, scripts and
@@ -42,7 +42,7 @@ const WHY = {
   kind: "この種類は受け取れません。送れるのは、画像（PNG・JPEG・WebP）、PDF、テキスト（txt・md・csv・tsv・json・log・yaml）、Office（docx・xlsx・pptx）です",
   empty: "中身が空です",
   unreadable: "読み取れませんでした",
-  encoding: "文字コードが UTF-8 ではありません。UTF-8 で保存し直してください",
+  encoding: "文字コードが UTF-8 でも Shift_JIS でもありません。UTF-8 で保存し直してください",
   mismatch: "名前の拡張子と中身が合いません",
   imageSize: "画像は1枚 " + IMAGE_MAX_BYTES / MB + " MB までです",
   docSize: "書類は1件 " + DOC_MAX_BYTES / MB + " MB までです",
@@ -112,6 +112,20 @@ function officeKind(bytes) {
 // Text that a program would read as a page, whatever its name says.
 const PAGE = /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<(?:!doctype\s+(?:html|svg)|(?:html|head|body|script|svg)\b)/i;
 
+// UTF-8 first; then Shift_JIS, where any control character means it is not text.
+function decodeText(b) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(b);
+  } catch { /* not UTF-8 */ }
+  try {
+    const text = new TextDecoder("shift_jis", { fatal: true }).decode(b);
+    // eslint-disable-next-line no-control-regex
+    return /[\u0000-\u0008\u000b\u000e-\u001f\u007f-\u009f]/.test(text) ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 // bytes: the whole file. Returns { kind: "pdf" | "text" | "docx" | "xlsx" | "pptx" | "", why }.
 export function sniffDocument(bytes) {
   const b = asBytes(bytes);
@@ -119,13 +133,8 @@ export function sniffDocument(bytes) {
   if (starts(0x25, 0x50, 0x44, 0x46, 0x2d)) return { kind: "pdf", why: "" };
   if (starts(0x50, 0x4b, 0x03, 0x04)) return officeKind(b);
   if (starts(0x7f, 0x45, 0x4c, 0x46) || (starts(0x4d, 0x5a) && b.includes(0))) return { kind: "", why: WHY.program };
-  let text;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(b);
-  } catch {
-    return { kind: "", why: WHY.encoding };
-  }
-  if (b.includes(0)) return { kind: "", why: WHY.encoding };
+  const text = decodeText(b);
+  if (text === null || b.includes(0)) return { kind: "", why: WHY.encoding };
   const head = text.slice(0, 1024);
   if (head.startsWith("#!")) return { kind: "", why: WHY.program };
   if (PAGE.test(head)) return { kind: "", why: WHY.markup };

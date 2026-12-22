@@ -10,7 +10,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Bridge (extension 0.4.16), three requests of the operator, 2026-12-22.
-  - Files: the panel chat takes PDF, UTF-8 text (txt md csv tsv json log yaml)
+  - Files: the panel chat takes PDF, UTF-8 or Shift_JIS text (txt md csv tsv json log yaml)
     and docx/xlsx/pptx besides PNG/JPEG/WebP, by drop, paste or the 「ファイル」
     button; 5 MB per document, 4 files per message. The bytes decide the type
     and the extension must agree, in the extension and again in the relay;

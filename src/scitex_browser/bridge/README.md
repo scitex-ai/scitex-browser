@@ -546,7 +546,7 @@ message. 4 files per message, images and documents together.
   the type the system claims is not read.
   - PNG, JPEG, WebP, up to 4 MB each (`images.js`).
   - PDF (`%PDF-`), up to 5 MB.
-  - Text: txt md csv tsv json log yaml yml, up to 5 MB, valid UTF-8 without NUL.
+  - Text: txt md csv tsv json log yaml yml, up to 5 MB, valid UTF-8 without NUL, or Shift_JIS (Japanese Excel) without control characters. Saved byte for byte, so check the encoding when reading.
   - Office: docx xlsx pptx, up to 5 MB: a ZIP whose directory lists
     `[Content_Types].xml` and exactly one of `word/`, `xl/`, `ppt/`.
 - **What is refused**, with the file's name and the reason in Japanese: macro

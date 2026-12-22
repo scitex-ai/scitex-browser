@@ -13,7 +13,7 @@ letters, digits, `-` and `_` only, behind the relay's own prefix, so it can
 name no other directory and no other file.
 
 The type is told by the bytes. Images: PNG, JPEG, WebP. Documents: a PDF, plain
-UTF-8 text, or a macro-free docx/xlsx/pptx, and the name's extension must
+UTF-8 or Shift_JIS text, or a macro-free docx/xlsx/pptx, and the name's extension must
 agree; HTML, SVG, scripts and programs are refused. The extension decides the
 same (files.js) before it sends; this is the check that counts. A saved file
 is never opened, unpacked, run or sent anywhere by the relay: its path is
@@ -139,6 +139,22 @@ def _office_kind(data):
     return kinds[0] if len(kinds) == 1 else ""
 
 
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]")
+
+
+def _decode_text(data):
+    """UTF-8, else Shift_JIS without control characters (Japanese Excel); None if neither."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        text = data.decode("cp932")
+    except UnicodeDecodeError:
+        return None
+    return None if CONTROL.search(text) else text
+
+
 def sniff_document(data):
     """'pdf', 'text', 'docx', 'xlsx' or 'pptx' from the bytes; '' for anything else."""
     if data[:5] == b"%PDF-":
@@ -147,9 +163,8 @@ def sniff_document(data):
         return _office_kind(data)
     if not data or b"\x00" in data or data[:4] == b"\x7fELF" or sniff_image(data):
         return ""
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
+    text = _decode_text(data)
+    if text is None:
         return ""
     head = text.lstrip("\ufeff")[:1024]
     return "" if head.startswith("#!") or PAGE.match(head) else "text"
