@@ -9,6 +9,20 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge (extension 0.4.13): ticking a checkbox or radio is never asked (the
+  submit is); a date picker named like `expires_at` is a date, not a card
+  expiry (text/month expiry fields stay secret).
+- Bridge (extension 0.4.12): on a site the owner unlocked from the side panel,
+  his unlock is the grant. Ordinary typing and clicking (checkboxes, plain
+  buttons) are no longer asked one by one; money, irreversible actions, form
+  submissions and dialog buttons are still asked, each by itself. Operator,
+  2026-12-22: a question per checkbox is a broken tool.
+- Bridge: a free-text note field (name/id description, note, comment, memo) is
+  judged by its own name and id only, and `oauth` no longer reads as `auth`; a
+  token page's "Note — What's this token for?" was refused as a secret field.
+  Secret types, autocomplete hints and real auth/token fields stay refused.
+  Field rules moved from guard.js to fields.js (re-exported).
+
 - Bridge chat: a line the operator types without `@name` is no longer stored
   with an empty addressee. The relay gives it to the default agent and
   records it in the inbox entry (`"to": "<agent>", "routed": "default"`).
