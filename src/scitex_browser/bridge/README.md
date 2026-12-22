@@ -647,6 +647,14 @@ scitex-browser-bridge setup                  # copy relay + extension to the bro
 scitex-browser-bridge setup --stage-windows  # also copy the extension and launchers to the Windows folder
 ```
 
+`laptop/relay.sh` starts and stops the relay for `setup`, `pair.sh` and
+`stop.sh`. Where a systemd user manager runs, the relay is the user service
+`scitex-browser-bridge.service`: it starts at boot (with
+`loginctl enable-linger`) and after a crash. Elsewhere it ends with the
+machine, and `setup` says so. A stop by the owner (ブリッジ停止.cmd) stays in
+force across reboots, and `setup` does not start the relay then (exit 3);
+ペアリング開始.cmd ends the stop.
+
 The operator loads `extension/` as an unpacked extension, opens the panel,
 presses 「有効にする」 once, and pairs once inside a 3-minute window that only
 he opens (`laptop/pair.sh`). Upgrading from an earlier version: reload the
