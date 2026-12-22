@@ -18,7 +18,7 @@ except ImportError:  # run as a script on the browser host, the modules beside i
 
 _append_private = _files._append_private
 
-CHAT_MAX = 2000
+CHAT_MAX = 20000  # long console pastes (operator 2026-12-22); the panel folds them
 INBOX_KEEP = 200
 PROVENANCE = "operator via browser chat"
 ROUTE = re.compile(

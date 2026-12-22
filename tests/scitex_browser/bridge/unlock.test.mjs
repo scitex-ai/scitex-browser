@@ -514,7 +514,7 @@ test("TIER 1: a domain-management host is refused for every command until the ow
 test("D: on an unlocked host every question that is asked is asked one by one, and a yes is void if anything changed", async () => {
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  assert.match(handle, /if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked \}\)\) \{\s*const text = unlocked && cmd !== "open"/);
+  assert.match(handle, /if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked, noAsk \}\)\) \{\s*const text = unlocked && cmd !== "open"/);
   assert.match(handle, /const wait = await queued\(msg, approved, t\.tab, text, unlocked \? "unlocked" : "plain", \[/);
   // what he was shown is part of the item's fingerprint: the form's fields and, for a fill, the value
   assert.match(handle, /unlocked && element \? element\.formFields : null, cmd === "fill" \? String\(args\.value \?\? ""\) : null,/);

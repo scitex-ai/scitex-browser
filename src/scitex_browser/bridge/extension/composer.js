@@ -2,7 +2,7 @@
 // Pure functions, no chrome.* and no DOM, so they are unit-tested with plain
 // data (composer.test.mjs).
 
-export const COMPOSER_MAX = 2000; // the textarea's maxlength
+export const COMPOSER_MAX = 20000; // the textarea's maxlength
 
 // Enter sends; Shift+Enter breaks the line. An Enter that confirms a Japanese
 // conversion (IME composing; reported as keyCode 229 on some builds) never

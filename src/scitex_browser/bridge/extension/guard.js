@@ -26,14 +26,24 @@
 //   (B) credential, one-time-code and payment-card fields are never read or
 //       filled, and a page showing a password box is never clicked or filled
 //       (sensitiveField, FIELD_RULES; applied in page.js and background.js);
-//   (C) money and irreversible actions are confirmed by him with one yes/no
-//       line (confirmReason), each one by itself. Nothing silences that, for
-//       any length of time: there is no "do not ask".
+//   (C) money is confirmed by him with one yes/no line (confirmReason), each
+//       one by itself, always. Irreversible actions, form submissions and
+//       dialog buttons are asked the same way, except on a tab where he has
+//       turned the questions off himself (NO-ASK below).
 //
 // OWNER UNLOCK: lifts (A) for one host and tab; (B) and (C) stay as everywhere.
 // His unlock IS the grant for ordinary typing and clicking (operator 2026-12-22:
 // a question per checkbox is a broken tool); money, irreversible actions, form
 // submissions and dialog buttons are still asked, each one by itself.
+//
+// NO-ASK (noask.js): his own button in the side panel, for one tab, for 30
+// minutes (operator 2026-12-22: 「確認いらない」「generate も確認いらない」).
+// While it holds, confirmReason gets noAsk: true and asks for MONEY only:
+// money words, money addresses (navigation, link, form action), an element
+// that cannot be read, and the purchase flow (purchase.js), which never
+// reaches confirmReason. It lifts nothing of (A) or (B), not the sign-in
+// rules, and not the per-run --allow-write. There is no lasting form of it,
+// and nothing an agent sends reaches it.
 
 import { urlDenial } from "./denylist.js";
 import { LOGIN_HOST, LOGIN_PATH } from "./fields.js";
@@ -178,8 +188,11 @@ export function isMoneyUrl(url) {
 // unlocked: the host the owner unlocked for this command ("" on ordinary sites).
 // The rules are the same there: his unlock is the grant (see OWNER UNLOCK);
 // `unlocked` only changes how a question is worded (unlockedQuestion).
+// noAsk: exactly true while his no-ask covers the tab (noask.js): then only
+// money is asked. Any other value keeps every question.
 // Returns "" when no confirmation is needed, else the reason shown to him.
-export function confirmReason({ cmd, targetUrl, element }) {
+export function confirmReason({ cmd, targetUrl, element, noAsk = false }) {
+  const quiet = noAsk === true;
   if (cmd === "open") return isMoneyUrl(targetUrl) ? "money or irreversible page" : "";
   if (cmd === "fill") return ""; // typing changes nothing by itself; secret fields are refused elsewhere
   if (cmd !== "click") return "";
@@ -193,10 +206,10 @@ export function confirmReason({ cmd, targetUrl, element }) {
   }
   // The button that goes on from a dialog is where a page commits: asked, whatever
   // it is called, unless its label is plainly the way out.
-  if (element.inDialog === true && !DISMISS.test(label)) return "button in a dialog";
-  if (ACTION.test(label)) return "action that changes something";
+  if (element.inDialog === true && !DISMISS.test(label) && !quiet) return "button in a dialog";
+  if (ACTION.test(label) && !quiet) return "action that changes something";
   if (element.submits === true) {
-    if (String(element.formMethod || "").toLowerCase() === "post") return "form submission";
+    if (String(element.formMethod || "").toLowerCase() === "post" && !quiet) return "form submission";
     if (element.formAction && isMoneyUrl(element.formAction)) return "money or irreversible action";
   }
   return "";
@@ -279,7 +292,7 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
 }
 
 // ---------------------------------------------------------------------- chat
-// Operator controls (pairing, pause, timer, chat, answers, unlock) are accepted only
+// Operator controls (pairing, pause, timer, chat, answers, unlock, no-ask) are accepted only
 // from the extension's own panel page: never from a script injected into a web
 // page (its sender.url is the page's URL), a web page or another extension.
 // panel.html is not web-accessible, so no page can frame it.
@@ -292,7 +305,7 @@ export function isPanelSender(sender, runtimeId, panelUrl) {
     (sender.url === panelUrl || sender.url.startsWith(panelUrl + "?") || sender.url.startsWith(panelUrl + "#"));
 }
 
-export const CHAT_MAX = 2000;
+export const CHAT_MAX = 20000; // long pastes; the panel folds them
 export function cleanChatText(text) {
   if (typeof text !== "string") return "";
   // eslint-disable-next-line no-control-regex
@@ -310,6 +323,7 @@ export function auditRecord(cmd, args, result, url, agent) {
   if (args && args.url) rec.target = strip(args.url);
   if (url) rec.url = strip(url);
   if (result && result.unlocked) rec.unlocked = String(result.unlocked).slice(0, 253); // host the owner unlocked
+  if (result && result.noAsk === true) rec.noAsk = true; // run while his no-ask covered the tab
   if (result && result.signInPress) rec.signInPress = String(result.signInPress).slice(0, 20); // "submit" | "passkey"
   if (result && result.order && typeof result.order === "object") {
     // A placed order: where, a hash of the item summary, how much. No address, no payment detail.

@@ -9,7 +9,7 @@ import { sweepUnlocks, withUnlock } from "./unlock.js";
 
 const AUDIT_KEEP = 50;
 
-async function context() {
+export async function context() {
   const local = await chrome.storage.local.get({ paused: false, pairedAt: null });
   const groups = await chrome.tabGroups.query({});
   return {

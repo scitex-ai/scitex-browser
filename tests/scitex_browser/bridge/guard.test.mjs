@@ -28,7 +28,7 @@ const WORKER = ["link.js", "owner.js", "queue.js", "background.js"];
 const read = (n) => readFile(new URL(ALL + "extension/" + n, import.meta.url), "utf8");
 const src = async (name) => (name === "background.js" ? (await Promise.all(WORKER.map(read))).join("\n") : read(name));
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js", "steps.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js", "steps.js", "noask.js", "noaskstore.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://www.example.com/domain", ...extra });
 
@@ -269,7 +269,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.13");
+  assert.equal(m.version, "0.4.15");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -760,12 +760,14 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
   assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger"]);
-  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "chat", "conversationId", "noticed", "pairSteps", "unlocks"]);
+  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "chat", "conversationId", "noAsks", "noticed", "pairSteps", "unlocks"]);
 });
 
-test("RULING 4: there is NO 'do not ask' of any kind - no memory, no flag, no control, no message", async () => {
+test("RULING 4: there is NO 'do not ask' an agent can reach, and none that lasts - no memory, no flag, no message", async () => {
   // 2026-12-06: a per-conversation "do not ask" let a scripted final confirm of a change of
   // holder through unasked. It is removed; nothing may bring it back under another name.
+  // The one exception is the owner's own 30-minute no-ask of one tab (noask.js, 2026-12-22),
+  // which still asks for money; it is pinned in noask.test.mjs.
   for (const name of [...JS, "panel.html"]) {
     const text = name.endsWith(".html") ? await src(name) : await code(name);
     for (const bad of ["skipApplies", "skipNow", "noSkip", "skipping", "ask-always", "askAlways", "not asked", "この会話中", "聞かない", "確認しない", "confirm-batch", "approveAll"]) {
@@ -802,7 +804,7 @@ test("RULING 4: no path leads to a money or irreversible click that he was not a
   // 2. when confirmReason says so, the ONLY continuation is the queue: no branch around it
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  const from = handle.indexOf("} else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked })) {");
+  const from = handle.indexOf("} else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked, noAsk })) {");
   const block = handle.slice(from, handle.indexOf("if (approved && confirmed !== \"asked\")"));
   assert.ok(from > 0 && block.length > 300);
   assert.equal(/\belse\b/.test(block.slice(10)), false);
@@ -820,7 +822,7 @@ test("RULING 4: no path leads to a money or irreversible click that he was not a
 test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, the CLI or the config", async () => {
   const panel = await code("panel.js");
   const types = [...panel.matchAll(/type: "([a-z-]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual([...new Set(types)], ["chat-send", "confirm-answer", "new-conversation", "pair", "pause", "purchase-caps", "relock-host", "state", "timer", "unlock-host"]);
+  assert.deepEqual([...new Set(types)], ["chat-send", "confirm-answer", "new-conversation", "noask-start", "noask-stop", "pair", "pause", "purchase-caps", "relock-host", "state", "timer", "unlock-host"]);
   const html = await src("panel.html");
   for (const bad of ["今後", "二度と", "常に許可", "ずっと", "never", "always allow"]) {
     assert.equal(html.includes(bad) || panel.includes(bad), false, bad);
@@ -878,7 +880,7 @@ test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no 
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(ids, ["attachBtn", "attachFile", "attached", "capClear", "capInfo", "capOrder", "capSave", "capWindow", "caps", "capsOpen", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
-    "menu", "micSetup", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "stepAlt", "stepDetail", "stepTitle", "timerOff", "title", "toggle", "unlock", "voice"]);
+    "menu", "micSetup", "more", "newChat", "noask", "pair", "pending", "setup", "setupText", "status", "statusText", "stepAlt", "stepDetail", "stepTitle", "timerOff", "title", "toggle", "unlock", "voice"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
   }
@@ -1008,4 +1010,25 @@ test("ticking a checkbox or radio is not asked, whatever its label; in a dialog 
   assert.equal(confirmReason({ cmd: "click", element: { ...box, control: "input:radio", label: "購入する" } }), "");
   assert.notEqual(confirmReason({ cmd: "click", element: { ...box, inDialog: true } }), "");
   assert.notEqual(confirmReason({ cmd: "click", element: { ...box, control: "button" } }), "");
+});
+
+test("agent chat lines: fenced code becomes its own block; nothing is parsed as markup", async () => {
+  const { textBlocks } = await import("../../../src/scitex_browser/bridge/extension/textblocks.js");
+  assert.deepEqual(textBlocks("前\n```\nsed -i 's/a/b/' f\n  x <y>\n```\n後"), [
+    { code: false, text: "前" }, { code: true, text: "sed -i 's/a/b/' f\n  x <y>" }, { code: false, text: "後" }]);
+  assert.deepEqual(textBlocks("ただの文"), [{ code: false, text: "ただの文" }]);
+  assert.deepEqual(textBlocks("```bash\nopen"), [{ code: true, text: "open" }]);
+  assert.deepEqual(textBlocks(""), []);
+  const panel = await code("panel.js");
+  assert.match(panel, /box\.append\(folded\("pre", "", b\.text, m\.id \+ ":" \+ i\), copy\);/);
+  assert.equal(/innerHTML/.test(panel), false);
+});
+
+test("long lines fold: more than 8 lines or 600 characters; the summary is the first line and the size", async () => {
+  const { isLong, foldSummary } = await import("../../../src/scitex_browser/bridge/extension/textblocks.js");
+  assert.equal(isLong("a\n".repeat(8).trim()), false);
+  assert.equal(isLong("a\n".repeat(9).trim()), true);
+  assert.equal(isLong("x".repeat(601)), true);
+  assert.equal(foldSummary("\n  Connected.\nline2\nline3"), "Connected.（全 4 行・クリックで開く）");
+  assert.equal(foldSummary("y".repeat(50)).startsWith("y".repeat(40) + "…"), true);
 });

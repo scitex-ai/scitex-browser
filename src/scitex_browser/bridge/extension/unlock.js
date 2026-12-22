@@ -18,6 +18,12 @@
 // sign-in providers) stays denied. While it holds, every fill and every click
 // that is not a plain link is asked, with what is about to be sent
 // (unlockedQuestion), and "not in this conversation" does not apply.
+//
+// NO-ASK (noask.js) is the owner's other panel gesture, built the same way
+// (panel only, tab read from the browser, 30 minutes, session storage, the
+// same ends). It is per tab, not per host, and it lifts nothing here: a
+// tier-1 host still needs this unlock, tier 2 stays denied. On a tab that has
+// both, the unlock lets the agent in and the no-ask leaves only money asked.
 
 import { hostDenial, urlDenial } from "./denylist.js";
 import {
