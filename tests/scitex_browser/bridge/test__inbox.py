@@ -220,4 +220,4 @@ def test_setup_script_writes_the_default_agent_before_the_relay_starts():
     # Act
     at = script.index("echo affairs > $D/default-agent")
     # Assert
-    assert at < script.index("setsid nohup python3 $D/src/_server.py")
+    assert at < script.index("laptop/relay.sh start")

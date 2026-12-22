@@ -148,14 +148,13 @@ mkdir -p $D/src && chmod 700 $D
 rm -rf $D/src/extension $D/src/laptop
 umask 077
 tar xzf - -C $D/src
-if [ -f $D/bridge.pid ] && kill -0 "$(cat $D/bridge.pid)" 2>/dev/null; then kill "$(cat $D/bridge.pid)"; sleep 1; fi
 cd $D
 command -v python3 > $D/python-path
 echo %(port)d > $D/port
 %(default)s
-setsid nohup python3 $D/src/_server.py --dir $D --port %(port)d >> $D/bridge.log 2>&1 < /dev/null &
-sleep 2
-kill -0 "$(cat $D/bridge.pid)"
+# laptop/relay.sh owns starting and stopping; exit 3 = the owner has stopped it.
+export SCITEX_BROWSER_BRIDGE_HOME=$D
+RC=0; bash $D/src/laptop/relay.sh start || RC=$?
 python3 - <<'PY'
 import pathlib, shutil, subprocess
 d = pathlib.Path("%(dir)s").expanduser()
@@ -177,6 +176,7 @@ if %(stage)s:
     print("extension folder:", t)
 PY
 ss -ltn | grep ':%(port)d ' || true
+exit $RC
 """
 
 

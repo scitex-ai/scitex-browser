@@ -8,11 +8,11 @@
 #   pair.sh --dry    print what would happen; change nothing
 set -u
 D="$HOME/.scitex/browser/bridge"
-PORT="$(cat "$D/port" 2>/dev/null || echo 9344)"
 WINDOW=180
 PY="$(cat "$D/python-path" 2>/dev/null || command -v python3)"
+RELAY="$D/src/laptop/relay.sh"
 
-running() { [ -f "$D/bridge.pid" ] && kill -0 "$(cat "$D/bridge.pid")" 2>/dev/null; }
+running() { [ "$(bash "$RELAY" status 2>/dev/null)" = running ]; }
 
 echo "=== SciTeX ブラウザブリッジ：ペアリング ==="
 if [ "${1:-}" = "--dry" ]; then
@@ -30,14 +30,7 @@ fi
 
 umask 077
 rm -f "$D/pair-until" "$D/ext.token.sha256"
-if running; then
-    kill "$(cat "$D/bridge.pid")"
-    sleep 1
-fi
-cd "$D" || exit 1
-setsid nohup "$PY" "$D/src/_server.py" --dir "$D" --port "$PORT" >>"$D/bridge.log" 2>&1 </dev/null &
-sleep 2
-if ! running; then
+if ! bash "$RELAY" start --owner >/dev/null; then
     echo "エラー: ブリッジを起動できませんでした（$D/bridge.log）。"
     exit 1
 fi
