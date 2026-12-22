@@ -288,10 +288,12 @@ test("IGNORED: any other install event deletes the record; one nobody took is de
 
 test("PURE: when a record counts, and what the log line holds", () => {
   const now = 1_800_000_000_000;
-  const rec = { at: now - 1000, pairedAt: 5 };
-  const ctx = { now, paused: false, pairedAt: 5 };
+  const rec = { tabIds: [100, 101], at: now - 1000, pairedAt: 5 };
+  const ctx = { tabs: [{ id: 101 }], now, paused: false, pairedAt: 5 };
   assert.equal(CARRY_MS, 60000);
   assert.equal(carryRefused(rec, ctx), "");
+  for (const tabs of [[], [{ id: 7 }], undefined]) assert.equal(carryRefused(rec, { ...ctx, tabs }), "Chrome restarted");
+  for (const tabIds of [[], undefined, ["101"], [null]]) assert.equal(carryRefused({ ...rec, tabIds }, ctx), "Chrome restarted");
   assert.equal(carryRefused({ ...rec, at: now - CARRY_MS }, ctx), "");
   assert.equal(carryRefused({ ...rec, at: now - CARRY_MS - 1 }, ctx), "too old");
   assert.equal(carryRefused({ ...rec, at: now + 1 }, ctx), "too old");
@@ -325,6 +327,19 @@ test("SOURCE: one writer, one caller, read and delete before use; onStartup neve
   assert.match(link, /onStartup\.addListener\(\(\) => \{\s*relock\("Chrome restarted"\);[^\n]*\s*discardCarry\("Chrome restarted"\)/);
   assert.match(link, /if \(d && d\.reason === "update"\) restoreCarry\(\)\.catch\(\(\) => \{\}\);\s*else discardCarry\("not a reload"\)/);
   assert.equal([...(link + owner).matchAll(/restoreCarry\(\)/g)].length, 2); // its definition and that listener
+});
+
+test("CHROME RESTART without onStartup: only \"update\" is reported, every tab id is new, nothing is restored", async () => {
+  for (const tabs of [[], [{ ...MAIL, id: 900 }, { ...APP, id: 901 }]]) {
+    await fresh();
+    await grants();
+    await approvedReload();
+    world.tabs = tabs;
+    await nextWorker();
+    assert.deepEqual([session().unlocks ?? [], session().noAsks ?? [], "reloadCarry" in local()], [[], [], false]);
+    assert.equal((session().chat ?? []).some((m) => m.text === "できました"), false);
+    assert.deepEqual(audit("owner-reload-discarded").map((a) => a.reason), ["Chrome restarted"]);
+  }
 });
 
 // Last: from here on this worker counts as started by Chrome itself.
