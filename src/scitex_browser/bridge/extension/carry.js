@@ -16,6 +16,9 @@
 //     only in a worker that Chrome started because the extension was loaded
 //     again (runtime.onInstalled, reason "update"). When Chrome itself starts
 //     (runtime.onStartup) it is deleted unused;
+//   - it counts only while a tab that was open at the hand-over still is.
+//     Tab ids outlive a reload of the extension but not a restart of Chrome,
+//     and a restart can report "update" without onStartup (seen in Chromium);
 //   - records keep their own `until`, and go through sweepUnlocks() and
 //     sweepNoAsks() like any other: a reload lengthens nothing, and a closed
 //     tab, a tab outside the group or an ended record is dropped;
@@ -33,11 +36,13 @@ const list = (v) => (Array.isArray(v) ? v : []);
 const same = (a, b) => (a == null ? null : a) === (b == null ? null : b);
 
 // Pure. Why a hand-over record is not used; "" when it is.
-export function carryRefused(rec, { now, paused, pairedAt }) {
+export function carryRefused(rec, { now, paused, pairedAt, tabs }) {
   if (!rec || typeof rec !== "object" || !Number.isFinite(rec.at) || !Number.isFinite(now)) return "unreadable";
   if (rec.at > now || now - rec.at > CARRY_MS) return "too old";
   if (paused !== false) return "paused";
   if (!same(rec.pairedAt, pairedAt)) return "pairing changed";
+  const open = new Set(list(tabs).map((t) => t && t.id));
+  if (!list(rec.tabIds).some((id) => Number.isInteger(id) && open.has(id))) return "Chrome restarted";
   return "";
 }
 
@@ -67,7 +72,7 @@ export function writeCarry() {
     const full = {
       at: ctx.now, pairedAt: ctx.pairedAt == null ? null : ctx.pairedAt,
       unlocks: sweepUnlocks(s.unlocks, ctx).kept, noAsks: sweepNoAsks(s.noAsks, ctx).kept,
-      chat: carriedChat(s.chat), noticed: s.noticed,
+      chat: carriedChat(s.chat), noticed: s.noticed, tabIds: ctx.tabs.map((t) => t.id),
     };
     for (const reloadCarry of [full, { ...full, chat: [], noticed: {} }]) {
       try {

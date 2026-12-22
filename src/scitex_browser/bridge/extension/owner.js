@@ -136,7 +136,7 @@ async function restoreCarry() {
   const rec = await takeCarry();
   if (!rec) return null;
   const s = await chrome.storage.local.get({ paused: false, pairedAt: null });
-  const why = chromeStarted ? "Chrome restarted" : carryRefused(rec, { now: Date.now(), ...s });
+  const why = chromeStarted ? "Chrome restarted" : carryRefused(rec, { now: Date.now(), ...s, tabs: await chrome.tabs.query({}) });
   if (why) return ownerAudit(carryAudit("discarded", rec, { reason: why }, Date.now()));
   const r = await applyCarry(rec);
   await chatAppend({
