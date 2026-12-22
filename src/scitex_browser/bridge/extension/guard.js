@@ -392,11 +392,17 @@ export function reloadCode(staged) {
   return staged.slice(0, 4) + "-" + staged.slice(4, 8) + "-" + staged.slice(8, 12);
 }
 
-export function reloadQuestion(agent, version, staged, stagedVersion) {
+// whatsNew: the staged version's own line (whatsnew.js), read by the relay from
+// the folder it hashed; left out unless it is one short plain line.
+export function reloadQuestion(agent, version, staged, stagedVersion, whatsNew) {
   const v = (x) => (typeof x === "string" && VERSION_TEXT.test(x) ? "v" + x : "不明");
-  return String(agent || "agent").slice(0, 60) + ": アドインを再読み込みして更新しますか？（現在 " + v(version) + " → フォルダーの版 " + v(stagedVersion) + "）\n" +
-    "照合コード: " + (reloadCode(staged) || "なし") + "（フォルダーの中身の SHA-256 の先頭。ブリッジが、レビュー済みの版の値と一致することを確認しました）\n" +
-    "「はい」を押すまで何も変わりません。押すとこのパネルは一度閉じ、サイトの一時許可はすべて終わります。";
+  // eslint-disable-next-line no-control-regex
+  const news = typeof whatsNew === "string" && /^[^\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069]{1,200}$/.test(whatsNew) ? whatsNew : "";
+  return String(agent || "agent").slice(0, 60) + ": アドインを更新しますか？（いま " + v(version) + " → 新しい版 " + v(stagedVersion) + "）\n" +
+    (news ? "変わること: " + news + "\n" : "") +
+    "照合コード: " + (reloadCode(staged) || "なし") + "（新しい版の中身から計算した値。確認済みの版と同じです）\n" +
+    "「はい」を押すまで何も変わりません。押すとこのパネルは閉じます。更新後はツールバーのアイコンを 1 回押すとパネルが開きます。\n" +
+    "サイトの許可・確認なし・会話は、残り時間のまま引き継ぎます。まだ答えていない確認は取り消されます。";
 }
 
 // After his yes the worker does not reload by itself: it waits, for a few

@@ -238,6 +238,21 @@ def make_handler(
                         else:
                             note("chat image refused (type, size or count)")
                         continue
+                    if msg.get("type") == "chat-file":
+                        # A document: the same way, checked by name and content.
+                        saved = ""
+                        if len(state["images"]) < _files.IMAGES_MAX:
+                            saved = _files.save_document(
+                                state_dir,
+                                msg.get("name"),
+                                msg.get("data"),
+                                next(state["ids"]),
+                            )
+                        if saved:
+                            state["images"][str(msg.get("id"))[:40]] = saved
+                        else:
+                            note("chat file refused (type, size or count)")
+                        continue
                     if msg.get("type") == "chat":
                         asked = msg.get("images")
                         files = _files.claim_files(state["images"], asked)
@@ -245,7 +260,7 @@ def make_handler(
                             state_dir, msg.get("text") or "", next(state["ids"]), files
                         )
                         # Said back at once: stored, for whom (the panel shows it
-                        # under his line), and how many of his images were kept.
+                        # under his line), and how many of his files were kept.
                         asked = asked if isinstance(asked, list) else []
                         await ws.send(
                             json.dumps(
@@ -375,6 +390,8 @@ def make_handler(
                     "staged": check["staged"],
                     "stagedVersion": check["staged_version"],
                 }
+                if check["whats_new"]:
+                    args["whatsNew"] = check["whats_new"]
             rid = next(state["ids"])
             fut = asyncio.get_running_loop().create_future()
             state["pending"][rid] = fut

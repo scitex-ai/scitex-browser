@@ -6,6 +6,7 @@ import { STRINGS, pickLang, panelStep, keepPairing, toggleLabel, deliveryLine } 
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
 import { shortHash, KIND_JA } from "./approvals.js";
 import { createAttachments } from "./attach.js";
+import { sizeText } from "./files.js";
 import { textBlocks, isLong, foldSummary } from "./textblocks.js";
 import { VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation } from "./voice.js";
 
@@ -18,8 +19,9 @@ const el = (tag, cls, text) => {
   return e;
 };
 let lastKey = "";
-// The words of the status line and the next action: Japanese for a Japanese Chrome.
-const LANG = pickLang(chrome.i18n.getUILanguage());
+// The status line and the next action speak the panel's own language (panel.html
+// lang), not Chrome's: on an English Chrome they were English in a Japanese panel.
+const LANG = pickLang(document.documentElement.lang);
 const T = STRINGS[LANG];
 let lastState = null;
 let pressing = false;
@@ -109,6 +111,8 @@ function line(m, open, now) {
       if (!pics.childElementCount) pics.append(el("span", "", "（画像 " + m.images + " 枚）"));
       d.append(pics);
     }
+    // A document: its name and size, never its content.
+    for (const f of m.docs || []) d.append(el("div", "doc", f.name + "（" + sizeText(f.size) + "）"));
     // Under his line: who it went to, and whether that agent has read it.
     const said = deliveryLine(m, now, LANG);
     if (said) d.append(el("div", "said", said));
@@ -395,7 +399,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) dictation.stop();
 });
 
-// Images: paste into the box, drop on it, or the 画像 button. Nothing is sent
+// Files: paste into the box, drop on it, or the ファイル button. Nothing is sent
 // until he sends the message.
 const attachments = createAttachments({
   strip: $("attached"), picker: $("attachFile"), box: $("chatText"), zone: $("composer"),

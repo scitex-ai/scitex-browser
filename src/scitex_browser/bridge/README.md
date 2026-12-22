@@ -267,8 +267,9 @@ Rules, and where they are enforced (all in the extension):
   message carries a tab id; the host is read from that tab in the browser.
 - **Exact host, one tab.** `mail.example.com` does not unlock
   `webmail.example.com`, and not the same host in another tab.
-- **Session only.** The record lives in `chrome.storage.session`; nothing
-  about it is written to lasting storage. Every command re-reads it against
+- **Session only.** The record lives in `chrome.storage.session`; the one
+  exception is the hand-over across a reload he approved (below), which lasts
+  seconds and lengthens nothing. Every command re-reads it against
   the browser's current tabs, on arrival and again immediately before acting.
 - **Secret fields unchanged.** Password, one-time-code and card fields are
   still never read or filled, snapshots still show `[HIDDEN]`, and a page that
@@ -352,7 +353,7 @@ group does not help; this command is the supported way.
 Loading new extension code is the owner's decision, every time:
 
 - It ALWAYS raises the yes/no question in the panel, with the badge and the
-  notification: 「アドインを再読み込みして更新しますか？（現在 v0.4.1 → フォルダーの版 v0.4.2）」.
+  notification: 「アドインを更新しますか？（いま v0.4.1 → 新しい版 v0.4.2）」.
 - Nothing answers it for him: not the timer, not an unlock window. It is
   not a page command and never passes `authorize()`. It waits in the
   queue as its own item; いいえ, or no answer within 24 hours, means
@@ -378,7 +379,11 @@ itself. So:
    never read from the staged folder: a pin file placed there is just one
    more file, which changes the hash (tested).
 3. The question shows both versions and a short form of the hash:
-   「現在 v0.4.1 → フォルダーの版 v0.4.2」「照合コード: f7ef-1a00-3419」.
+   「いま v0.4.1 → 新しい版 v0.4.2」「照合コード: f7ef-1a00-3419」, and one
+   line on what changes: `WHATS_NEW` in the staged `whatsnew.js`, which the
+   relay reads from the same bytes it hashed, only when the hash is the pin,
+   the line names the staged version, and it is one short printable line.
+   Otherwise the question shows the version numbers alone.
    The extension asks nothing without a well-formed hash from the relay; an
    agent cannot supply one (the relay drops the agent's arguments).
 4. After his はい the extension does not reload by itself. It tells the
@@ -391,6 +396,31 @@ itself. So:
    running version, the staged version and the full staged hash, the agent
    and the time; his answer; then a line `stage: go` or `stage: refused`
    with the staged and pinned hashes.
+
+**What is carried over.** A reload clears `chrome.storage.session`. In this one
+path, after `reload-go` has passed, the worker writes a hand-over record to
+`chrome.storage.local` right before it reloads (`carry.js`): the live unlocks,
+the live no-asks and the chat. The next worker reads it, deletes it, and only
+then decides whether it counts:
+
+- it is at most 60 seconds old, of the same pairing, the bridge is not paused,
+  and Chrome started the worker because the extension was loaded again
+  (`onInstalled`, reason `update`). When Chrome itself starts it is deleted
+  unused;
+- every record keeps its own end, so a reload never lengthens the 30 minutes,
+  and goes through the usual sweep: a closed tab, a tab outside the group or an
+  ended record is dropped;
+- actions waiting for his yes are not carried; they end, and the chat says so;
+- a reload from `chrome://extensions`, an update or an agent message writes no
+  record, so everything ends there as before.
+
+`audit.jsonl` says what happened: `owner-reload-handover` (what was handed
+over, how many waiting actions ended), then `owner-reload-restored`, or
+`owner-reload-discarded` with the reason, and an `owner-relock` or
+`owner-noask-end` for each record that did not make it. For that moment the
+chat text is on disk, in his Chrome profile. The panel closes with the reload
+and Chrome opens a side panel only on his click, so the question tells him to
+press the toolbar icon once.
 
 **What this does not protect against.** Both the relay and its pin are put on
 the laptop by `scitex-browser-bridge setup`, over the same SSH login that
@@ -505,28 +535,42 @@ file on the browser host (`inbox.jsonl`, mode 0600). Agents read it with
 - Routing: a leading `[name]` or `@name` sends the message to that agent;
   otherwise it goes to the configured default agent.
 
-### Images in the chat
+### Files in the chat
 
-The chat box takes images the way the agent chat of scitex-hub does: paste
-into the box, drop a file on it, or press 「画像」. Each image shows as a small
-preview with a × to take it out before sending; the sent line shows the
-previews. Nothing leaves the panel until he sends the message.
+Paste into the box, drop on it, or press 「ファイル」. An image shows as a small
+preview, a document as its name and size (never its content), each with a × to
+take it out before sending. Nothing leaves the panel until he sends the
+message. 4 files per message, images and documents together.
 
-- **What is accepted.** PNG, JPEG and WebP, told by the file's first bytes
-  (not by its name or claimed type), up to 4 MB each, 4 per message. Checked
-  in the worker (`images.js`) and again in the relay (`_files.py`).
-- **Where it goes.** Panel → worker → relay, one image per relay message
-  (4 MB is 5.4 MB as base64; the relay's message limit is 8 MiB, so no
-  chunking). The relay saves it as
-  `~/.scitex/browser/bridge/inbox-files/<milliseconds>-<n>.<png|jpg|webp>`
-  on the browser host, mode 0600 in a 0700 folder, under a name it makes
-  itself, and lists the path in the inbox record (`files`). `inbox` prints
-  `image (on the browser host): <path>`. The newest 40 files are kept.
-- **What the relay never does.** It does not open, run, convert or forward
-  the file; an agent reads it from that path itself. Only the paired
-  extension connection can send an image; an agent connection cannot.
-- **In the browser** only a small JPEG preview stays with the chat line
-  (`chrome.storage.session`, newest 20 lines), never the image.
+- **What is accepted.** The bytes decide, and the name's extension must agree;
+  the type the system claims is not read.
+  - PNG, JPEG, WebP, up to 4 MB each (`images.js`).
+  - PDF (`%PDF-`), up to 5 MB.
+  - Text: txt md csv tsv json log yaml yml, up to 5 MB, valid UTF-8 without NUL, or Shift_JIS (Japanese Excel) without control characters. Saved byte for byte, so check the encoding when reading.
+  - Office: docx xlsx pptx, up to 5 MB: a ZIP whose directory lists
+    `[Content_Types].xml` and exactly one of `word/`, `xl/`, `ppt/`.
+- **What is refused**, with the file's name and the reason in Japanese: macro
+  files (docm, xlsm ..., and any Office file that lists a VBA project or macro
+  sheets), HTML, SVG, scripts and programs, also when renamed to .txt; the old
+  doc/xls/ppt; text in another encoding (Shift_JIS); everything else.
+- **Checked three times** with the same rules: in the panel, in the worker
+  (`files.js`), and in the relay (`_files.py`), which is the check that counts.
+- **Where it goes.** Panel → worker → relay, one file per relay message (5 MB
+  is 6.7 MB as base64; the relay's message limit is 8 MiB). The relay saves it
+  in `~/.scitex/browser/bridge/inbox-files/` on the browser host, mode 0600 in
+  a 0700 folder, by exclusive create: `<milliseconds>-<n>.<png|jpg|webp>`, or
+  `<milliseconds>-<n>-<name>.<ext>` for a document, where the name keeps only
+  letters, digits, `-` and `_`. The paths are in the inbox record (`files`);
+  `inbox` prints `image (on the browser host): <path>` or
+  `file (on the browser host): <path>`. The newest 40 files are kept.
+- **What the relay never does.** It does not open, unpack, run, convert or
+  forward the file; of a ZIP it reads the list of names. Only the paired
+  extension connection can send a file; an agent connection cannot.
+- **In the browser** only an image's small JPEG preview, or a document's name
+  and size, stays with the chat line (`chrome.storage.session`).
+- **Not covered.** A PDF or an Office file can carry links, embedded objects
+  or text written to mislead an agent. The file is data for the agent, not an
+  instruction, and is not scanned for malware.
 
 ## Audit
 

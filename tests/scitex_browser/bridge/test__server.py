@@ -680,6 +680,8 @@ async def test_inbox_put_leaves_out_an_attachment_that_is_not_an_image(paired):
     [
         {"type": "chat-image", "id": "a", "data": PNG_B64},
         {"cmd": "chat-image", "id": "a", "data": PNG_B64},
+        {"type": "chat-file", "id": "a", "name": "a.txt", "data": "YQ=="},
+        {"cmd": "chat-file", "id": "a", "name": "a.txt", "data": "YQ=="},
     ],
 )
 async def test_make_handler_gives_agents_no_way_to_save_a_file(live, req):

@@ -32,13 +32,22 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 PIN_FILE = "extension.sha256"
 RELOAD = "reload-extension"
+NEWS_FILE = "whatsnew.js"
+WHATS_NEW = re.compile(
+    r'^export const WHATS_NEW = \{ version: "([\d.]+)", text: "([^"\\\n]{1,200})" \};$',
+    re.M,
+)
 SHA = re.compile(r"^[0-9a-f]{64}$")
 VERSION = re.compile(r"^\d+(\.\d+){1,3}$")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 
 
-def tree_sha256(root):
-    """SHA-256 over a folder: every file, sorted by path; path and content."""
+def tree_sha256(root, keep=None):
+    """SHA-256 over a folder: every file, sorted by path; path and content.
+
+    ``keep``: a dict whose keys are relative paths; the bytes that were hashed
+    for them are put into it, so a caller reads exactly what the hash covers.
+    """
     root = pathlib.Path(root)
     files = sorted(
         (p.relative_to(root).as_posix(), p) for p in root.rglob("*") if p.is_file()
@@ -49,6 +58,8 @@ def tree_sha256(root):
     for rel, p in files:
         name = rel.encode("utf-8")
         body = p.read_bytes()
+        if keep is not None and rel in keep:
+            keep[rel] = body
         h.update(b"%d:%s:%d:" % (len(name), name, len(body)))
         h.update(body)
     return h.hexdigest()
@@ -97,13 +108,36 @@ def staged_version(root):
     return told if isinstance(told, str) and VERSION.match(told) else ""
 
 
+def whats_new(body, version):
+    """The staged version's own line on what it changes, or "".
+
+    ``body``: the bytes of whatsnew.js. The file is not run: one line of one
+    exact form is read. "" unless it is for ``version`` and is short, printable
+    and on one line; the question then shows the version numbers alone.
+    """
+    try:
+        m = WHATS_NEW.search((body or b"").decode("utf-8"))
+    except UnicodeDecodeError:
+        return ""
+    if not m or not version or m.group(1) != version or not m.group(2).isprintable():
+        return ""
+    return m.group(2)
+
+
 def reload_check(locate, pin):
     """Hash the staged folder now and compare it with the pin.
 
-    Returns {"staged", "staged_version", "pinned", "error"}. "error" is ""
-    only when the folder exists and its hash equals the pin.
+    Returns {"staged", "staged_version", "whats_new", "pinned", "error"}.
+    "error" is "" only when the folder exists and its hash equals the pin, and
+    only then is "whats_new" filled, from the bytes that were hashed.
     """
-    out = {"staged": "", "staged_version": "", "pinned": pin or "", "error": ""}
+    out = {
+        "staged": "",
+        "staged_version": "",
+        "whats_new": "",
+        "pinned": pin or "",
+        "error": "",
+    }
     if not pin:
         out["error"] = (
             "denied: this bridge has no pinned extension hash; reload refused"
@@ -116,8 +150,9 @@ def reload_check(locate, pin):
             "(run setup --stage-windows)"
         )
         return out
+    read = {NEWS_FILE: b""}
     try:
-        out["staged"] = tree_sha256(root)
+        out["staged"] = tree_sha256(root, read)
     except (OSError, ValueError):
         out["error"] = "denied: the staged extension folder could not be read"
         return out
@@ -128,6 +163,8 @@ def reload_check(locate, pin):
             "this bridge (staged %s, pinned %s); reload refused"
             % (out["staged"][:12], pin[:12])
         )
+    else:
+        out["whats_new"] = whats_new(read[NEWS_FILE], out["staged_version"])
     return out
 
 

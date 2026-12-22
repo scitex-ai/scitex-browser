@@ -1,5 +1,6 @@
 // Where the owner's no-ask records live: chrome.storage.session, so nothing of
-// them survives a Chrome restart or a reload of the extension. Every read
+// them survives a Chrome restart; only a reload he approved hands the live ones
+// on, with their own end (carry.js). Every read
 // drops the records that have ended (noAskEnded in noask.js), on data read
 // fresh from the browser - the same context the unlocks are swept with.
 

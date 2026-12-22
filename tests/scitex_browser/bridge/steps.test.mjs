@@ -107,7 +107,7 @@ test("steps: connected, no tab in the group: ② and how to put a tab there", ()
 
 test("steps: connected with tabs: one line, nothing to do", () => {
   const s = panelStep(base, "ja");
-  assert.equal(s.status, "接続済み：AI が「SciTeX Agents」グループのタブ（2 個）を操作できます");
+  assert.equal(s.status, "接続済み：AI が操作できるのは「SciTeX Agents」グループのタブ（2 個）だけです");
   assert.equal(s.dot, "on");
   assert.equal(s.next, null);
   const timed = panelStep({ ...base, actUntil: NOW + 14.5 * 60000 }, "ja");
@@ -116,15 +116,16 @@ test("steps: connected with tabs: one line, nothing to do", () => {
 
 test("steps: paused, timer over, and access removed say what they mean", () => {
   const p = panelStep({ ...base, paused: true }, "ja");
-  assert.equal(p.status, "一時停止中：AI はタブを操作しません");
+  assert.equal(p.status, "接続済み・一時停止中：AI はどのタブも操作しません");
   assert.equal(p.dot, "hold");
   assert.equal(toggleLabel(true, "ja"), "AI の操作を再開");
   assert.equal(toggleLabel(false, "ja"), "AI を一時停止");
   const e = panelStep({ ...base, expired: true }, "ja");
-  assert.equal(e.status, "停止中：タイマーの時間が終わりました");
+  assert.equal(e.status, "接続済み・停止中：タイマーの時間が終わったので、AI はどのタブも操作しません");
   assert.ok(e.next.body.includes("15分だけ動かす"));
   const a = panelStep({ ...base, access: false }, "ja");
   assert.equal(a.next.button, "enable");
+  assert.equal(a.status, "接続済み：ただし Chrome の許可が外れていて、AI はタブを操作できません");
   // not paired AND no access: still ① first; the pairing button asks Chrome for the access too
   assert.equal(panelStep({ ...base, access: false, configured: false, connected: false }, "ja").next.button, "pair");
   assert.equal(panelStep(null, "ja").status, "拡張と通信できません。Chrome を開き直してください。");
@@ -158,7 +159,20 @@ test("steps: no jargon, exactly one status line and at most one button in every 
   }
 });
 
-test("steps: English for an English Chrome, with the same keys", () => {
+test("steps: the status line always says first whether it is connected", () => {
+  const on = [base, { ...base, paused: true }, { ...base, expired: true }, { ...base, access: false }, { ...base, tabCount: 0 }];
+  const off = [{ link: "not paired", configured: false }, { link: LINK.unpaired }, { link: LINK.closed }, { link: LINK.busy }, { link: "disconnected" }];
+  for (const st of on) {
+    assert.ok(panelStep(st, "ja").status.startsWith("接続済み"), panelStep(st, "ja").status);
+    assert.ok(panelStep(st, "en").status.startsWith("Connected"), panelStep(st, "en").status);
+  }
+  for (const st of off) {
+    assert.ok(panelStep({ ...base, connected: false, ...st }, "ja").status.startsWith("未接続"));
+    assert.ok(panelStep({ ...base, connected: false, ...st }, "en").status.startsWith("Not connected"));
+  }
+});
+
+test("steps: English where the panel's language is not Japanese, with the same keys", () => {
   assert.equal(pickLang("ja"), "ja");
   assert.equal(pickLang("ja-JP"), "ja");
   for (const ui of ["en-US", "en", "de", "", undefined]) assert.equal(pickLang(ui), "en", String(ui));
@@ -173,7 +187,10 @@ test("panel: the status line and the next action come from steps.js; the old wor
   const panel = await code("panel.js");
   const html = await src("panel.html");
   assert.match(panel, /import \{ STRINGS, pickLang, panelStep, keepPairing, toggleLabel, deliveryLine \} from "\.\/steps\.js";/);
-  assert.match(panel, /const LANG = pickLang\(chrome\.i18n\.getUILanguage\(\)\);/);
+  // the panel's own language, so this line is never English in a Japanese panel (his screenshot, 2026-12-22)
+  assert.match(panel, /const LANG = pickLang\(document\.documentElement\.lang\);/);
+  assert.equal(panel.includes("getUILanguage"), false);
+  assert.match(html, /<html lang="ja">/);
   assert.match(panel, /\$\("statusText"\)\.textContent = s\.status;/);
   assert.match(panel, /\$\("toggle"\)\.textContent = toggleLabel\(st\.paused, LANG\);/);
   // the steps outlive one panel and one attempt: kept for the browser session

@@ -1,5 +1,5 @@
 // The chat of the current conversation, kept in chrome.storage.session (gone
-// when Chrome restarts), and the two system lines the bridge says by itself:
+// when Chrome restarts; a reload he approved hands it on, carry.js), and the two system lines the bridge says by itself:
 // why a hard-denied tab is not operated, and that a site needs signing in.
 
 import { resolvePinnedGroup, isLoginUrl, siteHost, signedOutLine, unlockCovers, PANEL_GESTURE_TIERS } from "./guard.js";
