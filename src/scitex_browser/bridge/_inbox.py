@@ -52,7 +52,7 @@ def default_agent(state_dir):
 def inbox_put(state_dir, text, seq, files=()):
     """Store one operator message. Called only from the extension connection.
 
-    ``files``: paths of images he attached, saved by `_files.save_image`.
+    ``files``: paths of images and documents he attached, saved by `_files`.
     The addressee is decided here and recorded: his `@name`, else the
     default agent (``"routed": "default"``); "" (``"none"``) only when
     setup named no default agent. Old records with ``"to": ""`` still reach

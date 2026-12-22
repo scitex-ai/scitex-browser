@@ -1,7 +1,7 @@
 // What the side panel says about the connection: ONE status line and ONE next
 // action, in plain words, numbered as the steps he does once. Pure: it reads
 // the worker's state (panelState in background.js) and returns text; panel.js
-// writes it with textContent. Japanese for a Japanese Chrome, English otherwise.
+// writes it with textContent. In the panel's language: panel.html says which it is.
 import { LINK, GROUP_TITLE } from "./guard.js";
 
 export const FOLDER = String.raw`%USERPROFILE%\scitex-browser-bridge`;
@@ -15,13 +15,13 @@ export const STRINGS = {
     setupFirst: "未接続：まだペアリングしていません",
     setupAgain: "未接続：もう一度ペアリングが必要です",
     setupLate: "未接続：つながりませんでした。手順 2 をしてから、3分以内にもう一度押してください",
-    access: "未接続：Chrome の許可が外れています",
+    access: "接続済み：ただし Chrome の許可が外れていて、AI はタブを操作できません",
     waiting: "未接続：自動でつなぎ直しています",
     busy: "未接続：別の Chrome がすでにつながっています",
-    paused: "一時停止中：AI はタブを操作しません",
-    expired: "停止中：タイマーの時間が終わりました",
+    paused: "接続済み・一時停止中：AI はどのタブも操作しません",
+    expired: "接続済み・停止中：タイマーの時間が終わったので、AI はどのタブも操作しません",
     noTabs: "接続済み：AI が操作できるタブはまだありません",
-    ready: (n) => "接続済み：AI が「" + GROUP_TITLE + "」グループのタブ（" + n + " 個）を操作できます",
+    ready: (n) => "接続済み：AI が操作できるのは「" + GROUP_TITLE + "」グループのタブ（" + n + " 個）だけです",
     minutesLeft: (m) => "（あと " + m + " 分）",
     pairTitle: "① ペアリングする",
     pairBody: "この Chrome を、パソコンで動いている SciTeX とつなぎます（最初の1回だけ）。",
@@ -65,13 +65,13 @@ export const STRINGS = {
     setupFirst: "Not connected: not paired yet",
     setupAgain: "Not connected: please pair again",
     setupLate: "Not connected: it did not connect. Do step 2, then press again within 3 minutes",
-    access: "Not connected: Chrome's permission was removed",
+    access: "Connected, but Chrome's permission was removed: the AI cannot operate any tab",
     waiting: "Not connected: reconnecting automatically",
     busy: "Not connected: another Chrome is already connected",
-    paused: "Paused: the AI does not operate any tab",
-    expired: "Stopped: the timer has run out",
+    paused: "Connected, paused: the AI does not operate any tab",
+    expired: "Connected, stopped: the timer has run out, so the AI does not operate any tab",
     noTabs: "Connected: there is no tab for the AI to operate yet",
-    ready: (n) => "Connected: the AI can operate the " + n + " tab(s) in the \"" + GROUP_TITLE + "\" group",
+    ready: (n) => "Connected: the AI can operate only the " + n + " tab(s) in the \"" + GROUP_TITLE + "\" group",
     minutesLeft: (m) => " (" + m + " min left)",
     pairTitle: "1. Pair",
     pairBody: "Connects this Chrome to SciTeX running on your computer (once only).",

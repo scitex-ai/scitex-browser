@@ -13,9 +13,10 @@ import { writeCaps, capsState } from "./purchasestore.js";
 import { pendingOf, panelView } from "./approvals.js";
 import { chatAppend, scanGroup } from "./chat.js";
 import { resolveTarget } from "./target.js";
-import { PANEL_URL, isPaused, timerState, hasAccess } from "./background.js";
+import { VERSION, PANEL_URL, isPaused, timerState, hasAccess } from "./background.js";
 import { connected, lastLink, loadConfig, pushUnlocks, ownerAudit } from "./link.js";
 import { sweepApprovals } from "./queue.js";
+import { applyCarry, carryAudit, carryRefused, takeCarry, writeCarry } from "./carry.js";
 
 // ------------------------------------------------------------- owner unlock
 // The owner allows one tier-1 host on one tab for 30 minutes (unlock.js). The
@@ -108,6 +109,46 @@ async function noAskStop(m) {
   return { ok: true };
 }
 
+// ------------------------------------------- across a reload he approved
+// carry.js has the rules. The reload-go branch in link.js is the only caller.
+async function handOver() {
+  await relock(); // what has ended by now is said as usual and not carried
+  const waiting = pendingOf(await sweepApprovals()).length;
+  const rec = await writeCarry();
+  // Nothing could be written: every record ends with the reload, and is said to.
+  if (!rec) await relock("extension reloaded");
+  await ownerAudit(carryAudit("handover", rec, { approvalsEnded: waiting }, Date.now()));
+}
+
+let chromeStarted = false; // Chrome itself has just started: nothing is restored in this worker
+
+// A worker Chrome started for any other reason: the record goes, unused.
+async function discardCarry(reason) {
+  if (reason === "Chrome restarted") chromeStarted = true;
+  const rec = await takeCarry();
+  if (rec) await ownerAudit(carryAudit("discarded", rec, { reason }, Date.now()));
+}
+
+// The worker that starts after the reload. The record is deleted when it is
+// read; whether it counts is decided after that.
+async function restoreCarry() {
+  if (chromeStarted) return discardCarry("Chrome restarted");
+  const rec = await takeCarry();
+  if (!rec) return null;
+  const s = await chrome.storage.local.get({ paused: false, pairedAt: null });
+  const why = chromeStarted ? "Chrome restarted" : carryRefused(rec, { now: Date.now(), ...s });
+  if (why) return ownerAudit(carryAudit("discarded", rec, { reason: why }, Date.now()));
+  const r = await applyCarry(rec);
+  await chatAppend({
+    kind: "sys", text: "アドインを更新しました（v" + VERSION + "）。引き継いだもの: 会話、サイトの許可 " + r.unlocks.length + " 件、確認なし " + r.noAsks.length + " 件（終わる時刻は前のままです）",
+  });
+  await ownerAudit(carryAudit("restored", r, {}, Date.now()));
+  for (const e of r.endedUnlocks) await announce("relock", e.rec, e.reason);
+  for (const e of r.endedNoAsks) await sayNoAsk("end", e.rec, e.reason);
+  pushUnlocks(await unlocksNow());
+  return null;
+}
+
 async function panelState() {
   const waiting = pendingOf(await sweepApprovals());
   const cfg = await loadConfig();
@@ -155,4 +196,4 @@ async function setCaps(m) {
   return { ok: true };
 }
 
-export { unlocksNow, relock, unlockHost, relockHost, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps };
+export { unlocksNow, relock, handOver, restoreCarry, discardCarry, unlockHost, relockHost, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps };

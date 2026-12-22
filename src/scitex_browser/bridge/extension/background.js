@@ -16,7 +16,8 @@
 // No agent command reaches them.
 //
 // What is kept where:
-//   chrome.storage.local    pairing secret and its time, paused, the optional timer's end
+//   chrome.storage.local    pairing secret and its time, paused, the optional timer's end;
+//                           for the moment of a reload he approved, the hand-over (carry.js)
 //   chrome.storage.session  the chat of the current conversation (chat.js);
 //                           the owner's unlocks (unlockstore.js)
 //                           the owner's no-asks, 30 minutes each (noaskstore.js)
@@ -151,7 +152,7 @@ async function handle(msg, stopped, approved) {
       allowWrite: msg.allowWrite === true, paused: await isPaused(), expired: (await timerState()).expired, staged: args.staged,
     });
     if (!d.ok) return { ok: false, error: "denied: " + d.reason };
-    const wait = await queued(msg, approved, null, reloadQuestion(agent, VERSION, args.staged, args.stagedVersion), "reload",
+    const wait = await queued(msg, approved, null, reloadQuestion(agent, VERSION, args.staged, args.stagedVersion, args.whatsNew), "reload",
       [String(args.staged), String(args.stagedVersion)]);
     if (wait) return wait;
     if (stopped()) throw new Stopped();

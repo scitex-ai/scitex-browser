@@ -28,7 +28,7 @@ const WORKER = ["link.js", "owner.js", "queue.js", "background.js"];
 const read = (n) => readFile(new URL(ALL + "extension/" + n, import.meta.url), "utf8");
 const src = async (name) => (name === "background.js" ? (await Promise.all(WORKER.map(read))).join("\n") : read(name));
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js", "steps.js", "noask.js", "noaskstore.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js", "steps.js", "noask.js", "noaskstore.js", "files.js", "carry.js", "whatsnew.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://www.example.com/domain", ...extra });
 
@@ -269,7 +269,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.15");
+  assert.equal(m.version, "0.4.16");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -759,7 +759,7 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     // every write to storage is one of the literal forms counted above
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
-  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger"]);
+  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger", "reloadCarry"]); // reloadCarry: carry.test.mjs
   assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "chat", "conversationId", "noAsks", "noticed", "pairSteps", "unlocks"]);
 });
 

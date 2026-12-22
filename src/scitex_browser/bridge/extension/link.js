@@ -5,11 +5,12 @@
 // run() in background.js; nothing here decides what an agent may do.
 import { LINK, cleanChatText, reloadGo } from "./guard.js";
 import { auditKeep, auditTake } from "./unlockstore.js";
-import { cleanImages } from "./images.js";
+import { cleanFiles } from "./files.js";
 import { BRIDGE_PORT } from "./config.js";
 import { chatAppend, chatDelivered, chatReadBy, scanGroup } from "./chat.js";
 import { VERSION, isPaused, run } from "./background.js";
-import { unlocksNow, relock } from "./owner.js";
+import { unlocksNow, relock, handOver, restoreCarry, discardCarry } from "./owner.js";
+import { writeCarry, dropOldCarry } from "./carry.js";
 import { paint } from "./queue.js";
 
 const KEEPALIVE_MS = 20000;
@@ -41,23 +42,28 @@ async function startPairing() {
 
 // Operator -> agents. The text comes from the panel's own input box and from
 // nowhere else; it is sent only over the paired connection.
-// images: what he attached in the panel ({ base64, thumb } each). Each is
-// checked (images.js) and sent to the relay in its own message, then the
-// line that names them. The chat keeps only the small previews.
+// attached: what he attached in the panel ({ base64, thumb, name } each). Each
+// is checked (files.js) and sent to the relay in its own message, then the
+// line that names them. The chat keeps only the small previews of images, and
+// the name and size of documents.
 async function chatSend(raw, attached) {
   const text = cleanChatText(raw);
-  const pics = cleanImages(attached, (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
-  if (!pics.ok) return { ok: false, error: pics.reason };
-  if (!text && !pics.images.length) return { ok: false, error: "empty" };
-  if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return { ok: false, error: "bridge not connected" };
-  const ids = pics.images.map((_, i) => Date.now() + "-" + i);
+  const sent = cleanFiles(attached, (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+  if (!sent.ok) return { ok: false, error: sent.reason };
+  if (!text && !sent.files.length) return { ok: false, error: "中身がありません" };
+  if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return { ok: false, error: "いまは未接続です。つながってからもう一度送ってください" };
+  const pics = sent.files.filter((f) => f.group === "image");
+  const docs = sent.files.filter((f) => f.group === "document").map((f) => ({ name: f.name, size: f.size }));
+  const ids = sent.files.map((_, i) => Date.now() + "-" + i);
   // The relay answers chat-saved with this key: who the line was stored for.
   const ref = "c" + Date.now() + "-" + Math.floor(Math.random() * 1e6);
-  pics.images.forEach((p, i) => ws.send(JSON.stringify({ type: "chat-image", id: ids[i], kind: p.kind, data: p.base64 })));
+  sent.files.forEach((p, i) => ws.send(JSON.stringify(p.group === "image"
+    ? { type: "chat-image", id: ids[i], kind: p.kind, data: p.base64 }
+    : { type: "chat-file", id: ids[i], name: p.name, data: p.base64 })));
   const line = { type: "chat", text, ref };
   if (ids.length) line.images = ids;
   ws.send(JSON.stringify(line));
-  await chatAppend({ kind: "out", text, ref, ...(ids.length ? { thumbs: pics.images.map((p) => p.thumb), images: ids.length } : {}) });
+  await chatAppend({ kind: "out", text, ref, ...(pics.length ? { thumbs: pics.map((p) => p.thumb), images: pics.length } : {}), ...(docs.length ? { docs } : {}) });
   return { ok: true };
 }
 
@@ -120,9 +126,11 @@ async function connect(pairing, secret) {
       const armed = reloadArmed;
       reloadArmed = null;
       if (!reloadGo(armed, msg, Date.now(), await isPaused())) return;
-      // Every 30-minute unlock ends with the reload (session storage is cleared); say so in the audit log.
-      await relock("extension reloaded");
-      setTimeout(() => chrome.runtime.reload(), RELOAD_AFTER_MS);
+      // The one place that hands his unlocks, no-asks and chat to the next worker
+      // (carry.js). Written now, so the audit line leaves first, and once more
+      // right before the reload: what he ended in between is not carried.
+      await handOver().catch(() => {});
+      setTimeout(() => writeCarry().catch(() => {}).finally(() => chrome.runtime.reload()), RELOAD_AFTER_MS);
       return;
     }
     if (msg.type === "reload-refused") {
@@ -133,10 +141,10 @@ async function connect(pairing, secret) {
     }
     if (msg.type === "chat-saved") {
       // The relay stored his line and says for whom (shown under it), and how
-      // many of the attached images it kept.
+      // many of the attached files it kept.
       await chatDelivered(String(msg.ref || ""), String(msg.to || "").slice(0, 40), msg.stored !== false);
       const refused = Number(msg.refused) || 0;
-      if (refused > 0) await chatAppend({ kind: "sys", text: "画像 " + refused + " 枚は保存できませんでした（形式またはサイズ）" });
+      if (refused > 0) await chatAppend({ kind: "sys", text: "ファイル " + refused + " 件は保存できませんでした（形式またはサイズ）" });
       return;
     }
     if (msg.type === "chat-reply") {
@@ -175,13 +183,18 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== "reconnect") return;
   connect(false);
   relock(); // an unlock whose 30 minutes are over ends here at the latest
+  dropOldCarry().catch(() => {});
   scanGroup().then(() => paint()).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => {
   relock("Chrome restarted"); // session storage is already empty; this says so in the audit if not
+  discardCarry("Chrome restarted").catch(() => {});
   connect(false);
 });
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((d) => {
+  // Loaded again: the only start that may use a hand-over record.
+  if (d && d.reason === "update") restoreCarry().catch(() => {});
+  else discardCarry("not a reload").catch(() => {});
   // Left over from earlier versions: the in-browser log and the timed grant.
   chrome.storage.local.remove(["log"]).catch(() => {});
   chrome.storage.session.remove(["grant"]).catch(() => {});

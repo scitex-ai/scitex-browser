@@ -9,6 +9,24 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge (extension 0.4.16), three requests of the operator, 2026-12-22.
+  - Files: the panel chat takes PDF, UTF-8 text (txt md csv tsv json log yaml)
+    and docx/xlsx/pptx besides PNG/JPEG/WebP, by drop, paste or the 「ファイル」
+    button; 5 MB per document, 4 files per message. The bytes decide the type
+    and the extension must agree, in the extension and again in the relay;
+    macro files, HTML, SVG, scripts and programs are refused with the file's
+    name and the reason. `inbox` prints `file (on the browser host): <path>`.
+    `setup` must be run again: an older relay refuses documents.
+  - Reload: a reload he approved in the panel keeps his 30-minute unlocks, his
+    no-asks and the chat (`carry.js`), with their original end. Nothing is
+    carried over a reload from chrome://extensions, an update, a Chrome
+    restart, a pause or a new pairing; waiting approvals still end. Audited as
+    `owner-reload-handover` / `-restored` / `-discarded`.
+  - Wording: the reload question states both versions, one line on what the
+    staged version changes (`whatsnew.js`, read by the relay from the bytes it
+    hashed) and that one click on the toolbar icon opens the panel again. The
+    status line always begins with 接続済み or 未接続, says which tabs agents
+    may use, and follows the panel's language instead of Chrome's.
 - Bridge (0.4.15): a chat line may be 20000 characters (was 2000; long console
   pastes were cut at 2000 with no sign). The panel folds long lines.
 - Bridge panel (0.4.14): an agent's fenced code (```) is shown monospace with

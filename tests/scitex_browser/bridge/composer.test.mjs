@@ -279,7 +279,7 @@ test("SAFETY: dictated or typed words are chat text only - they can NEVER answer
   // 4. In the worker, chat text goes through cleanChatText to the relay's inbox and touches no question.
   const bg = await code("background.js");
   const chatSend = bg.slice(bg.indexOf("async function chatSend(raw, attached)"), bg.indexOf("function linkOpen()"));
-  assert.match(chatSend, /async function chatSend\(raw, attached\) \{\s*const text = cleanChatText\(raw\);[\s\S]{0,260}if \(!text && !pics\.images\.length\) return/);
+  assert.match(chatSend, /async function chatSend\(raw, attached\) \{\s*const text = cleanChatText\(raw\);[\s\S]{0,260}if \(!text && !sent\.files\.length\) return/);
   assert.match(chatSend, /const line = \{ type: "chat", text, ref \};\s*if \(ids\.length\) line\.images = ids;\s*ws\.send\(JSON\.stringify\(line\)\);/);
   for (const bad of ["confirms", "resolve", "answer", "approve", "skip", "askOperator", "unlock"]) assert.equal(chatSend.includes(bad), false, bad);
   assert.match(bg, /if \(m\.type === "chat-send"\) return send\(chatSend\(m\.text, m\.images\)\);/);

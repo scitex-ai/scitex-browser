@@ -26,12 +26,13 @@ BRIDGE = pathlib.Path(bridge.__file__).resolve().parent
 EXTENSION = BRIDGE / "extension"
 PIN = pin.read_pin(BRIDGE / "extension.sha256")
 STAGED_VERSION = pin.staged_version(EXTENSION)
+NEWS = pin.whats_new((EXTENSION / "whatsnew.js").read_bytes(), STAGED_VERSION)
 RELOAD_REQ = {
     "cmd": "reload-extension",
     "agent": "kkj",
     "allowWrite": True,
     "timeout": 5,
-    "args": {"staged": "f" * 64, "stagedVersion": "9.9.9"},
+    "args": {"staged": "f" * 64, "stagedVersion": "9.9.9", "whatsNew": "agent text"},
 }
 # What the extension answers at once: the request is queued for the owner.
 QUEUED = {"ok": True, "pending": 7, "kind": "reload"}
@@ -206,6 +207,56 @@ def test_reload_check_accepts_only_a_folder_whose_hash_is_the_pin(tmp_path):
     )
 
 
+def test_whats_new_of_the_committed_extension_is_one_japanese_line_for_its_version():
+    # Arrange
+    body = (EXTENSION / "whatsnew.js").read_bytes()
+    # Act
+    text = pin.whats_new(body, STAGED_VERSION)
+    # Assert: empty? whatsnew.js does not name the manifest's version, or lost its form
+    assert 0 < len(text) <= 200 and any("\u3040" <= c <= "\u30ff" for c in text)
+
+
+def _news(version, text):
+    return ('export const WHATS_NEW = { version: "%s", text: "%s" };\n' % (version, text)).encode()
+
+
+@pytest.mark.parametrize(
+    "body, version",
+    [
+        (b"", "0.4.16"),
+        (None, "0.4.16"),
+        (b"\xff\xfe", "0.4.16"),
+        (_news("0.4.15", "x"), "0.4.16"),
+        (_news("0.4.16", "x"), ""),
+        (_news("0.4.16", "a\\nb"), "0.4.16"),
+        (_news("0.4.16", ""), "0.4.16"),
+        (_news("0.4.16", "x" * 201), "0.4.16"),
+        (_news("0.4.16", "a\u202eb"), "0.4.16"),
+        (_news("0.4.16", "a\nb"), "0.4.16"),
+    ],
+)
+def test_whats_new_gives_nothing_for_another_version_or_an_unsafe_line(body, version):
+    # Arrange
+    given = (body, version)
+    # Act
+    text = pin.whats_new(*given)
+    # Assert
+    assert text == ""
+
+
+def test_reload_check_gives_whats_new_only_for_the_pinned_folder(tmp_path):
+    # Arrange
+    folder = tmp_path / "extension"
+    shutil.copytree(EXTENSION, folder)
+    good = pin.reload_check(lambda: folder, PIN)["whats_new"]
+    f = folder / "whatsnew.js"
+    # Act
+    f.write_text(f.read_text().replace("PDF", "XXX"))
+    changed = pin.reload_check(lambda: folder, PIN)["whats_new"]
+    # Assert
+    assert (good, changed) == (NEWS, "")
+
+
 def test_reload_record_carries_version_hash_agent_and_time():
     # Arrange
     check = {"staged": PIN, "staged_version": STAGED_VERSION, "pinned": PIN, "error": ""}
@@ -236,9 +287,9 @@ async def test_reload_check_in_the_relay_sends_its_own_hash_and_then_go(staged):
     # Act
     asked, reply, later = await _reload(port, ext, True)
     seen = (asked["args"], reply, later)
-    # Assert: the agent's own "staged" and "stagedVersion" never reach the extension
+    # Assert: nothing the agent sent as args reaches the extension
     assert seen == (
-        {"staged": PIN, "stagedVersion": STAGED_VERSION},
+        {"staged": PIN, "stagedVersion": STAGED_VERSION, "whatsNew": NEWS},
         QUEUED,
         [{"type": "reload-go", "staged": PIN}],
     )

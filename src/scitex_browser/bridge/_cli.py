@@ -446,7 +446,8 @@ def main(argv=None):
                 % (m["ts"], m["from"], m["to"] or "(default)", m["text"])
             )
             for path in m.get("files") or []:
-                _out("image (on the browser host): %s" % path)
+                what = "image" if path.endswith((".png", ".jpg", ".webp")) else "file"
+                _out("%s (on the browser host): %s" % (what, path))
     else:
         for line in unlocked_lines(res.get("unlocked")):
             _out(line)

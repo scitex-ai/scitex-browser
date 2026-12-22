@@ -2,6 +2,7 @@
 panel about it. A real relay on a loopback port; no doubles."""
 
 import asyncio
+import base64
 import json
 import socket
 import time
@@ -11,6 +12,7 @@ import pytest_asyncio
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
+from scitex_browser.bridge import _files as files
 from scitex_browser.bridge import _host as host
 from scitex_browser.bridge import _inbox as inbox
 from scitex_browser.bridge import _server as bridge
@@ -31,7 +33,8 @@ async def paired(tmp_path):
     """A running relay with a paired extension connection: (dir, port, ext)."""
     port = _free_port()
     (tmp_path / "pair-until").write_text(str(time.time() + 60))
-    async with serve(bridge.make_handler(tmp_path, AGENT), "127.0.0.1", port):
+    relay = bridge.make_handler(tmp_path, AGENT)
+    async with serve(relay, "127.0.0.1", port, max_size=bridge.MAX_SIZE):  # as main() does
         ext = await connect("ws://127.0.0.1:%d/" % port, origin=EXT_ORIGIN, proxy=None)
         await ext.send(json.dumps(HELLO))
         assert json.loads(await ext.recv()) == {"type": "welcome"}
@@ -131,6 +134,43 @@ async def test_relay_tells_the_panel_at_once_who_received_the_line(paired):
         {"type": "chat-saved", "ref": "c1-2", "stored": True, "to": "affairs", "saved": 0, "refused": 0},
         ["もしもし"],
     )
+
+
+async def test_relay_lists_a_document_beside_an_image_and_counts_the_refused_one(paired):
+    # Arrange
+    d, port, ext = paired
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode()
+    for msg in (
+        {"type": "chat-image", "id": "a", "data": png},
+        {"type": "chat-file", "id": "b", "name": "メモ.txt", "data": "YQ=="},
+        {"type": "chat-file", "id": "c", "name": "x.sh", "data": "YQ=="},
+    ):
+        await ext.send(json.dumps(msg))
+    # Act
+    await ext.send(json.dumps({"type": "chat", "text": "[kkj] これ", "images": ["a", "b", "c"]}))
+    said = json.loads(await asyncio.wait_for(ext.recv(), timeout=2))
+    got = await _agent(port, {"cmd": "inbox", "agent": "kkj"})
+    # Assert
+    saved = sorted(str(p) for p in (d / "inbox-files").iterdir())
+    assert (got["messages"][0]["files"], len(saved), saved[-1][-7:], said["saved"], said["refused"]) == (
+        saved,
+        2,
+        "-メモ.txt",
+        2,
+        1,
+    )
+
+
+async def test_relay_takes_the_largest_document_in_one_message(paired):
+    # Arrange
+    d, port, ext = paired
+    data = base64.b64encode(b"x" * files.DOC_MAX_BYTES).decode()
+    # Act
+    await ext.send(json.dumps({"type": "chat-file", "id": "a", "name": "big.txt", "data": data}))
+    await ext.send(json.dumps({"type": "chat", "text": "[kkj] x", "images": ["a"]}))
+    said = json.loads(await asyncio.wait_for(ext.recv(), timeout=5))
+    # Assert
+    assert (said["saved"], said["refused"]) == (1, 0)
 
 
 async def test_relay_says_when_nothing_was_stored(paired):
