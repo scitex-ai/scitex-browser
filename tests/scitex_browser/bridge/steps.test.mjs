@@ -235,7 +235,7 @@ test("chat: the worker keys each line, records the relay's answer, and an answer
   assert.match(link, /const line = \{ type: "chat", text, ref \};/);
   assert.match(link, /await chatAppend\(\{ kind: "out", text, ref,/);
   assert.match(link, /await chatDelivered\(String\(msg\.ref \|\| ""\), String\(msg\.to \|\| ""\)\.slice\(0, 40\), msg\.stored !== false\);/);
-  assert.match(link, /if \(text\) await chatAppend\(\{ kind: "in", agent, text \}\);\s*if \(text\) await chatReadBy\(agent\);/);
+  assert.match(link, /if \(text\) await chatAppend\(\{ kind: "in", agent, text \}\);\s*if \(text\) tell\(agent, text\)\.catch\(\(\) => \{\}\);\s*(?:\/\/[^\n]*\s*)?if \(text\) await chatReadBy\(agent\);/);
   // read only by the agent it was delivered to, and only his own lines
   assert.match(chat, /m\.kind === "out" && m\.deliveredAt && !m\.readAt && m\.to && m\.to === String\(agent \|\| ""\)\.toLowerCase\(\)/);
   // shown as text under the line; the list is rebuilt when a line's state changes

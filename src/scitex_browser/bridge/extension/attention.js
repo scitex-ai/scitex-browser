@@ -8,6 +8,18 @@
 // sentence every time. What would be sent - field names and values - is shown
 // in the side panel only and never goes to the OS notification centre.
 //
+// Two more notices (his request, 2026-12-24: he should not have to look into his
+// mail to learn that an agent answered or waits):
+//   - tell():  an agent wrote to him in the chat. Same text as in the chat, cut
+//     short; one notice per agent, a newer one replaces it. Not raised while he
+//     is looking at an agent tab with the panel open: he sees the line there.
+//   - wake(), stuck(): a page does not answer. Some pages block while their tab is
+//     behind another one, and go on as soon as it is shown. By his order
+//     (2026-12-24: "the browser is entrusted to you, do it") the worker then shows
+//     that tab itself: only a tab of his agent group, only after the page was
+//     silent, and first without taking the window's focus. If even that does not
+//     help, stuck() tells him.
+//
 // Safety, same as for every operator control:
 //   - The notification has NO buttons. It cannot answer the question. The
 //     answer is still accepted only from the side panel page (isPanelSender),
@@ -15,9 +27,9 @@
 //   - Clicking the notification, or the toolbar icon, is his own gesture.
 //     Only then is the side panel opened, and only then - when he is on a tab
 //     outside the agent group - is the group tab he used last shown to him.
-//     Without his click the panel is never opened, no tab is activated and
-//     nothing takes focus from what he is doing. No agent command, no relay
-//     message and no page reaches bring().
+//     Without his click the panel is never opened. No agent command, no relay
+//     message and no page reaches bring(). The one thing that shows a tab without
+//     his click is wake(), for a silent page of his agent group.
 //   - The title is the first line of the question the worker built itself,
 //     shown as plain text by the system; the body is a constant.
 // This file is the only one that uses chrome.notifications,
@@ -43,6 +55,51 @@ export function raise(id, text) {
     type: "basic", iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
     title: n.title, message: n.message, priority: 2, requireInteraction: true,
   }, () => void chrome.runtime.lastError);
+}
+
+const SAY = "say-";
+const STUCK = "stuck-";
+let shownScope = () => ({ pinned: null, ids: [], target: null }); // set by listen()
+
+function show(id, title, message) {
+  chrome.notifications.create(id, {
+    type: "basic", iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
+    title: cut(title, 120), message: cut(message, 180), priority: 2, requireInteraction: true,
+  }, () => void chrome.runtime.lastError);
+}
+
+// Is he looking at an agent tab, with the panel open, right now? Unknown = no.
+async function watching() {
+  try {
+    const w = await chrome.windows.getLastFocused();
+    if (!w || !w.focused) return false;
+    const [tab] = await chrome.tabs.query({ active: true, windowId: w.id });
+    if (!tab || !shownScope().ids.includes(tab.id)) return false;
+    return (await chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"] })).some((c) => c.windowId === w.id);
+  } catch {
+    return false;
+  }
+}
+
+export async function tell(agent, text) {
+  if (!chrome.notifications || !text || (await watching())) return false;
+  show(SAY + agent, agent + " からのメッセージ", String(text).replace(/\s+/g, " ").trim());
+  return true;
+}
+
+// Show a silent page's tab. focus: also bring its window forward (second step).
+// The group is read from the browser again; a tab outside it is left alone.
+export async function wake(tabId, focus) {
+  const f = { target: await chrome.tabs.get(tabId).catch(() => null) };
+  if (!f.target || shownScope().pinned == null || f.target.groupId !== shownScope().pinned) return false;
+  if (!f.target.active) await chrome.tabs.update(f.target.id, { active: true }).catch(() => {});
+  if (focus) await chrome.windows.update(f.target.windowId, { focused: true }).catch(() => {});
+  return true;
+}
+
+export function stuck(tab) {
+  if (!chrome.notifications || !tab || !Number.isInteger(tab.id)) return;
+  show(STUCK + tab.id + "-" + tab.windowId, "ページが止まっています", "この通知を押すと、そのページが開きます。開くと、エージェントが続きをします");
 }
 
 export function lower(id) {
@@ -85,9 +142,18 @@ export async function bring(scope, resync, clicked) {
 }
 
 export function listen(scope, resync) {
+  shownScope = scope;
   chrome.action.onClicked.addListener((tab) => { bring(scope, resync, tab); });
   if (!chrome.notifications) return;
   chrome.notifications.onClicked.addListener((nid) => {
-    if (String(nid).startsWith(PREFIX)) bring(scope, resync, undefined);
+    const id = String(nid);
+    const page = /^stuck-(\d+)-(\d+)$/.exec(id);
+    if (page) {
+      // That page, if it is still in his agent group; else the tab he used last.
+      const target = { id: Number(page[1]), windowId: Number(page[2]) };
+      const s = scope();
+      bring(() => (s.ids.includes(target.id) ? { ...s, target } : s), resync, undefined);
+    } else if (id.startsWith(PREFIX) || id.startsWith(SAY)) bring(scope, resync, undefined);
+    if (page || id.startsWith(SAY)) chrome.notifications.clear(id, () => void chrome.runtime.lastError);
   });
 }

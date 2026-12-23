@@ -3,6 +3,7 @@
 // sends (agent commands, chat replies, the reload go), the operator's chat
 // lines going out, and the reconnect alarm. Agent commands are handed to
 // run() in background.js; nothing here decides what an agent may do.
+import { tell } from "./attention.js";
 import { LINK, cleanChatText, reloadGo } from "./guard.js";
 import { auditKeep, auditTake } from "./unlockstore.js";
 import { cleanFiles } from "./files.js";
@@ -151,6 +152,7 @@ async function connect(pairing, secret) {
       const text = cleanChatText(msg.text);
       const agent = String(msg.agent || "agent").slice(0, 60);
       if (text) await chatAppend({ kind: "in", agent, text });
+      if (text) tell(agent, text).catch(() => {});
       // His lines to that agent have been read: it answered.
       if (text) await chatReadBy(agent);
       return;
