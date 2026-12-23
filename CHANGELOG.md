@@ -9,6 +9,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge (extension 0.4.17), the operator's request of 2026-12-24.
+  - An agent's message in the panel is also a desktop notification (one per
+    agent, the newer replaces the older; none while he looks at an agent tab
+    with the panel open). A click opens the agent tab and the panel.
+  - A page that blocks while its tab is behind another one: after 3 seconds of
+    silence the worker shows that tab, after 6 its window; only a tab of the
+    agent group, and the waiting call is never sent twice. If the page stays
+    silent for 12 seconds the agent gets the reason and he a notification.
+  - Postal and country code fields are ordinary fields, not secret codes.
 - Bridge (extension 0.4.16), three requests of the operator, 2026-12-22.
   - Relay: a systemd user service on the browser host (`laptop/relay.sh`), so it
     comes back after a reboot or a crash. A stop by the owner stays in force, and

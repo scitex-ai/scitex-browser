@@ -251,7 +251,7 @@ def test_reload_check_gives_whats_new_only_for_the_pinned_folder(tmp_path):
     good = pin.reload_check(lambda: folder, PIN)["whats_new"]
     f = folder / "whatsnew.js"
     # Act
-    f.write_text(f.read_text().replace("PDF", "XXX"))
+    f.write_text(f.read_text().replace("Chrome", "XXX"))
     changed = pin.reload_check(lambda: folder, PIN)["whats_new"]
     # Assert
     assert (good, changed) == (NEWS, "")

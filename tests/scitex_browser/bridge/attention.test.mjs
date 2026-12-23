@@ -163,15 +163,27 @@ test("SAFETY: the notification cannot answer; the answer still comes from the pa
   // the panel is opened, a tab shown and a window focused inside bring() only, and bring() runs
   // from his click on the toolbar icon or on the notification, nowhere else
   const body = att.slice(att.indexOf("export async function bring("), att.indexOf("export function listen("));
-  const rest = att.replace(body, "");
+  // watching() only reads: is he looking at an agent tab? It moves nothing.
+  const reads = att.slice(att.indexOf("async function watching("), att.indexOf("export async function tell("));
+  assert.equal(/update|create|remove|move|group\(|open\(/.test(reads), false);
+  // wake() shows the tab of a silent page: only one of his agent group, only from inject() (target.js)
+  const wakes = att.slice(att.indexOf("export async function wake("), att.indexOf("export function stuck("));
+  assert.match(wakes, /shownScope\(\)\.pinned == null \|\| f\.target\.groupId !== shownScope\(\)\.pinned\) return false;/);
+  assert.equal([...(await code("target.js")).matchAll(/\bwake\(tabId, (true|false)\)/g)].length, 2);
+  for (const name of ["background.js", "chat.js", "page.js", "guard.js", "panel.js", "panelscope.js"]) assert.equal(/\bwake\(/.test(await code(name)), false, name);
+  const rest = att.replace(body, "").replace(reads, "").replace(wakes, "");
   for (const api of ["chrome.sidePanel.open", "chrome.tabs", "chrome.windows"]) assert.equal(rest.includes(api), false, api);
   assert.equal([...att.matchAll(/chrome\.sidePanel\.open\(/g)].length, 1);
-  assert.deepEqual([...att.matchAll(/chrome\.tabs\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1], m[2]]), [["update", "f.target.id, { active: true }"]]);
-  assert.deepEqual([...att.matchAll(/chrome\.windows\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1], m[2]]), [["update", "f.target.windowId, { focused: true }"]]);
-  assert.equal([...att.matchAll(/chrome\.(tabs|windows)\b/g)].length, 2); // no create, remove, move, group, query
-  assert.deepEqual([...att.matchAll(/\bbring\(/g)].map((m) => att.slice(m.index - 40, m.index).includes("export async function") ? "def" : "call"), ["def", "call", "call"]);
+  assert.deepEqual([...att.matchAll(/chrome\.tabs\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1], m[2]]), [["query", "{ active: true, windowId: w.id }"], ["get", "tabId"], ["update", "f.target.id, { active: true }"], ["update", "f.target.id, { active: true }"]]);
+  assert.deepEqual([...att.matchAll(/chrome\.windows\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1], m[2]]), [["getLastFocused", ""], ["update", "f.target.windowId, { focused: true }"], ["update", "f.target.windowId, { focused: true }"]]);
+  assert.equal([...att.matchAll(/chrome\.(tabs|windows)\b/g)].length, 7); // the reads, wake() and bring(); no create, remove, move, group
+  assert.deepEqual([...att.matchAll(/\bbring\(/g)].map((m) => att.slice(m.index - 40, m.index).includes("export async function") ? "def" : "call"), ["def", "call", "call", "call"]);
   assert.match(att, /chrome\.action\.onClicked\.addListener\(\(tab\) => \{ bring\(scope, resync, tab\); \}\);/);
-  assert.match(att, /chrome\.notifications\.onClicked\.addListener\(\(nid\) => \{\s*if \(String\(nid\)\.startsWith\(PREFIX\)\) bring\(scope, resync, undefined\);\s*\}\);/);
+  // the other two calls stand inside the listener for his click on a notification
+  const click = att.slice(att.indexOf("chrome.notifications.onClicked.addListener((nid) => {"));
+  assert.equal([...click.matchAll(/\bbring\(/g)].length, 2);
+  assert.match(click, /bring\(\(\) => \(s\.ids\.includes\(target\.id\) \? \{ \.\.\.s, target \} : s\), resync, undefined\);/); // only a tab of his group
+  assert.match(click, /else if \(id\.startsWith\(PREFIX\) \|\| id\.startsWith\(SAY\)\) bring\(scope, resync, undefined\);/);
   // no other file touches these APIs, activates a tab, or can call bring()
   for (const name of ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "unlock.js", "unlockstore.js",
     "panelscope.js", "composer.js", "voice.js", "mic.js"]) {
