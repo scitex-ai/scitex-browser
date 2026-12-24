@@ -1,3 +1,13 @@
+import json
+import subprocess
+from pathlib import Path
+
+import playwright
+import pytest
+
+from scitex_browser.debugging._failure_capture import CONSOLE_INTERCEPTOR_JS
+
+
 def test_module_importable_mod_is_not_none():
     """Smoke test: parent module imports without error."""
     # Arrange
@@ -8,7 +18,77 @@ def test_module_importable_mod_is_not_none():
     assert mod is not None
 
 
-# Add your tests here
+# ------------------------------------------------- the injected interceptor
+# Run as it is, in the node program that Playwright ships.
+_RUN = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const handlers = {};
+let forwarded = 0;
+const context = {
+    window: {location: {href: 'about:blank'}, addEventListener: (n, f) => { handlers[n] = f; }},
+    console: {},
+};
+for (const n of ['log', 'info', 'warn', 'error', 'debug']) context.console[n] = () => { forwarded++; };
+require('vm').runInNewContext('(' + input.script + ')()', context);
+for (let i = 0; i < input.count; i++) {
+    if (input.kind === 'console') context.console.log('entry-' + i);
+    else if (input.kind === 'script') handlers.error({message: 'entry-' + i, filename: 'a.js', lineno: 1, colno: 2});
+    else if (input.kind === 'resource') handlers.error({target: {tagName: 'IMG', src: 'entry-' + i}});
+    else handlers.unhandledrejection({reason: 'entry-' + i});
+}
+const h = context.window._scitex_console_history, l = context.window._scitex_console_logs;
+const last = (t) => Number(t.match(/entry-(\d+)$/)[1]);
+process.stdout.write(JSON.stringify({
+    history: [h.length, last(h[0].message), last(h.at(-1).message)],
+    logs: [l.length, last(l[0]), last(l.at(-1))],
+    forwarded,
+}));
+"""
+
+
+def _intercept(kind, count):
+    node = Path(playwright.__file__).parent / "driver" / "node"
+    done = subprocess.run(
+        [str(node), "-e", _RUN],
+        input=json.dumps(
+            {"script": CONSOLE_INTERCEPTOR_JS, "kind": kind, "count": count}
+        ),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize("kind", ["console", "script", "resource", "rejection"])
+def test_interceptor_keeps_only_the_newest_entries(kind):
+    # Arrange
+    count = 2501
+    # Act
+    out = _intercept(kind, count)
+    # Assert
+    assert (out["history"], out["logs"]) == ([2000, 501, 2500], [500, 2001, 2500])
+
+
+@pytest.mark.parametrize("kind", ["console", "script", "resource", "rejection"])
+def test_interceptor_keeps_everything_below_the_limit(kind):
+    # Arrange
+    count = 3
+    # Act
+    out = _intercept(kind, count)
+    # Assert
+    assert (out["history"], out["logs"]) == ([3, 0, 2], [3, 0, 2])
+
+
+def test_interceptor_still_forwards_to_the_console():
+    # Arrange
+    count = 3
+    # Act
+    out = _intercept("console", count)
+    # Assert
+    assert out["forwarded"] == 3
+
 
 if __name__ == "__main__":
     import os

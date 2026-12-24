@@ -7,6 +7,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `fill_with_fallbacks_async`: the JavaScript method never worked. It gave
+  Playwright's `evaluate` two arguments, the error was swallowed, and the fill
+  was reported as failed.
+- `click_center_async` and `click_download_for_chrome_pdf_viewer_async` work on a
+  page without a fixed viewport (`no_viewport=True`, or a browser attached over
+  DevTools); both failed there.
+- The console interceptor keeps at most 2000 entries also for script errors,
+  resource errors and unhandled rejections, which grew without limit.
+- README and skills: the examples for click, fill, popups, PDF and failure capture
+  used arguments and methods that do not exist.
+
 ### Changed
 
 - Bridge (extension 0.4.18), the operator's order of 2026-12-24: when the group

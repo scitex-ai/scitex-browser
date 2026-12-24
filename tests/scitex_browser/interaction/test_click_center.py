@@ -1,3 +1,10 @@
+import asyncio
+
+import pytest
+
+from scitex_browser import click_center_async
+
+
 def test_module_importable_mod_is_not_none():
     """Smoke test: parent module imports without error."""
     # Arrange
@@ -8,7 +15,57 @@ def test_module_importable_mod_is_not_none():
     assert mod is not None
 
 
-# Add your tests here
+class _Mouse:
+    def __init__(self):
+        self.clicks = []
+
+    async def click(self, x, y):
+        self.clicks.append((x, y))
+
+
+class _Page:
+    """The parts of an async Playwright page that a centre click uses."""
+
+    def __init__(self, viewport, window):
+        self.viewport_size = viewport
+        self.window = window
+        self.mouse = _Mouse()
+
+    async def evaluate(self, expression, arg=None):
+        if self.window is None:
+            raise RuntimeError("page is gone")
+        return dict(self.window)
+
+    async def wait_for_timeout(self, delay):
+        return None
+
+
+@pytest.mark.parametrize(
+    "viewport,window,centre",
+    [
+        ({"width": 801, "height": 601}, {"width": 10, "height": 10}, (400, 300)),
+        (None, {"width": 801, "height": 601}, (400, 300)),
+    ],
+    ids=["fixed-viewport", "no-viewport"],
+)
+def test_click_lands_on_the_centre(viewport, window, centre):
+    # Arrange
+    page = _Page(viewport, window)
+    # Act
+    asyncio.run(click_center_async(page))
+    # Assert
+    assert page.mouse.clicks == [centre]
+
+
+def test_no_click_when_the_window_cannot_be_measured():
+    # Arrange
+    page = _Page(None, None)
+    # Act
+    call = lambda: asyncio.run(click_center_async(page))  # noqa: E731
+    # Assert
+    with pytest.raises(RuntimeError):
+        call()
+
 
 if __name__ == "__main__":
     import os
