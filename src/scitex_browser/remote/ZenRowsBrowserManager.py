@@ -22,10 +22,7 @@ from typing import Any, Dict, Optional
 import scitex_logging as logging
 from playwright.async_api import Browser, BrowserContext, async_playwright
 
-try:
-    from scitex_browser.automation.CookieHandler import CookieAutoAcceptor
-except ImportError:
-    CookieAutoAcceptor = None
+from scitex_browser.automation.CookieHandler import CookieAutoAcceptor
 
 from .ZenRowsAPIClient import ZenRowsAPIBrowser
 

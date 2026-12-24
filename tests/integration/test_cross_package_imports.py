@@ -23,6 +23,7 @@ import pytest
 CROSS_PACKAGE_IMPORTS = [
     'scitex',
     'scitex_capture',
+    'scitex_capture.capture',
     'scitex_config',
     'scitex_config._ecosystem',
     'scitex_logging',

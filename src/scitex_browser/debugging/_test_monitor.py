@@ -27,6 +27,7 @@ Usage in conftest.py:
         monitor.create_gif()  # Optional: create GIF from screenshots
 """
 
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
@@ -40,6 +41,24 @@ if TYPE_CHECKING:
 
 
 _output = _output_logging.getPlainConsole(__name__)
+logger = _output_logging.getLogger(__name__)
+
+
+def _require_capture():
+    """Return (CaptureManager, create_gif_from_files) or say what to install.
+
+    ``scitex_capture.capture`` as an attribute is a function that hides the
+    module of that name, so the class is taken with ``from ... import``.
+    """
+    try:
+        from scitex_capture import create_gif_from_files
+        from scitex_capture.capture import CaptureManager
+    except ImportError as e:
+        raise ImportError(
+            "TestMonitor needs scitex-capture to take screenshots: "
+            f"pip install 'scitex-browser[capture]' ({e})"
+        ) from e
+    return CaptureManager, create_gif_from_files
 
 
 class TestMonitor:
@@ -86,13 +105,11 @@ class TestMonitor:
 
         Returns:
             Session ID for this capture session
+
+        Raises:
+            ImportError: scitex-capture (extra ``capture``) is not installed
         """
-        try:
-            from scitex_capture import CaptureManager
-        except ImportError:
-            if self.verbose:
-                _output.emit("[TestMonitor] scitex.capture not available")
-            return None
+        CaptureManager, _ = _require_capture()
 
         # Generate session ID
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -133,6 +150,12 @@ class TestMonitor:
 
         status = self.get_status()
 
+        if self._worker and not self._worker.screenshot_count:
+            logger.warning(
+                "[TestMonitor] No screenshot was taken. Is there a display "
+                "(DISPLAY, or the Windows host under WSL)? verbose=True shows the error."
+            )
+
         if self.verbose and self._worker:
             _output.emit(f"[TestMonitor] Stopped: {self._worker.screenshot_count} screenshots")
 
@@ -156,14 +179,23 @@ class TestMonitor:
             message: Optional message to include in filename
 
         Returns:
-            Path to saved screenshot
-        """
-        try:
-            from scitex_capture import snap
+            Path to saved screenshot (beside the periodic ones while a session
+            runs), or None with a warning when the screen cannot be captured
 
-            return snap(message=message, output_dir=str(self.output_dir))
-        except ImportError:
-            return None
+        Raises:
+            ImportError: scitex-capture (extra ``capture``) is not installed
+        """
+        CaptureManager, _ = _require_capture()
+        directory = self.output_dir / (self.session_id or "")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        label = re.sub(r"[^\w.-]+", "_", message or "").strip("_")
+        name = "_".join(filter(None, (stamp, "snapshot", label)))
+        path = CaptureManager().take_single_screenshot(
+            output_path=str(directory / f"{name}.jpg"), quality=self.quality
+        )
+        if path is None:
+            logger.warning("[TestMonitor] The snapshot failed. Is there a display?")
+        return path
 
     def create_gif(
         self, duration: float = 0.5, output_path: str = None
@@ -176,27 +208,26 @@ class TestMonitor:
             output_path: Output path for GIF (auto-generated if None)
 
         Returns:
-            Path to created GIF
+            Path to created GIF, or None without a session or screenshots
+
+        Raises:
+            ImportError: scitex-capture (extra ``capture``) is not installed
         """
         if not self.session_id:
             return None
 
-        try:
-            from scitex_capture import create_gif_from_session
-
-            session_dir = self.output_dir / self.session_id
-            if output_path is None:
-                output_path = str(session_dir / f"{self.session_id}.gif")
-
-            return create_gif_from_session(
-                session_id=self.session_id,
-                output_path=output_path,
-                duration=duration,
-            )
-        except ImportError:
-            if self.verbose:
-                _output.emit("[TestMonitor] GIF creation requires scitex.capture")
+        _, create_gif_from_files = _require_capture()
+        screenshots = self.get_screenshots()
+        if not screenshots:
+            logger.warning("[TestMonitor] No GIF: the session has no screenshots.")
             return None
+        if output_path is None:
+            session_dir = self.output_dir / self.session_id
+            output_path = str(session_dir / f"{self.session_id}.gif")
+
+        return create_gif_from_files(
+            [str(path) for path in screenshots], str(output_path), duration=duration
+        )
 
     def get_screenshots(self) -> list:
         """Get list of captured screenshot paths."""

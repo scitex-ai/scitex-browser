@@ -86,9 +86,10 @@ scitex-browser/
 ### Optional extras
 
 ```bash
+pip install scitex-browser[capture]  # TestMonitor: periodic screenshots
 pip install scitex-browser[dev]   # pytest + scitex-dev for local development
 pip install scitex-browser[docs]  # Sphinx + RTD theme for doc building
-pip install scitex-browser[all]   # dev + docs
+pip install scitex-browser[all]   # capture + dev + docs
 ```
 
 ## Quick start

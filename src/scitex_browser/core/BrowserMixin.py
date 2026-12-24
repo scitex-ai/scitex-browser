@@ -6,29 +6,15 @@ from __future__ import annotations
 
 import os
 
+import aiohttp
 import scitex_logging as _output_logging
+from playwright.async_api import Browser, async_playwright
+
+from scitex_browser.automation import CookieAutoAcceptor
 
 __FILE__ = __file__
 __DIR__ = os.path.dirname(__FILE__)
 # ----------------------------------------
-
-# Optional dependencies - browser module requires these
-try:
-    import aiohttp
-except ImportError:
-    aiohttp = None
-
-try:
-    from playwright.async_api import Browser, async_playwright
-except ImportError:
-    Browser = None
-    async_playwright = None
-
-try:
-    from scitex_browser.automation import CookieAutoAcceptor
-except ImportError:
-    CookieAutoAcceptor = None
-
 
 _output = _output_logging.getPlainConsole(__name__)
 
