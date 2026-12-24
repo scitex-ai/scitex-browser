@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 from ..flows._dedicated_profile import (
     DedicatedProfileError,
+    StartedChrome,
     _local_path,
     _probe,
     _start_process,
@@ -201,9 +202,9 @@ async def run_job(
             "run `job stop` first"
         )
 
-    def start(argv: list) -> None:
+    def start(argv: list) -> StartedChrome | None:
         check_argv(argv)
-        _start_process(argv)
+        return _start_process(argv)
 
     loop = asyncio.get_running_loop()
     job_id = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(3)
