@@ -11,9 +11,12 @@ address was never loaded.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import shutil
+import subprocess
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +59,36 @@ def find_chrome() -> str:
 
 CHROME = find_chrome()
 needs_browser = pytest.mark.skipif(not CHROME, reason="no Chromium on this machine")
+
+
+@functools.cache
+def read_browser_from_disk() -> None:
+    """Start and end Chromium once, before any test that measures a start.
+
+    A fresh CI machine has never read its Chromium. The first start loads about
+    230 MB from a slow disk: 7 to 17 s when measured alone (2026-12-24, six
+    hosted runners), over 30 s next to other work; every later start takes under
+    1 s. The product's 30 s limit is about a browser, not about that disk, so
+    the read happens here and the limit stays as it is.
+    """
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        subprocess.run(
+            [
+                CHROME,
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--no-first-run",
+                f"--user-data-dir={profile}",
+                "--dump-dom",
+                "about:blank",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=240,
+            check=True,
+        )
 
 
 def _pages(port: int) -> dict:
@@ -170,6 +203,7 @@ class RunningJob:
             self.outcome["error"] = repr(exc)
 
     def start(self):
+        read_browser_from_disk()
         self.thread.start()
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline and self.thread.is_alive():
