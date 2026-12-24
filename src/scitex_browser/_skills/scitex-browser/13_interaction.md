@@ -1,43 +1,46 @@
 ---
 description: |
   [TOPIC] Interaction
-  [DETAILS] Interaction Helpers — see file body for details.
+  [DETAILS] Click, fill and popup helpers for an async Playwright page. One CSS selector per call; the fallbacks are methods, not selectors.
 tags: [scitex-browser-interaction]
 ---
 
 # Interaction Helpers
 
-Resilient click/fill wrappers and popup dismissal, for flaky pages.
+Resilient click/fill wrappers and popup dismissal, for flaky pages. All take
+an async Playwright page.
 
 ## Clicks with fallbacks
 
 ```python
 from scitex_browser import click_with_fallbacks_async, click_center_async
 
-await click_with_fallbacks_async(
-    page,
-    selectors=["button.submit", "text=Submit", "role=button[name=Submit]"],
-)
+clicked = await click_with_fallbacks_async(page, "button.submit")
 
-# Click viewport-center of an element even if pointer-events are weird:
-await click_center_async(page, "div.overlay")
+# Click the centre of the visible page:
+await click_center_async(page)
 ```
 
-`click_with_fallbacks_async` tries each selector in order; on each it
-waits for visibility with a short timeout, then attempts a normal click,
-then a JS click, then a force click. First success wins.
+`click_with_fallbacks_async` takes **one** selector and tries several ways of
+clicking it: a normal click, a forced click, then a JavaScript click. It
+returns `True` after the first that works and `False` when none does.
+`method="playwright"`, `"force"` or `"js"` picks one.
 
 ## Fills with fallbacks
 
 ```python
 from scitex_browser import fill_with_fallbacks_async
 
-await fill_with_fallbacks_async(
-    page,
-    selectors=["input[name=email]", "#email"],
-    value="user@example.com",
+filled = await fill_with_fallbacks_async(
+    page, "input[name=email]", "user@example.com"
 )
 ```
+
+The ways are Playwright's `fill`, typing, then JavaScript (sets the value and
+sends `input` and `change`). The return value is as for clicks.
+
+Both helpers save a screenshot and the HTML before and after by default. Pass
+`capture_debug=False` in tight loops, and for values that must not be saved.
 
 ## Popup handling
 
@@ -45,15 +48,14 @@ await fill_with_fallbacks_async(
 from scitex_browser import PopupHandler, close_popups_async, ensure_no_popups_async
 
 # One-shot helpers
-await close_popups_async(page)
-await ensure_no_popups_async(page)  # poll and close in a loop
+handled, records = await close_popups_async(page)
+clear = await ensure_no_popups_async(page)
 
-# Long-lived handler attached to the page
+# The same steps, one by one
 handler = PopupHandler(page)
-await handler.start()          # begin intercepting
-# ... run test ...
-await handler.stop()
+handled = await handler.handle_all_popups()
+handled = await handler.wait_and_handle_popups(timeout_ms=5000)
 ```
 
-`PopupHandler` registers a listener that auto-closes any new popup
-windows for the lifetime of the page context.
+These act when they are called, on cookie banners and overlays inside the
+page. Nothing stays attached to the page afterwards.

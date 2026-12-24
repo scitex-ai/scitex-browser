@@ -77,6 +77,8 @@ async def click_download_for_chrome_pdf_viewer_async(
         - Waits up to 120 seconds for download to start
         - Waits 10 seconds for download to complete after starting
     """
+    from .._viewport import viewport_size_async
+
     try:
         output_path = Path(output_path)
 
@@ -84,7 +86,7 @@ async def click_download_for_chrome_pdf_viewer_async(
         if not str(output_path).endswith(".pdf"):
             output_path = Path(str(output_path) + ".pdf")
 
-        viewport = page.viewport_size
+        viewport = await viewport_size_async(page)
         viewport_width = viewport["width"]
         viewport_height = viewport["height"]
 

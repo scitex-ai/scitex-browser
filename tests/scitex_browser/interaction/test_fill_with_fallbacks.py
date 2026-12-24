@@ -1,3 +1,13 @@
+import asyncio
+import json
+import subprocess
+from pathlib import Path
+
+import playwright
+
+from scitex_browser import fill_with_fallbacks_async
+
+
 def test_module_importable_mod_is_not_none():
     """Smoke test: parent module imports without error."""
     # Arrange
@@ -8,7 +18,77 @@ def test_module_importable_mod_is_not_none():
     assert mod is not None
 
 
-# Add your tests here
+# ------------------------------------------------------------- the JS method
+# The page below has Playwright's own signature, evaluate(expression, arg), and
+# runs the expression in the node program that Playwright ships.
+_RUN = r"""
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const events = [];
+const field = {value: '', dispatchEvent: (e) => events.push([e.type, e.bubbles])};
+const context = {
+    document: {querySelector: (s) => (s === '#q' ? field : null)},
+    Event: class { constructor(type, init) { this.type = type; this.bubbles = init.bubbles; } },
+};
+const fn = require('vm').runInNewContext('(' + input.script + ')', context);
+const result = fn(input.arg);
+process.stdout.write(JSON.stringify({result, value: field.value, events}));
+"""
+
+
+class _NodePage:
+    def __init__(self):
+        self.value = None
+        self.events = None
+
+    async def evaluate(self, expression, arg=None):
+        node = Path(playwright.__file__).parent / "driver" / "node"
+        done = subprocess.run(
+            [str(node), "-e", _RUN],
+            input=json.dumps({"script": expression, "arg": arg}),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        out = json.loads(done.stdout)
+        self.value, self.events = out["value"], out["events"]
+        return out["result"]
+
+
+def _fill(page, selector):
+    return asyncio.run(
+        fill_with_fallbacks_async(
+            page, selector, "a'b\"c", method="js", capture_debug=False
+        )
+    )
+
+
+def test_js_fill_sets_the_value():
+    # Arrange
+    page = _NodePage()
+    # Act
+    filled = _fill(page, "#q")
+    # Assert
+    assert (filled, page.value) == (True, "a'b\"c")
+
+
+def test_js_fill_sends_bubbling_input_and_change_events():
+    # Arrange
+    page = _NodePage()
+    # Act
+    _fill(page, "#q")
+    # Assert
+    assert page.events == [["input", True], ["change", True]]
+
+
+def test_js_fill_of_a_missing_element_is_a_failure():
+    # Arrange
+    page = _NodePage()
+    # Act
+    filled = _fill(page, "#absent")
+    # Assert
+    assert filled is False
+
 
 if __name__ == "__main__":
     import os

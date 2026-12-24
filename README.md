@@ -29,7 +29,7 @@
 
 | # | Problem | Solution |
 |---|---------|----------|
-| 1 | **Playwright is great but verbose** -- every scraping script reinvents popup dismissal, retry logic, Chrome-PDF-viewer workaround | **Helpers**: `click_with_fallbacks_async([sel1, sel2])`, `save_as_pdf_async`, `close_popups_async`, `inject_visual_effects` — focused wrappers around Playwright |
+| 1 | **Playwright is great but verbose** -- every scraping script reinvents popup dismissal, retry logic, Chrome-PDF-viewer workaround | **Helpers**: `click_with_fallbacks_async(page, "#accept")`, `save_as_pdf_async`, `close_popups_async`, `inject_visual_effects` — focused wrappers around Playwright |
 | 2 | **Tests fail silently with no artifact** -- `pytest-playwright` doesn't auto-capture screen + DOM on failure | **`TestMonitor` + `create_failure_capture_fixture`** -- captures screenshot + page HTML + console log on every failure |
 
 ## Features
@@ -134,12 +134,14 @@ sequenceDiagram
     participant H as click_with_fallbacks_async
     participant P as Playwright Page
     participant C as capture_debug_artifacts_async
-    T->>H: click(["#accept", ".cookie-ok"])
-    H->>P: try selector 1
-    P-->>H: not found
-    H->>P: try selector 2 -> click
-    H->>C: snapshot before/after
-    C-->>T: screenshot.png + page.html + console.log
+    T->>H: click(page, "#accept")
+    H->>C: snapshot before
+    H->>P: normal click
+    P-->>H: failed
+    H->>P: forced click
+    P-->>H: done
+    H->>C: snapshot after
+    C-->>T: screenshot.png + page.html
 ```
 
 ## Part of SciTeX
