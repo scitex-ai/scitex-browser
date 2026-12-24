@@ -21,9 +21,10 @@ the first time. Use `playwright install` (no arg) to fetch all three engines.
 
 | Extra | Install | Adds |
 |-------|---------|------|
-| dev   | `pip install scitex-browser[dev]` | pytest, scitex-dev |
+| capture | `pip install scitex-browser[capture]` | scitex-capture, needed by `TestMonitor` |
+| dev   | `pip install scitex-browser[dev]` | capture, pytest, scitex-dev |
 | docs  | `pip install scitex-browser[docs]` | Sphinx, RTD theme |
-| all   | `pip install scitex-browser[all]` | dev + docs |
+| all   | `pip install scitex-browser[all]` | capture + dev + docs |
 
 ## Verify
 

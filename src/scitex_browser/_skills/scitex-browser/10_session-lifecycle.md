@@ -103,7 +103,10 @@ instance to keep its profile available for the next task.
 
 ## TestMonitor
 
-Takes periodic screenshots of a running browser test (default 2 s interval).
+Takes periodic screenshots of the screen while a test runs (default 2 s
+interval). Needs `pip install scitex-browser[capture]` (without it `start()`
+raises `ImportError`) and a display, or the Windows host under WSL. A headless
+browser is not on the screen. A session without any screenshot logs a warning.
 
 ```python
 from scitex_browser import TestMonitor

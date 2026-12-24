@@ -42,7 +42,7 @@ directly, e.g. `scitex_browser.debugging.TestMonitor`.
 
 ## automation
 
-* `CookieAutoAcceptor` (None if playwright missing)
+* `CookieAutoAcceptor`
 
 ## stealth
 
@@ -58,4 +58,4 @@ directly, e.g. `scitex_browser.debugging.TestMonitor`.
 
 ## core
 
-* `BrowserMixin`, `ChromeProfileManager` (both optional)
+* `BrowserMixin`, `ChromeProfileManager`

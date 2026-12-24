@@ -7,8 +7,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Extra `capture` (`scitex-capture`), also part of `dev` and `all`.
+
 ### Fixed
 
+- `TestMonitor` takes screenshots again: it imported a name `scitex_capture` does not
+  have and skipped the error, so every session stayed empty.
+- `TestMonitor.take_snapshot()` and `create_gif()` work with the files of the session.
+- `TestMonitor` without `scitex-capture` raises `ImportError` with the install command;
+  a session without any screenshot logs a warning.
+- `CookieAutoAcceptor`, `BrowserMixin` and `ChromeProfileManager` are no longer `None`
+  when an import fails; the import error is shown.
 - `fill_with_fallbacks_async`: the JavaScript method never worked. It gave
   Playwright's `evaluate` two arguments, the error was swallowed, and the fill
   was reported as failed.
