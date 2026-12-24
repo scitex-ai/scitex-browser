@@ -1,5 +1,10 @@
 """Offline tests for the dedicated-profile launcher (no Chrome is started)."""
 
+import os
+import signal
+import sys
+import time
+
 import pytest
 
 from scitex_browser.flows import _dedicated_profile as dp
@@ -156,3 +161,108 @@ def test_launch_times_out_when_no_listener_appears(tmp_path):
     # Assert
     with pytest.raises(dp.DedicatedProfileError):
         call()
+
+
+# ---------------------------------------------- the process that was started
+# A small program stands where Chrome would be: a real process, so what is
+# checked is the real process handling.
+native_only = pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+
+
+def _program(tmp_path, body):
+    path = tmp_path / "chrome"
+    path.write_text(f"#!{sys.executable}\nimport os, sys, time\n{body}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def _launch(tmp_path, body, timeout):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    return dp.launch_dedicated_chrome(
+        str(profile),
+        chrome_path=_program(tmp_path, body),
+        reuse=False,
+        timeout=timeout,
+        probe=_alive,
+    )
+
+
+def _failure(tmp_path, body, timeout):
+    try:
+        _launch(tmp_path, body, timeout)
+    except dp.DedicatedProfileError as exc:
+        return str(exc)
+    return ""
+
+
+def _running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@native_only
+def test_chrome_that_fails_reports_its_exit_code_and_its_own_words(tmp_path):
+    # Arrange
+    body = "sys.stderr.write('profile in use\\n'); sys.exit(21)"
+    # Act
+    message = _failure(tmp_path, body, 60)
+    # Assert
+    assert "exit code 21" in message and "profile in use" in message
+
+
+@native_only
+def test_chrome_that_fails_is_not_waited_for(tmp_path):
+    # Arrange
+    begin = time.monotonic()
+    # Act
+    _failure(tmp_path, "sys.exit(21)", 120)
+    # Assert
+    assert time.monotonic() - begin < 100
+
+
+@native_only
+def test_slow_start_is_reported_as_a_slow_start(tmp_path):
+    # Arrange
+    body = "time.sleep(300)"
+    # Act
+    message = _failure(tmp_path, body, 1)
+    # Assert
+    assert "still starting after 1 s" in message
+
+
+@native_only
+def test_slow_chrome_is_not_left_running(tmp_path):
+    # Arrange
+    pid_file = tmp_path / "pid"
+    body = (
+        f"with open({str(pid_file)!r}, 'w') as f: f.write(str(os.getpid()))\n"
+        "time.sleep(300)"
+    )
+    # Act
+    _failure(tmp_path, body, 10)
+    # Assert
+    assert _running(int(pid_file.read_text())) is False
+
+
+@native_only
+def test_chrome_that_is_ready_keeps_running(tmp_path):
+    # Arrange
+    pid_file = tmp_path / "pid"
+    body = (
+        f"with open({str(pid_file)!r}, 'w') as f: f.write(str(os.getpid()))\n"
+        "profile = [a for a in sys.argv if a.startswith('--user-data-dir=')][0]\n"
+        "port = os.path.join(profile.split('=', 1)[1], 'DevToolsActivePort')\n"
+        "with open(port, 'w') as f: f.write('5555\\n/devtools/browser/x\\n')\n"
+        "time.sleep(300)"
+    )
+    # Act
+    _launch(tmp_path, body, 60)
+    pid = int(pid_file.read_text())
+    alive = _running(pid)
+    os.kill(pid, signal.SIGKILL)
+    # Assert
+    assert alive is True

@@ -19,6 +19,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   resource errors and unhandled rejections, which grew without limit.
 - README and skills: the examples for click, fill, popups, PDF and failure capture
   used arguments and methods that do not exist.
+- Dedicated-profile launcher and agent browser (#66): a Chrome that is not ready
+  in time is stopped instead of left behind, where it would have opened its
+  DevTools endpoint later with no job guarding it. The error now says whether
+  Chrome ended (with its exit code, at once), was still starting, or handed over
+  to an open window, and quotes the end of what Chrome printed.
+- Tests of the agent browser read Chromium from the disk once before the first
+  timed start; on a fresh CI machine that first read alone is what timed out.
 
 ### Changed
 

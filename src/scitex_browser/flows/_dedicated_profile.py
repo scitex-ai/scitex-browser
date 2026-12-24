@@ -26,7 +26,9 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
+import tempfile
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -205,7 +207,45 @@ def _launch_argv(
     return [chrome_path, *args, "about:blank"]
 
 
-def _start_process(argv: list[str]) -> None:
+class StartedChrome:
+    """The Chrome process this module started, until its DevTools answers.
+
+    Chrome's own messages go to an unnamed temporary file, so that a failed
+    start can say why. ``stop`` ends only the process group started here.
+    """
+
+    def __init__(self, argv: Sequence[str]):
+        self._stderr = tempfile.TemporaryFile()
+        self._proc = subprocess.Popen(  # noqa: S603 - argv is built here, no shell
+            list(argv),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=self._stderr,
+            start_new_session=True,
+        )
+
+    def exit_code(self) -> Optional[int]:
+        return self._proc.poll()
+
+    def said(self, limit: int = 400) -> str:
+        """The end of what Chrome printed, on one line; "" if nothing."""
+        # pread: the file offset is shared with Chrome, which may still write.
+        size = os.fstat(self._stderr.fileno()).st_size
+        data = os.pread(self._stderr.fileno(), limit, max(0, size - limit))
+        return " | ".join(data.decode("utf-8", "replace").split("\n")).strip(" |")
+
+    def stop(self, timeout: float = 5.0) -> None:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            if self._proc.poll() is not None:
+                return
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self._proc.pid, sig)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self._proc.wait(timeout)
+
+
+def _start_process(argv: list[str]) -> Optional[StartedChrome]:
+    """Start Chrome. None when Windows started it: there is no handle to it."""
     exe, *args = argv
     if _is_windows_path(exe) and is_wsl():
         # Start-Process detaches chrome.exe from this WSL process.
@@ -220,14 +260,28 @@ def _start_process(argv: list[str]) -> None:
             capture_output=True,
             timeout=30,
         )
-    else:
-        subprocess.Popen(  # noqa: S603 - argv is built here, not from a shell
-            argv,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
+        return None
+    return StartedChrome(argv)
+
+
+def _why_no_listener(started: Optional[StartedChrome], timeout: float) -> str:
+    """What is known about a Chrome that did not open DevTools."""
+    code = started.exit_code() if started else None
+    if started is None or code == 0:  # code 0: handed over to a running window
+        why = (
+            "no fresh DevTools listener appeared; the profile may already be open "
+            "in an ordinary window (close it first) or loopback is unreachable"
         )
+    elif code is None:
+        why = (
+            f"Chrome was still starting after {timeout:g} s and was stopped; the "
+            "first start after a reboot reads all of Chrome from the disk and "
+            "can be this slow, so a second try is worthwhile"
+        )
+    else:
+        why = f"Chrome ended with exit code {code} before DevTools was ready"
+    said = started.said() if started else ""
+    return f"{why}. Chrome printed: {said}" if said else why
 
 
 def launch_dedicated_chrome(
@@ -241,7 +295,7 @@ def launch_dedicated_chrome(
     to_local: Optional[Callable[[str], str]] = None,
     reuse: bool = True,
     probe: Optional[Callable[[int], Optional[dict]]] = None,
-    start_process: Optional[Callable[[list], None]] = None,
+    start_process: Optional[Callable[[list], Optional[StartedChrome]]] = None,
     extra_args: Sequence[str] = (),
 ) -> DedicatedChrome:
     """Launch (or, with ``reuse``, attach to) the dedicated profile.
@@ -249,7 +303,8 @@ def launch_dedicated_chrome(
     ``port=0`` lets Chrome pick a free port, read back from DevToolsActivePort.
     Raises DedicatedProfileError if the profile is already open without
     DevTools (Chrome would hand the launch to that window and exit), or if no
-    fresh loopback listener appears within ``timeout`` seconds.
+    fresh loopback listener appears within ``timeout`` seconds. A Chrome that was
+    started here and did not get ready is stopped, never left behind.
     """
     _refuse_default_profile(user_data_dir)
     probe = probe or _probe
@@ -276,27 +331,32 @@ def launch_dedicated_chrome(
     except OSError:
         before = 0.0
 
-    start_process(
+    started = start_process(
         _launch_argv(
             chrome_path, user_data_dir, headless, port, window_size, extra_args
         )
     )
 
+    ready = False
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            got_port, _, mtime = read_devtools_active_port(local)
-        except (OSError, DedicatedProfileError):
-            got_port, mtime = 0, 0.0
-        if got_port and mtime > before:
-            version = probe(got_port)
-            if version is not None:
-                return DedicatedChrome(user_data_dir, got_port, True, version)
-        time.sleep(0.5)
-    raise DedicatedProfileError(
-        "no fresh DevTools listener appeared; the profile may already be open "
-        "in an ordinary window (close it first) or loopback is unreachable"
-    )
+    try:
+        while time.monotonic() < deadline:
+            try:
+                got_port, _, mtime = read_devtools_active_port(local)
+            except (OSError, DedicatedProfileError):
+                got_port, mtime = 0, 0.0
+            if got_port and mtime > before:
+                version = probe(got_port)
+                if version is not None:
+                    ready = True
+                    return DedicatedChrome(user_data_dir, got_port, True, version)
+            if started and started.exit_code():
+                break  # it failed: waiting longer cannot help
+            time.sleep(0.5)
+        raise DedicatedProfileError(_why_no_listener(started, timeout))
+    finally:
+        if started and not ready:
+            started.stop()
 
 
 @contextlib.asynccontextmanager
