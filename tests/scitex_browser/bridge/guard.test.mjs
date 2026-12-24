@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  GROUP_TITLE, READ_COMMANDS, WRITE_COMMANDS, BROAD_ORIGIN, FIELD_RULES, ACT_CHOICES,
+  GROUP_TITLE, groupDecision, READ_COMMANDS, WRITE_COMMANDS, BROAD_ORIGIN, FIELD_RULES, ACT_CHOICES,
   accessGranted, webUrl, resolvePinnedGroup, tabInAgentGroup, soleTab, actDeadline, actExpired,
   isLoginUrl, siteHost, signedOutLine, isMoneyUrl, confirmReason, sensitiveField, authorize,
   isPanelSender, cleanChatText, CHAT_MAX, auditRecord, panelTitle, LINK,
@@ -28,7 +28,7 @@ const WORKER = ["link.js", "owner.js", "queue.js", "background.js"];
 const read = (n) => readFile(new URL(ALL + "extension/" + n, import.meta.url), "utf8");
 const src = async (name) => (name === "background.js" ? (await Promise.all(WORKER.map(read))).join("\n") : read(name));
 const pkg = (name) => readFile(new URL(ALL + name, import.meta.url), "utf8");
-const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js", "steps.js", "noask.js", "noaskstore.js", "files.js", "carry.js", "whatsnew.js"];
+const JS = ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "config.js", "unlock.js", "unlockstore.js", "attention.js", "composer.js", "voice.js", "mic.js", "panelscope.js", "purchase.js", "purchasestore.js", "orderpage.js", "images.js", "attach.js", "approvals.js", "approvalstore.js", "steps.js", "noask.js", "noaskstore.js", "files.js", "carry.js", "whatsnew.js", "group.js"];
 const code = async (name) => (await src(name)).replace(/^\s*\/\/.*$/gm, "");
 const run = (cmd, extra = {}) => authorize({ ...inGroup, cmd, allowWrite: true, targetUrl: "https://www.example.com/domain", ...extra });
 
@@ -134,7 +134,27 @@ test("the handler re-checks on fresh browser data immediately before it acts", a
   assert.match(target, /resolvePinnedGroup\(await chrome\.tabGroups\.query\(\{\}\)\)/);
 });
 
-test("AGENTS CANNOT ADD TABS: no source creates, moves or groups a tab, a group or a window", async () => {
+test("ONE NEW TAB: group.js alone makes the missing group, with one tab of its own", async () => {
+  const g = await code("group.js");
+  assert.deepEqual([...g.matchAll(/chrome\.(\w+)\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1] + "." + m[2], m[3]]), [
+    ["tabGroups.query", "{}"], ["tabs.create", "{ url: ask.targetUrl, active: false }"],
+    ["tabs.group", "{ tabIds: [tab.id] }"], ["tabGroups.update", "id, { title: GROUP_TITLE }"],
+  ]);
+  assert.ok(g.indexOf("groupDecision(") < g.indexOf("chrome.tabs.create("));
+  assert.equal([...(await code("background.js")).matchAll(/openOwnGroup\(/g)].length, 1);
+});
+
+test("groupDecision: only open, only a plain page, only when no group has the title, never while paused", () => {
+  const ok = { cmd: "open", paused: false, expired: false, access: true, groups: [{ id: 3, title: "Work" }], targetUrl: "https://www.example.com/" };
+  assert.deepEqual(groupDecision(ok), { ok: true });
+  for (const bad of [
+    { cmd: "click" }, { cmd: "snapshot" }, { cmd: "list" }, { paused: true }, { paused: undefined }, { expired: true }, { access: false },
+    { groups: [agentGroup] }, { groups: [agentGroup, { id: 9, title: GROUP_TITLE }] }, { groups: undefined },
+    { targetUrl: "http://www.example.com/" }, { targetUrl: "chrome://settings" }, { targetUrl: "https://accounts.google.com/" }, { targetUrl: undefined },
+  ]) assert.equal(groupDecision({ ...ok, ...bad }).ok, false, JSON.stringify(bad));
+});
+
+test("AGENTS CANNOT TOUCH HIS TABS: no other source creates, moves or groups a tab, a group or a window", async () => {
   for (const name of JS) {
     const text = await code(name);
     for (const api of ["chrome.tabs.create", "chrome.tabs.group", "chrome.tabs.ungroup", "chrome.tabs.move",
@@ -145,11 +165,13 @@ test("AGENTS CANNOT ADD TABS: no source creates, moves or groups a tab, a group 
       // attention.js alone raises the button-less notification for a pending question, and alone answers
       // the owner's own click (toolbar icon, notification) by showing him the agent group tab with the
       // panel. What it may do with these four is pinned in attention.test.mjs.
+      if (name === "group.js" && ["chrome.tabs.create", "chrome.tabs.group"].includes(api)) continue; // pinned above
       if (name === "attention.js" && ["chrome.sidePanel.open", "chrome.notifications", "chrome.windows", "active: true"].includes(api)) continue;
       assert.equal(text.includes(api), false, name + ": " + api);
     }
     // tabGroups.update is used for the colour indicator only: never title, never collapsed
     for (const m of text.matchAll(/chrome\.tabGroups\.update\(([^)]*)\)/g)) {
+      if (name === "group.js") continue; // the title of the group it just made
       assert.match(m[1], /^\s*\w+(\.\w+)?,\s*\{\s*color\s*\}\s*$/, m[0]);
     }
     // tabs.update only navigates the already-authorized tab
@@ -269,7 +291,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.17");
+  assert.equal(m.version, "0.4.18");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {

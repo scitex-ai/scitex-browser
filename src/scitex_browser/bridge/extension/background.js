@@ -5,9 +5,9 @@
 // agent commands on the tabs the operator has placed in the agent tab group.
 // Every command passes authorize() in guard.js, against tab and group data
 // read fresh from the browser, when it arrives and again immediately before it
-// acts. This worker never creates, moves, groups or closes tabs and never
-// opens a window: the operator places tabs in the group by hand. A tab is
-// activated only by his own click on the toolbar icon or on a notification,
+// acts. This worker never moves or closes tabs, never touches a tab the operator did
+// not put in the group, and never opens a window. When the group is missing it makes
+// it again with one new tab (group.js). A tab is activated only by his own click on the toolbar icon or on a notification,
 // to show him the agent group (attention.js); never for an agent command.
 //
 // Operator-only controls (pairing, pause, timer, chat, yes/no answers, the
@@ -36,6 +36,7 @@ import { unlockedQuestion } from "./unlock.js";
 import { merchantOf, purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
 import { purchaseGate, ledgerAdd } from "./purchasestore.js";
 import { listen } from "./attention.js";
+import { openOwnGroup } from "./group.js";
 import {
   APPROVALS_COMMAND, PENDING, RUNNING, DENIED, cancelled, controlPrint,
   agentView, ownItem,
@@ -326,6 +327,18 @@ async function handle(msg, stopped, approved) {
   return { ok: false, error: "denied: unhandled command" };
 }
 
+// An `open` refused because the group is gone: the group is made again (group.js,
+// which decides). Outside handle(), so the order of its checks stays as it is.
+async function makeGroupFor(msg, stopped) {
+  if (msg.cmd !== "open") return null;
+  const args = msg.args || {};
+  const tab = await openOwnGroup({
+    cmd: msg.cmd, targetUrl: args.url, paused: await isPaused(), expired: (await timerState()).expired, access: await hasAccess(),
+  });
+  if (!tab) return null;
+  return landed(await waitComplete(tab.id, Math.min(Number(args.timeoutMs) || 30000, 120000), stopped), { madeGroup: true });
+}
+
 async function run(msg, approved) {
   const gen = killGen;
   const stopped = () => gen !== killGen;
@@ -334,6 +347,7 @@ async function run(msg, approved) {
   let result;
   try {
     result = await handle(msg, stopped, approved);
+    if (!result.ok && !approved) result = (await makeGroupFor(msg, stopped)) || result;
     if (stopped() && result.ok) result = { ok: false, error: "stopped by the operator (pause)" };
   } catch (e) {
     result = e instanceof Stopped
