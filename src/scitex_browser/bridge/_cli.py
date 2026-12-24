@@ -42,7 +42,8 @@ sign-in button (label exactly ログイン / Log in / Sign in, or a passkey butt
 he is asked every time, and the browser submits what it has saved. If the
 answer still has signInRequired, Chrome held the saved password back from the
 scripted click: ask him to click once on that page, or to sign in himself.
-The extension never creates, moves, groups or closes tabs. There is no
+The extension never moves, groups or closes his tabs. When the group is
+missing, `open URL` makes it again with one new tab. There is no
 screenshot command.
 
 `reload-extension` asks the extension to load itself again from its folder

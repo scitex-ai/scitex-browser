@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bridge (extension 0.4.18), the operator's order of 2026-12-24: when the group
+  `SciTeX Agents` is missing, an agent's `open` makes it again with one new
+  background tab. Only for a page `open` may load without a question, never
+  while paused, and never when a group with the title exists. His own tabs are
+  not read, moved or grouped.
 - Bridge (extension 0.4.17), the operator's request of 2026-12-24.
   - An agent's message in the panel is also a desktop notification (one per
     agent, the newer replaces the older; none while he looks at an agent tab

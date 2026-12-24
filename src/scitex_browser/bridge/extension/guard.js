@@ -2,7 +2,8 @@
 // calls, so every rule is unit-tested with plain data (guard.test.mjs).
 // Fail-closed: anything that cannot be positively confirmed is refused.
 //
-// MODEL: the tab group is the grant. A tab the operator has placed, by hand,
+// MODEL: the tab group is the grant. A tab the operator has placed, by hand
+// (or the one new tab the worker opens when the group is missing, group.js),
 // in the group titled GROUP_TITLE may be read, navigated, clicked and filled
 // by a named agent without a prompt per action. Leaving the group or pausing
 // ends that at once. This extension never puts a tab into a group.
@@ -255,6 +256,23 @@ export function unlockCovers(unlocks, tabId, url, now) {
 // unlocks, now: the owner's unlock records and the current time (unlockCovers)
 // On success: { ok: true }, plus `unlocked: host` when the command touches a
 // host the owner unlocked (the caller then asks before every change).
+// May the worker make the missing group for this command (group.js)? Only for
+// `open`, only where `open` itself would pass without a question, never while he
+// paused the agents or his timer ran out, and only when NO group has the title:
+// with two of them it is his to say which one counts.
+export function groupDecision({ cmd, paused, expired, access, groups, targetUrl }) {
+  if (cmd !== "open") return deny("only open makes the group");
+  if (paused !== false) return deny("paused by the operator");
+  if (expired !== false) return deny("the operator's timer has run out");
+  if (access !== true) return deny("not enabled yet: the operator presses the enable button in the panel once");
+  if (!Array.isArray(groups) || groups.some((g) => g && g.title === GROUP_TITLE)) return deny("the group exists");
+  const there = urlDenial(targetUrl);
+  if (there.category) return deny(denialReason(there));
+  if (!webUrl(targetUrl)) return deny("the address is not a plain https address");
+  if (isMoneyUrl(targetUrl)) return deny("money or irreversible page");
+  return { ok: true };
+}
+
 export function authorize({ cmd, allowWrite, paused, expired, access, tab, group, pinnedGroupId, targetUrl, unlocks, now }) {
   if (paused !== false) return deny("paused by the operator");
   if (expired !== false) return deny("the operator's timer has run out");
@@ -264,7 +282,7 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
     return deny(cmd + " needs the per-run write permission (--allow-write)");
   }
   if (!Number.isInteger(pinnedGroupId) || pinnedGroupId < 0) {
-    return deny('no single tab group named "' + GROUP_TITLE + '" exists; the operator creates it by hand');
+    return deny('no single tab group named "' + GROUP_TITLE + '" exists; `open` a page and it is made');
   }
   if (cmd === "list") return { ok: true };
   if (tab == null) return deny("no target tab: put one tab in the group, or pass --tab");
