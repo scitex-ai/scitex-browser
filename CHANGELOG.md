@@ -25,6 +25,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Bridge checks open and closed Shadow DOM for password inputs before treating
+  a username field as ordinary. If Chromium cannot inspect the page, Bridge
+  keeps that field protected. Login controls that a site does not expose as
+  recognizable fields can still go undetected.
 - Click and PDF download helpers work when Chrome has no fixed viewport.
   The JavaScript fill fallback works, and console capture stays bounded.
 - `TestMonitor` saves screenshots and GIFs by session with

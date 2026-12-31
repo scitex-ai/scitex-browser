@@ -23,7 +23,9 @@ export function pageAct(action, selector, value, rules) {
   function loginContext() {
     const passwords = [];
     let embedded = 0;
-    let complete = true;
+    const dom = globalThis.chrome?.dom;
+    const canInspectClosedRoots = typeof dom?.openOrClosedShadowRoot === "function";
+    let complete = canInspectClosedRoots;
     let childCount;
     try {
       // Only the native getter can confirm an empty child-frame list.
@@ -40,9 +42,13 @@ export function pageAct(action, selector, value, rules) {
         for (const el of roots.pop().querySelectorAll("*")) {
           if (el.matches("input[type=password]")) passwords.push(el);
           if (el.matches("iframe, frame, object, embed")) embedded++;
-          const shadow = el.shadowRoot;
-          if (shadow) roots.push(shadow);
-          else if (el.localName.includes("-")) complete = false;
+          // The extension API also sees closed roots on ordinary HTML elements.
+          const open = el.shadowRoot;
+          if (!open && el.localName.includes("-")) complete = false;
+          const shadow = open ?? (canInspectClosedRoots && el instanceof HTMLElement
+            ? dom.openOrClosedShadowRoot(el) : null);
+          if (shadow instanceof ShadowRoot) roots.push(shadow);
+          else if (shadow !== null) complete = false;
         }
       }
     } catch {

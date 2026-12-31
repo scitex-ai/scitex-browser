@@ -26,8 +26,10 @@ Full description, permissions and known limits:
   Never resend the command; a "no", an expiry or a "changed" is an answer.
 - Password, one-time-code and card fields are never read or filled.
   A username field is also protected. A plain-text username field can be
-  treated as an ordinary field on a non-sign-in page with no password inputs
-  or embedded frames.
+  treated as an ordinary field only when Chromium confirms the page has no
+  password inputs, including inside closed Shadow DOM, or embedded frames.
+  If the inspection is incomplete, the field stays protected. Sites can use
+  login controls that the extension cannot recognize.
 - An answer with `signInRequired: true`, or `denied: sign-in page`, means the
   site signed him out. Stop. The panel has already asked him to sign in again;
   never touch a sign-in form. The one thing possible there, only when he asks
