@@ -11,7 +11,7 @@
     "audit": "0 errors, 0 masked exceptions; warning findings remain",
     "wheel_probe": {
       "status": "PASS",
-      "package": "/home/ywatanabe/proj/scitex-browser/.dev/workflow-repair/wheel-env/lib/python3.12/site-packages/scitex_browser/__init__.py",
+      "package": "scitex-browser",
       "browser": "Playwright Chromium",
       "scope": "normally installed wheel, real loopback HTTP, rendered content extraction",
       "title": "Offline integration",

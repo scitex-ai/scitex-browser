@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: 2025-12-08
-# File: /home/ywatanabe/proj/scitex-code/src/scitex/browser/debugging/_visual_cursor.py
+# File: src/scitex/browser/debugging/_visual_cursor.py
 
 """
 Visual cursor and click effects for E2E test feedback.

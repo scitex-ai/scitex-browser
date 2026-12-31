@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # Timestamp: 2025-07-31 23:30:00
 # Author: ywatanabe
-# File: /home/ywatanabe/proj/SciTeX-Code/src/scitex/scholar/browser/remote/_ZenRowsAPIBrowser.py
+# File: src/scitex/scholar/browser/remote/_ZenRowsAPIBrowser.py
 # ----------------------------------------
 from __future__ import annotations
 

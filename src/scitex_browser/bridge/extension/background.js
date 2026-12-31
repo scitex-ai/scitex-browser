@@ -43,7 +43,7 @@ import {
 } from "./approvals.js";
 import { claimApproval, finishApproval } from "./approvalstore.js";
 import { watchPanels, syncPanels, scopeNow } from "./panelscope.js";
-import { pageSnapshot, pageAct } from "./page.js";
+import { pageAct } from "./page.js";
 import {
   pageOf, loginNotice, scanGroup, resetConversation,
 } from "./chat.js";
@@ -286,7 +286,7 @@ async function handle(msg, stopped, approved) {
       return landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, noAsk });
     }
     case "snapshot": {
-      const snap = await inject(tab.id, pageSnapshot, [Number(args.maxText) || 20000, FIELD_RULES]);
+      const snap = await inject(tab.id, pageAct, ["snapshot", "", Number(args.maxText) || 20000, FIELD_RULES]);
       if (!snap) return { ok: false, error: "the page could not be read" };
       const out = { ok: true, tabId: tab.id, ...snap };
       delete out.signIn;

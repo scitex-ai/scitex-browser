@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-07-31 22:08:31 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/scholar/browser/remote/_ZenRowsRemoteScholarBrowserManager.py
+# File: src/scitex/scholar/browser/remote/_ZenRowsRemoteScholarBrowserManager.py
 # ----------------------------------------
 from __future__ import annotations
 

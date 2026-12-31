@@ -458,12 +458,12 @@ test("C: on an unlocked host secret fields are exactly as secret as anywhere", a
     assert.ok(at > 0 && at < firstUnlocked, guard);
   }
   // snapshot and the page actions get the same rules, whatever the host
-  assert.match(handle, /inject\(tab\.id, pageSnapshot, \[Number\(args\.maxText\) \|\| 20000, FIELD_RULES\]\)/);
+  assert.match(handle, /inject\(tab\.id, pageAct, \["snapshot", "", Number\(args\.maxText\) \|\| 20000, FIELD_RULES\]\)/);
   assert.match(handle, /inject\(tab\.id, pageAct, \[press \|\| buy \? "press" : cmd, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES\]\)/);
   const page = await src("page.js");
-  assert.match(page, /if \(secret\(el\)\) o\.value = "\[HIDDEN\]";/);
+  assert.match(page, /if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/);
   assert.match(page, /if \(signIn\(\)\) return \{ ok: false, error: "sign-in page: the operator signs in himself" \};/);
-  assert.match(page, /if \(why\) return \{ ok: false, error: "refusing to write a credential, one-time-code or payment field/);
+  assert.match(page, /if \(why\) return refuse\(why\);/);
 });
 
 // ================================================= D: asked every time, no snooze

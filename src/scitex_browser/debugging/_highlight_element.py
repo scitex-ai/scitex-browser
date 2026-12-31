@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-10-08 03:52:34 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/debugging/highlight_element.py
+# File: src/scitex/browser/debugging/highlight_element.py
 # ----------------------------------------
 from __future__ import annotations
 

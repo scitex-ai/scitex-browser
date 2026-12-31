@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Timestamp: "2025-08-07 20:04:42 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/scholar/browser/local/_BrowserMixin.py
+# File: src/scitex/scholar/browser/local/_BrowserMixin.py
 # ----------------------------------------
 from __future__ import annotations
 

@@ -18,12 +18,12 @@ if __name__ == "__main__":
     pytest.main([os.path.abspath(__file__)])
 
 # --------------------------------------------------------------------------------
-# Start of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/debugging/_highlight_element.py
+# Start of Source Code from: src/scitex/browser/debugging/_highlight_element.py
 # --------------------------------------------------------------------------------
 # #!/usr/bin/env python3
 # # -*- coding: utf-8 -*-
 # # Timestamp: "2025-10-08 03:52:34 (ywatanabe)"
-# # File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/debugging/highlight_element.py
+# # File: src/scitex/browser/debugging/highlight_element.py
 # # ----------------------------------------
 # from __future__ import annotations
 # import os
@@ -174,5 +174,5 @@ if __name__ == "__main__":
 # # EOF
 
 # --------------------------------------------------------------------------------
-# End of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/debugging/_highlight_element.py
+# End of Source Code from: src/scitex/browser/debugging/_highlight_element.py
 # --------------------------------------------------------------------------------

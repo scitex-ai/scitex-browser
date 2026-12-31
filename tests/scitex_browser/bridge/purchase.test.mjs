@@ -186,8 +186,8 @@ test("CARD: a page asking for card or bank details is the owner's hands; such fi
     assert.notEqual(sensitiveField(f), "", JSON.stringify(f));
   }
   const pageJs = await src("page.js");
-  assert.match(pageJs, /if \(onSignIn\) o\.value = "\[HIDDEN\]";\s*else if \(secret\(el\)\) o\.value = "\[HIDDEN\]";/); // snapshot
-  assert.match(pageJs, /if \(why\) return \{ ok: false, error: "refusing to write a credential, one-time-code or payment field/); // fill, in the page
+  assert.match(pageJs, /if \(onSignIn\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/); // snapshot
+  assert.match(pageJs, /if \(why\) return refuse\(why\);/); // fill, in the page
   assert.match(cache["background.js"], /never written by agents \(" \+ secret \+ "\)", ownersHands: true \};/); // fill, in the worker
   assert.ok(new RegExp(MERCHANTS[M].page.cardIdent, "i").test("cardNumber") && new RegExp(FIELD_RULES.ident, "i").test("cardNumber"));
   // the page reader writes nothing and presses nothing

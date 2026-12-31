@@ -34,7 +34,7 @@ jobs:
   sphinx-vendor-and-commit:
     needs: sphinx-via-org-reusable
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:

@@ -53,7 +53,7 @@ export async function inject(tabId, func, args, limitMs = ANSWER_MS) {
       "It may still have acted: read it before you repeat a click")), limitMs));
   });
   try {
-    const [res] = await Promise.race([chrome.scripting.executeScript({ target: { tabId }, func, args }), silent]);
+    const [res] = await Promise.race([chrome.scripting.executeScript({ target: { tabId }, world: "ISOLATED", func, args }), silent]);
     return res ? res.result : null;
   } catch (e) {
     if (e instanceof PageSilent) stuck(await chrome.tabs.get(tabId).catch(() => null));
