@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-10-11 00:41:46 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/automation/CookieHandler.py
+# File: src/scitex/browser/automation/CookieHandler.py
 # ----------------------------------------
 from __future__ import annotations
 

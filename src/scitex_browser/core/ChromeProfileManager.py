@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Timestamp: "2025-10-11 07:53:19 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/core/ChromeProfileManager.py
+# File: src/scitex/browser/core/ChromeProfileManager.py
 # ----------------------------------------
 from __future__ import annotations
 

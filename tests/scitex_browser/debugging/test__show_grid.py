@@ -18,12 +18,12 @@ if __name__ == "__main__":
     pytest.main([os.path.abspath(__file__)])
 
 # --------------------------------------------------------------------------------
-# Start of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/debugging/_show_grid.py
+# Start of Source Code from: src/scitex/browser/debugging/_show_grid.py
 # --------------------------------------------------------------------------------
 # #!/usr/bin/env python3
 # # -*- coding: utf-8 -*-
 # # Timestamp: "2025-10-10 00:27:58 (ywatanabe)"
-# # File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/debugging/_show_grid.py
+# # File: src/scitex/browser/debugging/_show_grid.py
 # # ----------------------------------------
 # from __future__ import annotations
 # import os
@@ -175,5 +175,5 @@ if __name__ == "__main__":
 # # EOF
 
 # --------------------------------------------------------------------------------
-# End of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/debugging/_show_grid.py
+# End of Source Code from: src/scitex/browser/debugging/_show_grid.py
 # --------------------------------------------------------------------------------

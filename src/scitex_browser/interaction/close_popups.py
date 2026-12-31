@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-10-08 04:22:00 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/interaction/handle_popups.py
+# File: src/scitex/browser/interaction/handle_popups.py
 # ----------------------------------------
 from __future__ import annotations
 

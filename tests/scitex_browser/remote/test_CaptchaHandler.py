@@ -18,13 +18,13 @@ if __name__ == "__main__":
     pytest.main([os.path.abspath(__file__)])
 
 # --------------------------------------------------------------------------------
-# Start of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/remote/CaptchaHandler.py
+# Start of Source Code from: src/scitex/browser/remote/CaptchaHandler.py
 # --------------------------------------------------------------------------------
 # #!/usr/bin/env python3
 # # -*- coding: utf-8 -*-
 # # Timestamp: 2025-07-31 17:45:00
 # # Author: ywatanabe
-# # File: /home/ywatanabe/proj/SciTeX-Code/src/scitex/scholar/browser/remote/_CaptchaHandler.py
+# # File: src/scitex/scholar/browser/remote/_CaptchaHandler.py
 # # ----------------------------------------
 # from __future__ import annotations
 # import os
@@ -469,5 +469,5 @@ if __name__ == "__main__":
 #         return None
 
 # --------------------------------------------------------------------------------
-# End of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/remote/CaptchaHandler.py
+# End of Source Code from: src/scitex/browser/remote/CaptchaHandler.py
 # --------------------------------------------------------------------------------

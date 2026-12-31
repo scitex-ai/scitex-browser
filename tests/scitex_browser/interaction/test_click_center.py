@@ -75,12 +75,12 @@ if __name__ == "__main__":
     pytest.main([os.path.abspath(__file__)])
 
 # --------------------------------------------------------------------------------
-# Start of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/interaction/click_center.py
+# Start of Source Code from: src/scitex/browser/interaction/click_center.py
 # --------------------------------------------------------------------------------
 # #!/usr/bin/env python3
 # # -*- coding: utf-8 -*-
 # # Timestamp: "2025-10-10 03:24:17 (ywatanabe)"
-# # File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/interaction/click_center.py
+# # File: src/scitex/browser/interaction/click_center.py
 # # ----------------------------------------
 # from __future__ import annotations
 # import os
@@ -229,5 +229,5 @@ if __name__ == "__main__":
 # # EOF
 
 # --------------------------------------------------------------------------------
-# End of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/interaction/click_center.py
+# End of Source Code from: src/scitex/browser/interaction/click_center.py
 # --------------------------------------------------------------------------------

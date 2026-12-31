@@ -18,13 +18,13 @@ if __name__ == "__main__":
     pytest.main([os.path.abspath(__file__)])
 
 # --------------------------------------------------------------------------------
-# Start of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/remote/ZenRowsAPIClient.py
+# Start of Source Code from: src/scitex/browser/remote/ZenRowsAPIClient.py
 # --------------------------------------------------------------------------------
 # #!/usr/bin/env python3
 # # -*- coding: utf-8 -*-
 # # Timestamp: 2025-07-31 23:30:00
 # # Author: ywatanabe
-# # File: /home/ywatanabe/proj/SciTeX-Code/src/scitex/scholar/browser/remote/_ZenRowsAPIBrowser.py
+# # File: src/scitex/scholar/browser/remote/_ZenRowsAPIBrowser.py
 # # ----------------------------------------
 # from __future__ import annotations
 # import os
@@ -363,5 +363,5 @@ if __name__ == "__main__":
 #         return final_results
 
 # --------------------------------------------------------------------------------
-# End of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/remote/ZenRowsAPIClient.py
+# End of Source Code from: src/scitex/browser/remote/ZenRowsAPIClient.py
 # --------------------------------------------------------------------------------

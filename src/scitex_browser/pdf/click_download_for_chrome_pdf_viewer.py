@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-10-10 03:24:13 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/pdf/click_download_for_chrome_pdf_viewer.py
+# File: src/scitex/browser/pdf/click_download_for_chrome_pdf_viewer.py
 # ----------------------------------------
 from __future__ import annotations
 
