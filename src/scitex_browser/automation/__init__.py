@@ -1,10 +1,6 @@
 """Browser automation utilities."""
 
-# Optional: CookieAutoAcceptor requires playwright
-try:
-    from .CookieHandler import CookieAutoAcceptor
-except ImportError:
-    CookieAutoAcceptor = None
+from .CookieHandler import CookieAutoAcceptor
 
 __all__ = [
     "CookieAutoAcceptor",

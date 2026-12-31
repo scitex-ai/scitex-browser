@@ -18,11 +18,11 @@ if __name__ == "__main__":
     pytest.main([os.path.abspath(__file__)])
 
 # --------------------------------------------------------------------------------
-# Start of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/core/BrowserMixin.py
+# Start of Source Code from: src/scitex/browser/core/BrowserMixin.py
 # --------------------------------------------------------------------------------
 # #!/usr/bin/env python3
 # # Timestamp: "2025-08-07 20:04:42 (ywatanabe)"
-# # File: /home/ywatanabe/proj/scitex_repo/src/scitex/scholar/browser/local/_BrowserMixin.py
+# # File: src/scitex/scholar/browser/local/_BrowserMixin.py
 # # ----------------------------------------
 # from __future__ import annotations
 #
@@ -343,5 +343,5 @@ if __name__ == "__main__":
 # # EOF
 
 # --------------------------------------------------------------------------------
-# End of Source Code from: /home/ywatanabe/proj/scitex-code/src/scitex/browser/core/BrowserMixin.py
+# End of Source Code from: src/scitex/browser/core/BrowserMixin.py
 # --------------------------------------------------------------------------------

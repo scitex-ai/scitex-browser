@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-10-10 03:24:15 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/interaction/click_with_fallbacks.py
+# File: src/scitex/browser/interaction/click_with_fallbacks.py
 # ----------------------------------------
 from __future__ import annotations
 

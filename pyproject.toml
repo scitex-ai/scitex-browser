@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scitex-browser"
-version = "0.1.15"
+version = "0.2.0"
 description = "Browser automation for scholarly paper access in the SciTeX ecosystem"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -25,14 +25,23 @@ dependencies = [
     "scitex-config>=0.3.0",
     "matplotlib",
     "pytest",
+    # scitex_browser.bridge: the loopback relay and its tests.
+    "websockets>=13",
 ]
 
 [project.optional-dependencies]
+# debugging.TestMonitor: periodic screenshots of the screen.
+capture = [
+    "scitex-capture>=0.1.4",
+]
 dev = [
+    "scitex-browser[capture]",
     "pytest",
-    "pytest-cov",
+    "coverage[toml]>=7.13.0",
+    "pytest-cov>=7.0.0",
     "pytest-asyncio>=0.23.0",
     "scitex-dev>=0.11.7",
+    "websockets>=13",
 ]
 docs = [
     "sphinx>=7.0",
@@ -42,8 +51,12 @@ docs = [
     "sphinx-autodoc-typehints>=1.25",
 ]
 all = [
-    "scitex-browser[dev,docs]",
+    "scitex-browser[capture,dev,docs]",
 ]
+
+[project.scripts]
+scitex-browser-bridge = "scitex_browser.bridge._cli:main"
+scitex-browser-agent = "scitex_browser.agent_browser._agent_cli:main"
 
 [project.urls]
 Homepage = "https://github.com/ywatanabe1989/scitex-browser"
@@ -67,6 +80,7 @@ asyncio_mode = "auto"
 
 [tool.coverage.run]
 parallel = true
+patch = ["subprocess"]
 source = ["scitex_browser"]
 concurrency = ["multiprocessing", "thread"]
 

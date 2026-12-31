@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-10-10 03:24:17 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/browser/interaction/click_center.py
+# File: src/scitex/browser/interaction/click_center.py
 # ----------------------------------------
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ async def click_center_async(
     Returns:
         Click result
     """
+    from .._viewport import viewport_size_async
     from ..debugging import browser_logger
 
     if verbose:
@@ -59,7 +60,7 @@ async def click_center_async(
             verbose=verbose,
         )
 
-    viewport_size = page.viewport_size
+    viewport_size = await viewport_size_async(page)
     center_x = viewport_size["width"] // 2
     center_y = viewport_size["height"] // 2
     clicked = await page.mouse.click(center_x, center_y)

@@ -105,14 +105,30 @@ depend on the injected script.
 ## Console capture
 
 ```python
-logs = setup_console_interceptor(page)
+setup_console_interceptor(page)  # before the events; returns nothing
 # ... run test ...
 rich = collect_console_logs_detailed(page)
 print(format_logs_devtools_style(rich))
 ```
 
+The newest 2000 entries are kept (500 in the simple list), of console calls,
+script and resource errors and unhandled rejections together.
+
 ## Failure artifacts
 
-`save_failure_artifacts(page, out_dir)` dumps screenshot + full HTML +
-console trace. `create_failure_capture_fixture(...)` is the pytest
-plug-in form.
+`save_failure_artifacts(page, test_name, artifacts_dir)` writes screenshot,
+full HTML and console trace into a time-stamped folder and returns the paths.
+It takes a **sync** Playwright page.
+
+`create_failure_capture_fixture(artifacts_dir)` is the pytest form. It needs
+this hook in the same `conftest.py`; without the hook nothing is ever saved:
+
+```python
+@pytest.hookimpl(tryfirst=True, hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    setattr(item, f"rep_{rep.when}", rep)
+```
+
+Only a failure in the test itself is captured, not one in setup or teardown.

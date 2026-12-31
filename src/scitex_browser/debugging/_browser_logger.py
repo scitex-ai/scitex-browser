@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Timestamp: "2025-12-09 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex-code/src/scitex/browser/debugging/_browser_logger.py
+# File: src/scitex/browser/debugging/_browser_logger.py
 # ----------------------------------------
 from __future__ import annotations
 

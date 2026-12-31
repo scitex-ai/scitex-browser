@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: 2025-12-08
-# File: /home/ywatanabe/proj/scitex-code/src/scitex/browser/debugging/_sync_session.py
+# File: src/scitex/browser/debugging/_sync_session.py
 
 """
 Sync browser session context manager for pytest-playwright E2E tests.

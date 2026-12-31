@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # Timestamp: 2025-07-31 17:45:00
 # Author: ywatanabe
-# File: /home/ywatanabe/proj/SciTeX-Code/src/scitex/scholar/browser/remote/_CaptchaHandler.py
+# File: src/scitex/scholar/browser/remote/_CaptchaHandler.py
 # ----------------------------------------
 from __future__ import annotations
 
