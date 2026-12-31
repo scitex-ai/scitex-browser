@@ -193,9 +193,8 @@ test("SIGN-IN: a snapshot of a sign-in page returns no field value at all - not 
   assert.match(bg, /if \(snap\.signIn \|\| isLoginUrl\(snap\.url\)\) \{\s*out\.elements = withoutValues\(out\.elements\);/);
   assert.equal(isLoginUrl("https://navi.onamae.com/login"), true);
   const page = await src("page.js");
-  const snap = page.slice(page.indexOf("export function pageSnapshot("), page.indexOf("export function pageAct("));
-  assert.match(snap, /const onSignIn = \[\.\.\.document\.querySelectorAll\("input\[type=password\]"\)\]\.some\(visible\);/);
-  assert.match(snap, /if \(onSignIn\) o\.value = "\[HIDDEN\]";\s*else if \(secret\(el\)\) o\.value = "\[HIDDEN\]";/);
+  assert.match(page, /const onSignIn = pageContext\(\)\.passwords\.some\(visible\);/);
+  assert.match(page, /if \(onSignIn\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/);
   // and the fields that describe() collects for a question carry no value on a sign-in page
   assert.match(page, /value: why \? "\[HIDDEN\]" : onSignIn \? "\[HIDDEN\]" : /);
   // the question for a press is built from the host, the kind and the button's label only
