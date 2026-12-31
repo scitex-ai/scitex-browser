@@ -431,7 +431,7 @@ test("FLOOR B: ordinary fields are not secret", () => {
 
 test("FLOOR B: a user-name field is a credential wherever there is something to sign in to", () => {
   const github = { type: "text", autocomplete: "", name: "mkto_github_profile", id: "mkto_github_profile", label: "GitHub username", placeholder: "" };
-  const free = { passwordInputs: 0, loginUrl: false };
+  const free = { passwordInputs: 0, hasFrames: false, loginUrl: false };
   // the real case: a public contact form with no password input and no sign-in address
   assert.equal(sensitiveField({ ...github, ...free }), "");
   for (const f of [{ name: "username" }, { name: "user_id" }, { id: "userName" }, { name: "f1", label: "ログイン名" }, { name: "login" }, { type: "TEXT", name: "username" }]) {
@@ -478,7 +478,7 @@ test("FLOOR B: a user-name field is a credential wherever there is something to 
 test("FLOOR B: the page applies that same rule, counting every password input, hidden ones too", async () => {
   const page = await code("page.js");
   // one line, the same in the snapshot and in the page action
-  const line = '  const plainUser = (type, ident) => type === "text" && passwordInputs === 0 && !loginUrl && new RegExp(rules.username, "i").test(ident) && !new RegExp(rules.identOther, "i").test(ident);';
+  const line = '  const plainUser = (type, ident) => type === "text" && passwordInputs === 0 && !hasFrames && !loginUrl && new RegExp(rules.username, "i").test(ident) && !new RegExp(rules.identOther, "i").test(ident);';
   assert.equal(page.split(line).length - 1, 2);
   // every password input of the document, not only the shown ones
   assert.equal([...page.matchAll(/const passwordInputs = document\.querySelectorAll\("input\[type=password\]"\)\.length;/g)].length, 2);
@@ -489,8 +489,8 @@ test("FLOOR B: the page applies that same rule, counting every password input, h
   assert.match(page, /const own = \[f\.name, f\.id\]\.join\(" "\);\s*const ident = new RegExp\(rules\.describes, "i"\)\.test\(own\) \? own : \[own, f\.label, f\.placeholder\]\.join\(" "\);\s*const seen = [^;]+;\s*const m = new RegExp\(rules\.ident, "i"\)\.exec\(seen\);\s*return m && !plainUser\(f\.type, seen\) \? "field named like a secret \(" \+ m\[0\] \+ "\)" : "";/);
   assert.equal([...page.matchAll(/plainUser\(/g)].length, 2);
   // the page's line, run on the cases: the page's own facts decide
-  const run = (type, ident, passwordInputs, loginUrl) => new Function("rules", "passwordInputs", "loginUrl", "type", "ident",
-    line.trim() + " return plainUser(type, ident);")(FIELD_RULES, passwordInputs, loginUrl, type, ident);
+  const run = (type, ident, passwordInputs, loginUrl, hasFrames = false) => new Function("rules", "passwordInputs", "hasFrames", "loginUrl", "type", "ident",
+    line.trim() + " return plainUser(type, ident);")(FIELD_RULES, passwordInputs, hasFrames, loginUrl, type, ident);
   const ident = "mkto_github_profile mkto_github_profile GitHub username ";
   assert.equal(run("text", ident, 0, false), true);
   assert.equal(run("text", ident, 1, false), false); // a password box, shown or display:none
@@ -507,16 +507,16 @@ test("FLOOR B: the page applies that same rule, counting every password input, h
     assert.equal(pageLogin(u), isLoginUrl(u), u);
   }
   // and the worker reads what the page reports for the field it is about to fill
-  assert.match(page, /label: labelOf\(el\), placeholder: el\.getAttribute\("placeholder"\) \|\| "", passwordInputs, loginUrl,/);
+  assert.match(page, /label: labelOf\(el\), placeholder: el\.getAttribute\("placeholder"\) \|\| "", passwordInputs, hasFrames, loginUrl,/);
 });
 
 // ---- The six cases the reviewer asked for, one test each. `GH` is the real field.
 const GH = { type: "text", autocomplete: "", name: "mkto_github_profile", id: "mkto_github_profile", label: "GitHub username", placeholder: "" };
 const GH_IDENT = [GH.name, GH.id, GH.label, GH.placeholder].join(" ");
-const PLAIN_USER_LINE = '  const plainUser = (type, ident) => type === "text" && passwordInputs === 0 && !loginUrl && new RegExp(rules.username, "i").test(ident) && !new RegExp(rules.identOther, "i").test(ident);';
+const PLAIN_USER_LINE = '  const plainUser = (type, ident) => type === "text" && passwordInputs === 0 && !hasFrames && !loginUrl && new RegExp(rules.username, "i").test(ident) && !new RegExp(rules.identOther, "i").test(ident);';
 // The page's own rule line, run with the facts the page would have read.
-const pageSaysPlain = (type, ident, passwordInputs, loginUrl) => new Function("rules", "passwordInputs", "loginUrl", "type", "ident",
-  PLAIN_USER_LINE.trim() + " return plainUser(type, ident);")(FIELD_RULES, passwordInputs, loginUrl, type, ident);
+const pageSaysPlain = (type, ident, passwordInputs, loginUrl, hasFrames = false) => new Function("rules", "passwordInputs", "hasFrames", "loginUrl", "type", "ident",
+  PLAIN_USER_LINE.trim() + " return plainUser(type, ident);")(FIELD_RULES, passwordInputs, hasFrames, loginUrl, type, ident);
 
 test("USERNAME 1: beside a visible password box the field is refused", async () => {
   assert.notEqual(sensitiveField({ ...GH, passwordInputs: 1, loginUrl: false }), "");
@@ -547,7 +547,7 @@ test("USERNAME 3: on a sign-in address the field is refused", () => {
 
 test("USERNAME 4: a member or account number on a no-password page is refused and [HIDDEN]", async () => {
   for (const f of [{ name: "f1", label: "会員番号" }, { name: "accountNo", label: "Account No" }, { name: "member_id" }, { name: "f2", label: "お客様番号" }, { name: "account_id" }]) {
-    const field = { type: "text", autocomplete: "", id: "", placeholder: "", label: "", ...f, passwordInputs: 0, loginUrl: false };
+    const field = { type: "text", autocomplete: "", id: "", placeholder: "", label: "", ...f, passwordInputs: 0, hasFrames: false, loginUrl: false };
     assert.notEqual(sensitiveField(field), "", JSON.stringify(f));
     assert.equal(pageSaysPlain("text", [field.name, field.id, field.label, field.placeholder].join(" "), 0, false), false, JSON.stringify(f));
   }
@@ -559,7 +559,7 @@ test("USERNAME 4: a member or account number on a no-password page is refused an
 
 test("USERNAME 5: autocomplete=username with no password box is refused", async () => {
   for (const autocomplete of ["username", "USERNAME", "section-x username", "username webauthn"]) {
-    assert.match(sensitiveField({ ...GH, autocomplete, passwordInputs: 0, loginUrl: false }), /^autocomplete=/, autocomplete);
+    assert.match(sensitiveField({ ...GH, autocomplete, passwordInputs: 0, hasFrames: false, loginUrl: false }), /^autocomplete=/, autocomplete);
   }
   // in the page the autocomplete check returns before the user-name rule is reached
   const page = await code("page.js");
@@ -568,7 +568,7 @@ test("USERNAME 5: autocomplete=username with no password box is refused", async 
 });
 
 test("USERNAME 6: a 'GitHub username' text input on a no-password, non-sign-in form is fillable and shown", async () => {
-  assert.equal(sensitiveField({ ...GH, passwordInputs: 0, loginUrl: false }), "");
+  assert.equal(sensitiveField({ ...GH, passwordInputs: 0, hasFrames: false, loginUrl: false }), "");
   assert.equal(pageSaysPlain("text", GH_IDENT, 0, false), true);
   // fillable: both checks before a fill use this rule; shown: so does the snapshot
   const page = await code("page.js");
@@ -1002,7 +1002,7 @@ test("pairing: pressing the button NEVER throws away the pairing he has", async 
 });
 
 test("a free-text note about a token is ordinary; the token and auth fields are still secret", () => {
-  const free = { passwordInputs: 0, loginUrl: false };
+  const free = { passwordInputs: 0, hasFrames: false, loginUrl: false };
   // GitHub's classic-token Note (2026-12-22: refused as 'auth' from 'oauth', then 'token' from its placeholder)
   assert.equal(sensitiveField({ type: "text", name: "oauth_access[description]", id: "oauth_access_description",
     label: "Note", placeholder: "What’s this token for?", ...free }), "");
@@ -1017,7 +1017,7 @@ test("a free-text note about a token is ordinary; the token and auth fields are 
 });
 
 test("a date picker named expires_at is a date, not a card expiry; card expiry fields stay secret", () => {
-  const free = { passwordInputs: 0, loginUrl: false };
+  const free = { passwordInputs: 0, hasFrames: false, loginUrl: false };
   assert.equal(sensitiveField({ type: "date", name: "oauth_access[custom_expires_at]", id: "oauth_access_custom_expires_at", ...free }), "");
   assert.equal(sensitiveField({ type: "datetime-local", name: "expires", label: "有効期限", ...free }), "");
   assert.notEqual(sensitiveField({ type: "text", name: "cc-exp", label: "Expiry (MM/YY)", ...free }), "");
@@ -1053,4 +1053,17 @@ test("long lines fold: more than 8 lines or 600 characters; the summary is the f
   assert.equal(isLong("x".repeat(601)), true);
   assert.equal(foldSummary("\n  Connected.\nline2\nline3"), "Connected.（全 4 行・クリックで開く）");
   assert.equal(foldSummary("y".repeat(50)).startsWith("y".repeat(40) + "…"), true);
+});
+
+test("A username field is protected when the page does not qualify as frame-free", () => {
+  // Arrange
+  const contexts = [{ hasFrames: true }, {}];
+
+  // Act
+  const results = contexts.map(context =>
+    Boolean(sensitiveField({ ...GH, passwordInputs: 0, loginUrl: false, ...context })),
+  );
+
+  // Assert
+  assert.deepEqual(results, [true, true]);
 });

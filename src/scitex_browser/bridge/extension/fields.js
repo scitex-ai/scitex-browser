@@ -41,15 +41,15 @@ export const FIELD_RULES = {
 // with nothing to sign in to. Such a field is ordinary ONLY when all hold:
 //   - it is a text input (the type and autocomplete rules have already passed);
 //   - its names match USERNAME and nothing in IDENT_OTHER;
-//   - the page reports no password input at all, hidden ones counted;
+//   - the page reports no password inputs and no frames;
 //   - the page's address is not a sign-in address.
 // A fact the page did not report counts against it.
 function plainUsername(field, type, ident) {
-  return type === "text" && field.passwordInputs === 0 && field.loginUrl === false &&
+  return type === "text" && field.passwordInputs === 0 && field.hasFrames === false && field.loginUrl === false &&
     new RegExp(FIELD_RULES.username, "i").test(ident) && !new RegExp(FIELD_RULES.identOther, "i").test(ident);
 }
 
-// field: { type, autocomplete, name, id, label, placeholder, passwordInputs, loginUrl }
+// field: { type, autocomplete, name, id, label, placeholder, passwordInputs, hasFrames, loginUrl }
 // Returns "" for an ordinary field, else why it is treated as secret.
 export function sensitiveField(field) {
   if (!field || typeof field !== "object") return "unknown field";
