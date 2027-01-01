@@ -271,3 +271,33 @@ def test_only_the_last_typed_value_survives_a_cleared_password_box(password_page
 
     # Assert
     assert ("sample public words" in text, "sample-private" in text) == (True, False)
+
+
+@pytest.mark.parametrize(
+    "after_typing",
+    [
+        pytest.param(lambda run: run("snapshot"), id="with-intermediate-snapshots"),
+        pytest.param(lambda run: None, id="without-intermediate-snapshots"),
+    ],
+)
+@pytest.mark.parametrize("following", ["Hanako", "s", "********"])
+def test_a_password_stays_masked_when_its_box_is_used_again(
+    password_page, after_typing, following  # noqa: F811
+):
+    """As in a form in steps: the same box takes the next field, then all is shown."""
+    # Arrange
+    tab, open_page, run = password_page
+    open_page("<input id=box type=password><p id=shown></p>")
+    run("snapshot")
+    tab.locator("#box").press_sequentially("sample-private")
+    after_typing(run)
+    tab.evaluate("() => { window.kept = box.value; box.type = 'text'; box.value = ''; }")
+    tab.locator("#box").press_sequentially(following)
+    after_typing(run)
+    tab.evaluate("() => { shown.textContent = 'Password: ' + window.kept; }")
+
+    # Act
+    snapshot = json.dumps(run("snapshot"))
+
+    # Assert
+    assert "sample-private" not in snapshot

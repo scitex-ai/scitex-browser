@@ -33,7 +33,12 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
     history.nodes.add(el);
     if (el.id) history.ids.add(el.id);
     if (el.name) history.names.add(el.name);
-    const value = el.value || history.typed.get(el);
+    const last = history.typed.get(el);
+    const value = el.value || last;
+    // The page may use the same box for its next field: keep the earlier words too,
+    // but not each step of typing or of the backspace key.
+    const typing = !last || value.startsWith(last) || (last.startsWith(value) && last.length - value.length === 1);
+    if (!typing) history.values.add(last);
     if (el.isConnected) {
       if (value) history.typed.set(el, value);
     } else {
