@@ -211,6 +211,7 @@ export function groupDecision({ cmd, paused, expired, access, groups, targetUrl 
 }
 
 export function authorize({ cmd, allowWrite, paused, expired, access, tab, group, pinnedGroupId, targetUrl, unlocks, now, delegated = false }) {
+  const savesFile = ["save-pdf", "capture-page", "download"].includes(cmd);
   if (paused !== false) return deny("paused by the operator");
   if (expired !== false) return deny("the operator's timer has run out");
   const isWrite = WRITE_COMMANDS.includes(cmd) || ["save-pdf", "capture-page", "download", "new-tab", "print-page", "close-tab", "switch-tab", "back", "scroll", "key", "hover", "upload"].includes(cmd);
@@ -230,7 +231,9 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
   }
   if (tab == null) return deny("no target tab: put one tab in the group, or pass --tab");
   if (!tabInAgentGroup(tab, group, pinnedGroupId)) return deny(NOT_IN_GROUP);
-  if (access !== true) return deny("not enabled yet: the operator presses the enable button in the panel once");
+  if (access !== true) return deny(savesFile
+    ? "not enabled yet: press 「許可する」 in the side panel and allow Chrome page access"
+    : "not enabled yet: the operator presses the enable button in the panel once");
   if (typeof tab.url !== "string" || !tab.url) return deny("the page's address is not readable");
   // Denylist: the enforcement point for every command.
   let unlocked = "";
@@ -240,8 +243,9 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
     unlocked = here.host; // Site-specific confirmation still applies for this tab.
   }
   if (!webUrl(tab.url)) return deny("the page is not a plain https page");
-  if (["save-pdf", "capture-page", "download"].includes(cmd) && (isLoginUrl(tab.url) || delegated !== true)) {
-    return deny("saving a file needs a live delegation for the site");
+  if (savesFile) {
+    if (isLoginUrl(tab.url)) return deny("the operator handles this sign-in page");
+    if (delegated !== true) return deny("Select the site in the side panel and press 「全部任せる」 to save files");
   }
   if (cmd === "open") {
     const there = urlDenial(targetUrl);

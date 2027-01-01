@@ -94,7 +94,7 @@ export async function capturePage(tab, check, inject) {
     }
   };
   try {
-    if (!await capturePermission()) throw new Error("enable page capture in the side panel first");
+    if (!await capturePermission()) throw new Error("press 「画面の写しを許可」 in the side panel menu first");
     if (!(await check())) throw new Error("the tab or page changed before capture");
     previous = await active();
     window = await chrome.windows.getLastFocused();

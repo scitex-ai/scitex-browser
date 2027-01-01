@@ -6,9 +6,16 @@
 
 import { serial } from "./chat.js";
 import {
-  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, applicationControl, payingRoute, harmlessOnPayment, closingStep, receiptControl, SUM_WORD, genericOrderPage, samePurchaseSite, orderAttemptKey,
+  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, applicationControl, payingRoute, harmlessOnPayment, closingStep, receiptControl, SUM_WORD, purchaseUrl, genericOrderPage, samePurchaseSite, orderAttemptKey,
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
+
+export async function isPaymentPage(tab, inject) {
+  if (payingRoute(tab.url) || purchaseUrl(tab.url)) return true;
+  const reads = MERCHANTS[merchantOf(tab.url)]?.page || Object.values(MERCHANTS)[0].page;
+  const page = await inject(tab.id, pageOrder, [{ ...reads, sumWord: SUM_WORD }]).catch(() => null);
+  return page?.ok ? !!(page.cardEntry || page.payFrame || page.sumShown || page.orderButtons) : null;
+}
 
 export async function readCaps() {
   try {

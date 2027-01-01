@@ -290,10 +290,15 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey, ap
     });
   }
 
-  if (action === "previous-entry") {
-    const index = window.navigation?.currentEntry?.index;
-    const previous = window.navigation?.entries().find((entry) => entry.index === index - 1);
-    return previous?.url || "";
+  if (action === "history-entry" || action === "history-back") {
+    const entry = window.navigation?.currentEntry;
+    const previous = window.navigation?.entries().find((item) => item.index === entry?.index - 1);
+    const mark = { key: entry?.key || "", length: window.history.length, previous: previous?.url || "" };
+    if (action === "history-entry") return mark;
+    if (!mark.key || mark.key !== value?.key || mark.length !== value.length || mark.previous !== value.previous) return false;
+    // The toolbar Back can skip entries without user interaction.
+    window.history.back();
+    return true;
   }
   if (action === "scroll") {
     if (value === "top" || value === "bottom") {
@@ -306,7 +311,10 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey, ap
   if (action === "key") {
     const deltas = { ArrowUp: -40, ArrowDown: 40, PageUp: -innerHeight, PageDown: innerHeight };
     const target = document.activeElement || document.body;
-    if (!Object.hasOwn(deltas, value) && !["Escape", "Tab", "ArrowLeft", "ArrowRight", "Home", "End"].includes(value)) {
+    if (value === "Enter" && (target !== document.body && secretWhy(target) || pageContext().passwords.length)) {
+      return { ok: false, error: "the operator handles Enter on pages with sign-in or secret fields" };
+    }
+    if (!Object.hasOwn(deltas, value) && !["Enter", "Escape", "Tab", "ArrowLeft", "ArrowRight", "Home", "End"].includes(value)) {
       return { ok: false, error: "use a supported page navigation key, or fill for text" };
     }
     const allowed = target.dispatchEvent(new KeyboardEvent("keydown", {

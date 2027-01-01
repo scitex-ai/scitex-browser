@@ -1,6 +1,7 @@
 """Exercise the shipped Bridge scripts in an isolated world in real Chromium."""
 
 import json
+from contextlib import contextmanager
 import os
 import shutil
 from pathlib import Path
@@ -363,12 +364,21 @@ def test_browser_recognizes_pdf_download_button(chromium):
 
 @pytest.fixture
 def job_browser(tmp_path, browser_engine):
+    with launch_job_browser(tmp_path, browser_engine) as browser:
+        yield browser
+
+
+@contextmanager
+def launch_job_browser(tmp_path, browser_engine, port=None):
     extension = tmp_path / "bridge"
     shutil.copytree(EXTENSION, extension)
     manifest = extension / "manifest.json"
     settings = json.loads(manifest.read_text())
     settings["host_permissions"] = settings["optional_host_permissions"]
     manifest.write_text(json.dumps(settings))
+    if port is not None:
+        config = extension / "config.js"
+        config.write_text(config.read_text().replace("9344", str(port)))
     with (extension / "background.js").open("a") as file:
         file.write("\nglobalThis.probe = run;\n")
     address = "https://receipts.example/"

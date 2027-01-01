@@ -18,7 +18,7 @@ import {
 import { urlDenial } from "./denylist.js";
 import { unlockedQuestion } from "./unlock.js";
 import { purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE, purchaseUrl, PURCHASE_CAPS_REQUIRED } from "./purchase.js";
-import { purchaseGate, ledgerAdd, readCaps, acknowledgeOrder } from "./purchasestore.js";
+import { isPaymentPage, purchaseGate, ledgerAdd, readCaps, acknowledgeOrder } from "./purchasestore.js";
 import { listen } from "./attention.js";
 import { forgetPopup, isPendingPopup, keepPagePopupPrivate, openOwnGroup, recordSharedSite, wasSharedOnSite } from "./group.js";
 import {
@@ -31,7 +31,7 @@ import { editWithFormHold } from "./formhold.js";
 import { pageAct } from "./page.js";
 import { pdfSource, readPdf } from "./savepdf.js";
 import {
-  pageOf, loginNotice, scanGroup, resetConversation,
+  pageOf, loginNotice, scanGroup, resetConversation, serial,
 } from "./chat.js";
 import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js";
 // The connection to the relay, the owner's panel controls and the approvals
@@ -95,6 +95,15 @@ async function newConversation() {
 
 
 
+function storeBackEntry(tabId, entry) {
+  return serial(async () => {
+    const { bridgeBack } = await chrome.storage.session.get({ bridgeBack: {} });
+    if (entry) bridgeBack[tabId] = entry;
+    else delete bridgeBack[tabId];
+    await chrome.storage.session.set({ bridgeBack });
+  });
+}
+
 const PROTECTED_SITE = "the owner must select this protected site in the side panel";
 
 async function protectedSiteDenied(tab, selection, url = tab?.url) {
@@ -109,7 +118,7 @@ async function check(msg, args) {
   const t = await resolveTarget(args);
   const unlocks = await unlocksNow();
   const selection = await currentDelegation();
-  const delegation = selection?.rows.find((row) => row.tabId === t.tab?.id &&
+  const delegation = t.tab && selection?.rows.find((row) => row.tabId === t.tab.id &&
     webUrl(t.tab.url) && row.origin === new URL(t.tab.url).origin);
   const decision = authorize({
     cmd: msg.cmd, allowWrite: msg.allowWrite === true, paused: await isPaused(),
@@ -138,7 +147,7 @@ async function check(msg, args) {
     const origin = t.tab && new URL(t.tab.url).origin;
     if (!jobRequests || !grant || grant.agent !== msg.job.agent || grant.task !== msg.job.task ||
         grant.jobUntil !== msg.job.until || Date.now() >= Math.min(grant.until, msg.job.until) ||
-        t.tab.id !== grant.tabId || origin !== grant.origin || t.pinnedGroupId !== grant.groupId ||
+        t.tab?.id !== grant.tabId || origin !== grant.origin || t.pinnedGroupId !== grant.groupId ||
         (msg.cmd === "open" && new URL(args.url).origin !== grant.origin)) {
       return { ...t, decision: { ok: false, reason: "the job needs a current 30-minute browser approval for this tab" } };
     }
@@ -146,7 +155,7 @@ async function check(msg, args) {
   const live = selection && selection.until > Date.now();
   const current = live ? delegation : null;
   if (decision.ok && ["save-pdf", "download", "capture-page"].includes(msg.cmd) && !current) {
-    return { ...t, decision: { ok: false, reason: "the site delegation ended" } };
+    return { ...t, decision: { ok: false, reason: "Select the site in the side panel and press 「全部任せる」 to save files" } };
   }
   const noAsk = !!current;
   return { ...t, decision, unlocks, noAsk, grant, delegation: current, selection: live ? selection : null };
@@ -185,11 +194,11 @@ async function saveShownPdf(msg, t, args, stopped) {
   if (selector) {
     const element = await inject(tab.id, pageAct, ["describe", selector, "", FIELD_RULES]);
     if (!element?.ok || element.signIn || confirmReason({ cmd: "click", element })) {
-      return { ok: false, error: "open the PDF through the usual page controls first" };
+      return { ok: false, error: "Open the PDF using its View or Download button, then run save-pdf again" };
     }
   }
   const source = await inject(tab.id, pdfSource, [page, selector, anyDocument]);
-  if (!source || isLoginUrl(source) || urlDenial(source).tier === 2) return { ok: false, error: "open the PDF in the tab or choose a same-site PDF download link" };
+  if (!source || isLoginUrl(source) || urlDenial(source).tier === 2) return { ok: false, error: "Open the PDF using its View or Download button, or pass the selector for a same-site PDF link" };
   const before = await check(msg, { tabId: tab.id });
   const stillOnPage = (fresh) => fresh.decision.ok && fresh.tab.url.split("#")[0] === page &&
     fresh.delegation?.until === record.until && fresh.delegation.origin === record.origin;
@@ -334,6 +343,22 @@ async function handle(msg, stopped, approved) {
     const caps = await readCaps();
     return { ok: false, error: caps ? "the order cannot be verified from a URL" : PURCHASE_CAPS_REQUIRED };
   }
+  if (cmd === "list") {
+    const tabs = [];
+    for (const x of await chrome.tabs.query({ groupId: t.pinnedGroupId })) {
+      if (isPendingPopup(x.id)) continue;
+      const d = x.url ? urlDenial(x.url) : null;
+      const restricted = await protectedSiteDenied(x, t.selection);
+      const c = restricted ? PROTECTED_SITE :
+        d?.tier === 2 ? denialReason(d) : webUrl(x.url) ? "" : "the page is not a plain https page";
+      tabs.push({ tabId: x.id, url: c ? "(denied: " + c + ")" : x.url || "(not readable)", title: c ? "" : x.title || "" });
+    }
+    const timer = await timerState();
+    return {
+      ok: true, group: GROUP_TITLE, tabs, enabled: await hasAccess(), actUntil: timer.actUntil,
+      unlocked: t.unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })),
+    };
+  }
   if (cmd === "new-tab") return openGroupedTab(msg, t, args, stopped, approved);
   if (cmd === "close-tab") {
     if (!Number.isInteger(args.tabId)) return { ok: false, error: "name the tab to close with --tab" };
@@ -360,16 +385,31 @@ async function handle(msg, stopped, approved) {
       await chrome.tabs.update(tab.id, { active: true });
       return result(true);
     }
-    if (cmd === "back") {
-      const previous = await sendPage("previous-entry", "", "");
-      if (!webUrl(previous) || urlDenial(previous).tier === 2) {
-        return result(false, { error: "no verifiable HTTPS history entry on this origin" });
-      }
+    if (cmd === "back" || (cmd === "key" && args.value === "Enter")) {
+      const payment = await isPaymentPage(tab, inject);
+      if (payment !== false) return result(false, { error: payment
+        ? "Enter and Back are left to the operator on payment pages"
+        : "the page could not be checked for payment controls" });
+      if (cmd === "key" && isLoginUrl(tab.url)) return result(false, { error: SIGN_IN });
       const latest = await check(msg, args);
       if (!latest.decision.ok || latest.tab.id !== tab.id || latest.tab.url !== tab.url || stopped()) return { ...CHANGED };
-      if (await sendPage("previous-entry", "", "") !== previous || stopped()) return { ...CHANGED };
-      await chrome.tabs.goBack(tab.id);
-      const after = await waitComplete(tab.id, Math.min(Number(args.timeoutMs) || 30000, 120000), stopped);
+    }
+    if (cmd === "back") {
+      const mark = await sendPage("history-entry", "");
+      const { bridgeBack } = await chrome.storage.session.get({ bridgeBack: {} });
+      const stored = bridgeBack[tab.id];
+      const previous = mark?.previous || (mark?.key && stored?.key === mark.key &&
+        stored?.length === mark.length && stored?.groupId === tab.groupId ? stored.previous : "");
+      if (!webUrl(previous)) return result(false, { error: "Chrome did not expose a verifiable HTTPS history entry" });
+      const latest = await check(msg, args);
+      if (!latest.decision.ok || latest.tab.id !== tab.id || latest.tab.url !== tab.url || stopped()) return { ...CHANGED };
+      if (urlDenial(previous).tier === 2 || purchaseUrl(previous) ||
+          await protectedSiteDenied(tab, latest.selection, previous) ||
+          (latest.grant && new URL(previous).origin !== latest.grant.origin)) {
+        return result(false, { error: "the previous page is outside the allowed browsing scope" });
+      }
+      if (stopped() || await sendPage("history-back", "", mark) !== true) return { ...CHANGED };
+      const after = await waitComplete(tab.id, Math.min(Number(args.timeoutMs) || 30000, 120000), stopped, previous);
       return after?.url === previous ? landed(after) : { ok: false, error: "the tab did not reach the expected history entry" };
     }
     if (cmd === "upload" && !fresh.delegation) {
@@ -505,25 +545,27 @@ async function handle(msg, stopped, approved) {
   const tab = t.tab;
   const timeout = Math.min(Number(args.timeoutMs) || 30000, 120000);
   switch (cmd) {
-    case "list": {
-      const tabs = [];
-      for (const x of await chrome.tabs.query({ groupId: t.pinnedGroupId })) {
-        if (isPendingPopup(x.id)) continue;
-        const d = x.url ? urlDenial(x.url) : null;
-        const restricted = await protectedSiteDenied(x, t.selection);
-        const c = restricted ? PROTECTED_SITE :
-          d?.tier === 2 ? denialReason(d) : webUrl(x.url) ? "" : "the page is not a plain https page";
-        tabs.push({ tabId: x.id, url: c ? "(denied: " + c + ")" : x.url || "(not readable)", title: c ? "" : x.title || "" });
-      }
-      const timer = await timerState();
-      return {
-        ok: true, group: GROUP_TITLE, tabs, enabled: await hasAccess(), actUntil: timer.actUntil,
-        unlocked: t.unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })),
-      };
-    }
     case "open": {
+      const trackBack = new URL(tab.url).origin !== new URL(args.url).origin;
+      const prior = trackBack ? await inject(tab.id, pageAct, ["history-entry", "", "", FIELD_RULES, tab.url]).catch(() => null) : null;
+      if (trackBack) {
+        const latest = await check(msg, args);
+        if (!latest.decision.ok || latest.tab.id !== tab.id || latest.tab.url !== tab.url ||
+            (delegated && !delegatesAction(latest.selection, tab.url, navigation, element)) || stopped()) return { ...CHANGED };
+      }
       await chrome.tabs.update(tab.id, { url: args.url });
-      return landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, noAsk });
+      const after = await waitComplete(tab.id, timeout, stopped);
+      // Chrome's Navigation API hides cross-origin entries. Record only a
+      // cross-origin step this worker just added to this shared tab.
+      if (prior?.key && after.url === new URL(args.url).href && after.groupId === tab.groupId) {
+        const mark = await inject(tab.id, pageAct, ["history-entry", "", "", FIELD_RULES, after.url]).catch(() => null);
+        if (mark?.key && !mark.previous && mark.length === prior.length + 1) {
+          await storeBackEntry(tab.id, {
+            key: mark.key, length: mark.length, groupId: tab.groupId, previous: tab.url,
+          });
+        }
+      }
+      return landed(after, { confirmed, unlocked, noAsk });
     }
     case "snapshot": {
       const snap = await inject(tab.id, pageAct, ["snapshot", "", Number(args.maxText) || 20000, FIELD_RULES, tab.url]);
@@ -705,6 +747,7 @@ chrome.tabs.onRemoved.addListener((id) => {
   forgetPopup(id);
   recordSharedSite(id, -1).catch(() => {});
   forgetTabOwner(id).catch(() => {});
+  storeBackEntry(id, null).catch(() => {});
   relock(); // a closed tab loses its access
   reportNoAsks().catch(() => {});
   sweepApprovals().catch(() => {}); // and its queued items end

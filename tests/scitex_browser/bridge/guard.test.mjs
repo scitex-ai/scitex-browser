@@ -683,7 +683,7 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
   assert.deepEqual([...kept.local].sort(), ["actUntil", "jobRequests", "jobRequestsSince", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger", "reloadCarry"]); // reloadCarry: carry.test.mjs
-  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "bridgeWork", "chat", "conversationId", "noAsks", "noticed", "pairSteps", "sharedSites", "unlocks"]);
+  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "bridgeBack", "bridgeWork", "chat", "conversationId", "noAsks", "noticed", "pairSteps", "sharedSites", "unlocks"]);
 });
 
 test("RULING 4: there is NO 'do not ask' an agent can reach, and none that lasts - no memory, no flag, no message", async () => {
