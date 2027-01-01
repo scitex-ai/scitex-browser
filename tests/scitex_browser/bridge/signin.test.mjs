@@ -153,7 +153,7 @@ test("SIGN-IN: writes to ordinary fields are distinct from signing in", async ()
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   assert.match(handle, /if \(cmd === "click" && !element\.isToggle && \(signInPage \|\| element\.signIn\)\) \{\s*press = signInPress\(\{ cmd, element \}\);\s*if \(!press\.ok\) return refuse\(\);\s*\}/);
-  assert.match(handle, /if \(cmd === "fill" \|\| element\.isToggle\) \{\s*const secret = element\.secret \|\| sensitiveField\(element\.field\);/);
+  assert.match(handle, /if \(cmd === "fill"\) \{\s*const secret = element\.secret \|\| sensitiveField\(element\.field\);/);
   assert.ok(handle.indexOf("return refuse();") < handle.indexOf("if (press) {"));
   const page = await src("page.js");
   const act = page.slice(page.indexOf("export function pageAct("));

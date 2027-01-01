@@ -131,6 +131,18 @@ address, phone number, contact email, selection or checkbox can still be
 edited within the operator’s tab permissions. Login credentials and payment
 fields stay protected. The operator still approves a sign-in button press.
 
+Since 0.4.21, a password field the Bridge has seen stays masked if the
+operator shows it. Visible text fields named `pass` or `pw` are also masked.
+If the site showed a field before the Bridge saw it, masking depends on the
+remaining password markers. Passwords that a site copies into ordinary page
+text are outside this field protection.
+
+Checks and selections change the browser control without running page event
+handlers. On a protected page, ordinary text edits also skip handlers, and
+controls with inline actions may require the operator. A site that depends
+on these events may need the operator to make the change. Select options
+can be specified by their value or displayed label.
+
 - **Asked every time.** `--allow-write click SELECTOR` on that button raises
   the yes/no question, naming the site: 「[www.example.com] ボタン「ログイン」を
   押してよいですか？ ログインボタンを押します。ID・パスワードはブラウザーに保存済みの

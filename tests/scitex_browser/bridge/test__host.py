@@ -17,7 +17,7 @@ BRIDGE = pathlib.Path(__file__).resolve().parents[3] / "src/scitex_browser/bridg
 def home(tmp_path):
     d = tmp_path / "bridge"
     (d / "src").mkdir(parents=True)
-    for name in ("_server.py", "_pin.py", "_files.py", "_inbox.py", "extension.sha256"):
+    for name in ("_server.py", "_access.py", "_downloads.py", "_pairing.py", "_pin.py", "_files.py", "_inbox.py", "extension.sha256"):
         shutil.copy(BRIDGE / name, d / "src" / name)
     shutil.copytree(BRIDGE / "laptop", d / "src/laptop")
     with socket.socket() as s:

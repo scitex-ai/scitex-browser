@@ -328,7 +328,7 @@ async function handle(msg, stopped, approved) {
       if (!press.ok) return refuse();
     }
     if (cmd === "fill" && !element.isField) return { ok: false, error: "element is not a form field" };
-    if (cmd === "fill" || element.isToggle) {
+    if (cmd === "fill") {
       const secret = element.secret || sensitiveField(element.field);
       if (secret) return { ok: false, error: "denied: credential, one-time-code and payment fields are never written by agents (" + secret + ")", ownersHands: true };
     }
@@ -396,7 +396,7 @@ async function handle(msg, stopped, approved) {
     // A sign-in page must still be one, with the same sign-in button; any other page must not have become one.
     const still = !!now && (press
       ? now.signIn === element.signIn && signInPress({ cmd, element: now }).kind === press.kind
-      : element.isToggle ? now.isToggle && !now.secret : !now.signIn);
+      : element.isToggle ? now.isToggle : !now.signIn);
     if (!same || !still) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
   }
   if (buy) {

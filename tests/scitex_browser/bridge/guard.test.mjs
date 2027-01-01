@@ -296,7 +296,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.20");
+  assert.equal(m.version, "0.4.21");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -564,7 +564,7 @@ test("SIGN-IN: one chat line asks him to sign in again, and other buttons are pr
   assert.ok(byBox > 0 && byBox < handle.indexOf("confirmReason("));
   assert.equal([...handle.matchAll(/return \{ ok: false, error: SIGN_IN, signInRequired: true \}/g)].length, 1);
   const page = await src("page.js");
-  assert.match(page, /if \(action === "click"\) \{\s*if \(signIn\(\) \|\| pageContext\(\)\.loginUrl\)/);
+  assert.match(page, /if \(action === "click"\) \{\s*if \(pageContext\(\)\.passwords\.length \|\| pageContext\(\)\.loginUrl\)/);
 });
 
 // ============================== FLOOR C: money and irreversible actions, yes/no

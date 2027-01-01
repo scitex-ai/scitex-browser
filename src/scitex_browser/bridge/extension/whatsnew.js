@@ -4,4 +4,4 @@
 // hash covers. Data only: nothing imports this file, and the text is shown as
 // text. Keep the exact form of the line below; `version` must be the
 // manifest's (a test holds both).
-export const WHATS_NEW = { version: "0.4.20", text: "パスワード欄があるページでも、名前・住所などの入力欄や選択欄を操作できます。パスワード欄は保護されます。" };
+export const WHATS_NEW = { version: "0.4.21", text: "表示済みのパスワード欄を保護します。チェックや選択はページの送信処理を実行せず、選択肢は表示名でも指定できます。" };

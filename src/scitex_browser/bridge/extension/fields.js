@@ -18,7 +18,7 @@ const USERNAME = "login|user.?(id|name)|ログイン";
 // IDENT_OTHER: secret everywhere, whatever the page. A "code" is secret unless it is
 // named as a postal or country code (an address form, 2026-12-24).
 const IDENT_OTHER = [
-    "passw|pwd|passcode|passphrase|passkey|member.?(id|no)|account.?(no|num|id)",
+    "passw|pwd|(?:^|[^a-z0-9])(?:pass|pw)(?:[^a-z0-9]|$)|passcode|passphrase|passkey|member.?(id|no)|account.?(no|num|id)",
     "card|cvv|cvc|csc|security.?code|expir|secret|otp|one.?time|totp|mfa|2fa|verif|(?<!o)auth|token|\\bpin\\b|(?<!(?:post|postal|zip|country)[ _-]?)\\bcode\\b",
     "ninsho|ninshou|anshou|kouza|bangou",
     "認証|暗証|パスワード|カード|セキュリティコード|ワンタイム|確認コード|口座|有効期限|会員番号|お客様番号|秘密",

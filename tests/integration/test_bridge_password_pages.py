@@ -142,11 +142,11 @@ def test_password_appearing_during_input_protects_the_target(
     reaction = (
         "this.type = 'password'"
         if switch_target
-        else "document.querySelector('#late').hidden = false"
+        else "document.querySelector('#late').type = 'password'"
     )
     open_page(f"""
       <input id="first-name" onfocus="{reaction}">
-      <input id="late" hidden type="password" value="sample-late">
+      <input id="late" hidden value="sample-late">
     """)
 
     # Act
@@ -163,3 +163,18 @@ def test_password_appearing_during_input_protects_the_target(
         "Sample" if expected else "",
         False,
     )
+
+
+@pytest.mark.parametrize("beside", ["", '<input type="password"><input type="password">'])
+@pytest.mark.parametrize("kind", ["checkbox", "radio"])
+@pytest.mark.parametrize("words", ["Card payment", "author:read", "Verified only"])
+def test_a_choice_is_made_whatever_its_words(password_page, beside, kind, words):
+    # Arrange
+    tab, open_page, run = password_page
+    open_page(f'<label><input id="choice" type="{kind}">{words}</label>{beside}')
+
+    # Act
+    result = run("click", "#choice")
+
+    # Assert
+    assert (result["ok"], tab.locator("#choice").is_checked()) == (True, True)

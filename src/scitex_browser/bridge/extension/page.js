@@ -4,6 +4,7 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     if (!field || typeof field !== "object") return "unknown field";
     const type = String(field.type || "text").toLowerCase();
     if (rules.types.includes(type)) return type + " field";
+    if (field.wasPassword) return "password field";
     const ac = String(field.autocomplete || "").toLowerCase();
     if (ac && new RegExp(rules.autocomplete, "i").test(ac)) return "autocomplete=" + ac;
     if (field.loginContact === true) return "sign-in contact";
@@ -23,6 +24,7 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
   const samePage = () => expectedUrl === undefined || location.href === expectedUrl;
   if (!samePage()) return { ok: false, error: "the page changed before the action" };
 
+  const seenPasswords = globalThis.bridgePasswords ??= new WeakSet();
   function loginContext() {
     const passwords = [];
     let embedded = 0;
@@ -43,7 +45,8 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
       const roots = [document];
       while (roots.length) {
         for (const el of roots.pop().querySelectorAll("*")) {
-          if (el.matches("input[type=password]")) passwords.push(el);
+          if (el.matches("input[type=password]")) seenPasswords.add(el);
+          if (seenPasswords.has(el)) passwords.push(el);
           if (el.matches("iframe, frame, object, embed")) embedded++;
           // The extension API also sees closed roots on ordinary HTML elements.
           const open = el.shadowRoot;
@@ -72,6 +75,7 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
+  const guarded = (facts) => facts.passwordInputs !== 0 || facts.hasFrames !== false || facts.loginUrl;
   const signIn = () => pageContext().passwords.some(shown);
   const clip = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 80);
   const labelOf = (el) => {
@@ -80,6 +84,7 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
   };
   const fieldInfo = (el, facts = pageContext()) => ({
     type: (el.getAttribute("type") || "text").toLowerCase(),
+    wasPassword: seenPasswords.has(el),
     autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase(),
     loginContact: facts.loginUrl && el.tagName === "INPUT" && ["email", "tel"].includes(el.type) &&
       facts.passwords.some((password) => password.form === el.form),
@@ -178,13 +183,19 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
   if (!matches.length) return { ok: false, error: "no element matches " + selector };
   if (matches.length > 1) return { ok: false, error: matches.length + " elements match " + selector + "; use the `sel` from snapshot" };
   // The control that acts when this is clicked: the button or link around it.
-  const el = matches[0].closest("button, a[href], input, select, textarea, [role=button]") || matches[0];
+  const labelled = matches[0].closest("label")?.control;
+  const labelledToggle = labelled?.matches('input[type="checkbox"], input[type="radio"]') ? labelled : null;
+  const el = matches[0].closest("button, a[href], input, select, textarea, [role=button]") || labelledToggle || matches[0];
   const tag = el.tagName;
   const type = (el.getAttribute("type") || "").toLowerCase();
   const isField = (tag === "INPUT" && !["submit", "button", "image", "reset", "checkbox", "radio"].includes(type)) ||
     tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
   const isToggle = tag === "INPUT" && ["checkbox", "radio"].includes(type);
   const inputControl = isField || isToggle;
+  // A native value change skips site handlers that could reveal a secret or send a form.
+  const writesWithHandlers = () => ["onclick", "oninput", "onchange", "onfocus", "onfocusin"]
+    .some((name) => el.hasAttribute(name));
+  const needsOperator = { ok: false, error: "this field has an action the operator must perform" };
   if (action === "describe") {
     const near = () => labelOf(el) || (el.previousElementSibling ? clip(el.previousElementSibling.innerText) : "");
     const human = clip(el.innerText) || clip(el.getAttribute("aria-label")) || near() ||
@@ -260,16 +271,18 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     return { ok: true };
   }
   if (action === "toggle") {
-    if (!isToggle || secretWhy(el)) return { ok: false, error: "refusing to change this choice field" };
-    el.scrollIntoView({ block: "center" });
-    if (!el.isConnected || !samePage() || el.type !== type || secretWhy(el, loginContext())) {
-      return { ok: false, error: "the choice field changed or is protected" };
-    }
-    el.click();
+    if (!isToggle || el.matches(":disabled")) return { ok: false, error: "refusing to change this choice field" };
+    const labels = [...el.labels].map((label) => label.innerText).join(" ");
+    const words = [el.id, el.name, el.getAttribute("title"), el.getAttribute("aria-label"),
+      ...((el.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => document.getElementById(id)?.innerText)),
+      labels].join(" ");
+    const reveals = /(?:^|\s)(?:show|reveal|unmask|visibility)(?:\s|$)|(?:show|reveal|unmask|toggle|hide).{0,24}(?:pass(?:word)?|pwd|pw)|(?:password|pwd|pw).{0,24}(?:show|reveal|unmask|visibility)|表示する|(?:パスワード|暗証).{0,12}(?:表示|隠す)/i;
+    if (guarded(pageContext()) && (reveals.test(words) || writesWithHandlers())) return needsOperator;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked").set.call(el, type === "radio" || !el.checked);
     return { ok: true };
   }
   if (action === "click") {
-    if (signIn() || pageContext().loginUrl) {
+    if (pageContext().passwords.length || pageContext().loginUrl) {
       return { ok: false, error: "sign-in page: this control needs the operator" };
     }
     el.scrollIntoView({ block: "center" });
@@ -292,7 +305,11 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     }
     const why = secretWhy(el);
     if (why) return refuse(why);
-    el.focus();
+    if (el.matches(":disabled") || el.readOnly) return { ok: false, error: "this field cannot be edited" };
+    const protectedPage = guarded(pageContext());
+    if (protectedPage && writesWithHandlers()) return needsOperator;
+    const isSelect = tag === "SELECT";
+    if (!protectedPage && !isSelect) el.focus();
     // Focus handlers can synchronously change the form before the write.
     const current = loginContext();
     const afterFocus = secretWhy(el, current);
@@ -300,12 +317,24 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     if (!el.isConnected || !samePage() || (el.getAttribute("type") || "").toLowerCase() !== type) {
       return { ok: false, error: "the field or page changed before input" };
     }
-    const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype
-      : tag === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
-    setter.call(el, value); // works with React-controlled inputs too
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    if (isSelect) {
+      const options = [...el.options];
+      const normal = (text) => text.replace(/\s+/g, " ").trim();
+      const exact = options.filter((option) => option.value === value);
+      const matches = exact.length ? exact : options.filter((option) => normal(option.label) === normal(value));
+      if (matches.length !== 1 || matches[0].matches(":disabled")) {
+        return { ok: false, error: "choose one enabled option by its value or label" };
+      }
+      el.selectedIndex = matches[0].index;
+    } else {
+      const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+      setter.call(el, value);
+      if (!protectedPage && !guarded(current)) {
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
     return { ok: true };
   }
   return { ok: false, error: "unknown page action " + action };
