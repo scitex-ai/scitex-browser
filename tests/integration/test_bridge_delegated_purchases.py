@@ -216,7 +216,7 @@ def test_operator_opened_tabs_stay_outside_the_agents_group(shared_page):
 @pytest.mark.parametrize("command", ["open", "click"], ids=["redirect", "link"])
 def test_protected_navigation_needs_selection_on_operator_tabs(shared_page, command):
     # Arrange
-    context, _, tab, tab_id, _, run = shared_page
+    context, _, tab, tab_id, state, run = shared_page
     mail = "https://mail.example.test/"
     redirect = "https://ordinary.example.test/redirect"
     context.route(
@@ -239,6 +239,8 @@ def test_protected_navigation_needs_selection_on_operator_tabs(shared_page, comm
     navigation = run(command, **args[command])
     read = run("snapshot")
     listing = next(item for item in run("list")["tabs"] if item["tabId"] == tab_id)
+    state(["mail.example.test"])
+    selected = run("snapshot")
 
     # Assert
     assert (
@@ -247,12 +249,14 @@ def test_protected_navigation_needs_selection_on_operator_tabs(shared_page, comm
         "title" in navigation,
         read["ok"],
         listing["title"],
+        selected["ok"],
     ) == (
         mail,
         False,
         False,
         False,
         "",
+        True,
     )
 
 

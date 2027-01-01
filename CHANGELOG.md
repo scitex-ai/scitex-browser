@@ -15,8 +15,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `watch` reports when a matching permission appears.
 - The side panel shows the agent name and task. The operator can choose to
   receive requests from agents outside the allowlist. This option starts off.
-  The launcher supplies the agent name as a label. Actions such as purchases,
-  sending and publishing still require confirmation.
+  The launcher supplies the agent name as a label. The operator can delegate
+  selected sites for 30 minutes. During that time, supported purchases,
+  sending and publishing on those sites can proceed without another prompt.
 
 ### Fixed
 

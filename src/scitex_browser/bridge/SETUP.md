@@ -369,9 +369,10 @@ The panel shows the current session name and action. Use `--task "Save receipts"
 for a more specific description. The panel and audit use the name the launcher
 sets in `SCITEX_CARDS_AGENT_ID`. The command stops if that variable is missing or empty.
 The name is a label. Agents running as the same user on the same machine can
-set it to someone else's name. Bridge still asks the operator each time it
-recognizes a payment, a send, or a publish action on a site, even on tabs where
-the operator has turned off routine questions.
+set it to someone else's name. On sites the operator delegates, supported
+payments, orders, sending and publishing can proceed without another prompt.
+Any declared destination must also be selected. The operator can set spending
+limits in the panel.
 
 The panel switch **他の担当からの利用申請** starts off. The relay administrator
 can issue a job credential in its private `job-credentials.json` registry,
