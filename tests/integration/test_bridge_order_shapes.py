@@ -123,3 +123,79 @@ def test_ordinary_controls_remain_available(shared_page, path, text, html):  # n
 
     # Assert
     assert result["ok"], result.get("error")
+
+
+RECEIPTS = [
+    "領収書",
+    "領収書をダウンロード",
+    "領収書を発行する",
+    "領収書 PDF",
+    "請求書を表示",
+    "ご利用明細を見る",
+    "支払い明細書をダウンロード",
+    "PDFをダウンロード",
+    "ダウンロード",
+    "Download receipt",
+    "View invoice",
+    "Download invoice (PDF)",
+]
+BROWSING = ["次のページ", "2", "2026年12月", "もっと見る", "English"]
+
+
+@pytest.mark.parametrize("path", ["/billing", "/orders/12"])
+@pytest.mark.parametrize(
+    "words,form_attributes",
+    [(word, "method=post action='/orders/12/file'") for word in RECEIPTS]
+    + [(word, "") for word in BROWSING],
+)
+def test_receipts_are_fetched_without_limits(shared_page, words, form_attributes, path):  # noqa: F811
+    # Arrange
+    context, worker, tab, _, state, run = shared_page
+    # A receipt may be sent by a form; turning a page is a script button.
+    form = f"<form {form_attributes} onsubmit='event.preventDefault();window.got=1'>"
+    context.route(
+        "https://receipts.example/**",
+        lambda r: r.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f"<p>合計 980 円</p>{form}<button id=order>{words}</button></form>",
+        ),
+    )
+    tab.goto("https://receipts.example" + path)
+    worker.evaluate("() => chrome.storage.local.remove(['purchaseCaps'])")
+    state(["receipts.example"])
+    # Act
+    result = run("click", selector="#order")
+
+    # Assert
+    assert (result["ok"], tab.evaluate("window.got")) == (True, 1), result.get("error")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "請求書を支払う",
+        "領収書を発行して注文する",
+        "Pay invoice",
+        "Download now and pay",
+        "請求書払いで確定",
+        "領収書ありで購入",
+    ],
+)
+def test_receipt_words_do_not_carry_an_order(shared_page, words):  # noqa: F811
+    # Arrange
+    context, worker, tab, _, state, run = shared_page
+    context.route(
+        "https://receipts.example/**",
+        lambda r: r.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f"<p>合計 980 円</p><button id=order onclick='window.ordered=1'>{words}</button>",
+        ),
+    )
+    tab.goto("https://receipts.example/step3")
+    worker.evaluate("() => chrome.storage.local.remove(['purchaseCaps'])")
+    state(["receipts.example"])
+    # Act
+    run("click", selector="#order")
+
+    # Assert
+    assert tab.evaluate("window.ordered || 0") == 0

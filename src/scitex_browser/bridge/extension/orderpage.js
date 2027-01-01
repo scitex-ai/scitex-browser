@@ -38,10 +38,40 @@ export function pageOrder(cfg) {
     if (m) totals.push({ element: el, amount: Number((m[1] || m[2]).replace(/,/g, "")) });
   }
 
-  // For the limits only: does the page show any sum to pay, in any currency?
-  const sumRe = cfg.anySum && new RegExp("(?:^|\\s)(?:" + cfg.anySum + ")\\s*:?\\s*(?:\\([^)]{1,10}\\))?\\s*:?\\s*(?:(?:US)?[¥$€£₩]\\s*[0-9]|(?:JPY|USD|EUR|GBP|CNY|AUD|CAD|KRW|HKD|SGD|CHF)\\s*[0-9]|[0-9][0-9.,]*\\s*(?:円|ドル|ユーロ|JPY|USD|EUR|GBP|CNY|AUD|CAD|KRW|HKD|SGD|CHF))", "i");
-  const sumShown = !!sumRe && [...document.querySelectorAll("tr, li, div, p, span, td, dl, section, strong, b, h1, h2, h3, h4")]
-    .some((el) => (el.textContent || "").length <= 300 && shown(el) && sumRe.test(clip(el.innerText, 300).normalize("NFKC")));
+  // For the limits only, on a store nobody reviewed: what kind of page is this?
+  // sumShown: a sum to pay, in any currency. priceShown: any amount of money at all.
+  // payFrame: a frame that takes a card. Frames of the same site and open shadow
+  // trees are read too.
+  let sumShown = false, priceShown = false, payFrame = false;
+  if (cfg.sumWord) {
+    const code = "(?:JPY|USD|EUR|GBP|CHF|AUD|CAD|CNY|KRW|SGD|HKD|NZD|INR|TWD|SEK|NOK|DKK)";
+    const money = new RegExp("[¥$€£₩₹]\\s*[0-9]|\\b" + code + "\\s*[0-9]|[0-9]\\s*(?:円|ドル|ユーロ|ウォン|€|" + code + "\\b)", "i");
+    const sumWord = new RegExp(cfg.sumWord, "i");
+    const payFrameRe = /card|payment|checkout|決済|支払|カード/i;
+    const read = (root, depth) => {
+      for (const el of root.querySelectorAll("*")) {
+        if (sumShown && payFrame) return;
+        if (depth < 4 && el.shadowRoot) read(el.shadowRoot, depth + 1);
+        if (el.tagName === "IFRAME") {
+          if (!shown(el)) continue;
+          if (payFrameRe.test([el.title, el.name, el.getAttribute("src")].join(" "))) payFrame = true;
+          let inner = null;
+          try { inner = el.contentDocument; } catch (e) { inner = null; }
+          if (inner && depth < 4) read(inner, depth + 1);
+          continue;
+        }
+        if (sumShown || /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION)$/.test(el.tagName)) continue;
+        const values = [el, ...el.querySelectorAll("input")].filter((f) => f.tagName === "INPUT" && /^(?:text|number)$/.test(f.type)).map((f) => f.value).join(" ");
+        const raw = ((el.textContent || "") + " " + values).normalize("NFKC");
+        if (raw.length > 300 || !money.test(raw) || !shown(el)) continue;
+        const text = clip((el.innerText || "") + " " + values, 300).normalize("NFKC");
+        if (!money.test(text)) continue;
+        priceShown = true;
+        if (text.length <= 80 && sumWord.test(text)) sumShown = true;
+      }
+    };
+    read(document, 0);
+  }
 
   const items = [];
   for (const node of first(cfg.items, document).slice(0, 30)) {
@@ -87,7 +117,7 @@ export function pageOrder(cfg) {
     .map(({ amount }) => amount);
   return {
     ok: true, url: location.href, totals: cfg.generic ? amounts : [...new Set(amounts)],
-    items, address, cardEntry, orderButtons, recurring, ambiguous, sumShown,
+    items, address, cardEntry, orderButtons, recurring, ambiguous, sumShown, priceShown, payFrame,
     generic: cfg.generic === true, addressAmbiguous: where.length > 1,
   };
 }
