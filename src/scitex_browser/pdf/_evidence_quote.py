@@ -6,13 +6,34 @@ from ._marked_png import _draw_boxes
 
 
 def normalize_quote(text: str) -> str:
-    """Collapse whitespace while preserving case and punctuation."""
-    return " ".join(text.split())
+    """Collapse whitespace while preserving case and punctuation.
+
+    A line break inside unspaced Japanese prose is dropped, as in the printed text.
+    """
+    parts = []
+    for line in filter(None, (" ".join(part.split()) for part in text.splitlines())):
+        if parts and not _unspaced(parts[-1][-1], line[0]):
+            parts.append(" ")
+        parts.append(line)
+    return "".join(parts)
+
+
+def _unspaced(*letters):
+    return any(east_asian_width(letter) in "WF" for letter in letters)
+
+
+def _continues(before, after):
+    """Recognize vertically adjacent lines in the same column."""
+    x0, y0, x1, y1 = before
+    left, top, right, bottom = after
+    height = max(y1 - y0, bottom - top)
+    return min(x1, right) > max(x0, left) and -height / 2 <= top - y1 <= height
 
 
 def _printed_text(document, flags):
     text = []
     positions = []
+    previous = None
     for page in document:
         lines = (
             line
@@ -25,17 +46,22 @@ def _printed_text(document, flags):
             if not characters:
                 continue
             first = characters[0]["c"]
-            if text and first and not first.isspace() and not text[-1].isspace():
+            if previous and (
+                previous[0] != page.number or not _continues(previous[1], line["bbox"])
+            ):
+                # Texts that stand apart are no sentence: no quotation holds a line feed.
+                text.append("\n")
+                positions.append(None)
+            elif text and first and not first.isspace() and not text[-1].isspace():
                 # A PDF line break can be inside unspaced Japanese prose.
-                if not any(
-                    east_asian_width(letter) in "WF" for letter in (text[-1], first[0])
-                ):
+                if not _unspaced(text[-1], first[0]):
                     text.append(" ")
                     positions.append(None)
+            previous = page.number, line["bbox"]
             for char in characters:
                 for letter in char["c"]:
                     if letter.isspace():
-                        if text and text[-1] != " ":
+                        if text and text[-1] not in " \n":
                             text.append(" ")
                             positions.append(None)
                     else:

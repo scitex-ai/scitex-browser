@@ -30,10 +30,16 @@ requested and final URLs, capture time in UTC, quotation, page numbers, box
 coordinates in PDF points, and SHA-256 of the PDF and PNG files. The JSON can
 accompany a local verification record.
 
+The capture can reach HTTP and HTTPS addresses on your local network. Run it
+only with trusted addresses. Both URLs in ``capture.json`` keep the query string
+(the part after ``?``), which can contain an access key. The PNG preview also
+shows the final URL. Keep these files local when a URL includes a secret.
+
 Copy the quote as printed. Matching uses selectable PDF text with the same
-case and punctuation. Whitespace and line wraps are handled, but scanned
-images and some complex layouts need manual review. If the quote is missing
-or repeated, the function raises an error and leaves no evidence folder.
+case and punctuation. Copying a Japanese quote across adjacent lines is
+supported. Matching stops at page breaks and gaps between text regions.
+Scans and complex layouts need manual review. If the quote is missing or
+repeated, the function raises an error and leaves no evidence folder.
 
 To mark a PNG captured by the Bridge, use ``mark_screenshot`` with pixel
 coordinates from that PNG. It draws the same boxes on a separate file.

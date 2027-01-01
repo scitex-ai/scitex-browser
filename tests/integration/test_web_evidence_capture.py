@@ -18,9 +18,9 @@ pytest.importorskip("pymupdf")
 
 class _ArticleHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/start":
+        if self.path == "/start?from=fixture":
             self.send_response(302)
-            self.send_header("Location", "/article")
+            self.send_header("Location", "/article?example=fixture")
             self.end_headers()
             return
         self.send_response(200)
@@ -56,7 +56,7 @@ def test_capture_records_redirect_time_and_both_pdf_hashes(article, tmp_path):
 
     # Act
     bundle = save_web_evidence(
-        base + "/start", "A single quotation.", output, executable_path=browser
+        base + "/start?from=fixture", "A single quotation.", output, executable_path=browser
     )
     record = json.loads((bundle / "capture.json").read_text())
     actual = {
@@ -78,8 +78,8 @@ def test_capture_records_redirect_time_and_both_pdf_hashes(article, tmp_path):
         ],
     ) == (
         output,
-        base + "/start",
-        base + "/article",
+        base + "/start?from=fixture",
+        base + "/article?example=fixture",
         timedelta(0),
         actual,
         "A single quotation.",

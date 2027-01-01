@@ -1,4 +1,4 @@
-"""Capture a public web page and its quoted text as a local PDF bundle."""
+"""Capture a web page and its quoted text as a local PDF bundle."""
 
 import asyncio
 import hashlib
@@ -65,7 +65,7 @@ async def save_web_evidence_async(
         or address.password is not None
     ):
         raise ValueError(
-            "Supply a public HTTP or HTTPS article URL without credentials."
+            "Supply an HTTP or HTTPS article URL without embedded credentials."
         )
     normalized = normalize_quote(quote)
     if not normalized:
