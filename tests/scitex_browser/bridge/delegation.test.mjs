@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { authorize, GROUP_TITLE, UNLOCK_MS } from "../../../src/scitex_browser/bridge/extension/guard.js";
-import { popupGroup } from "../../../src/scitex_browser/bridge/extension/group.js";
+import { keepNewTabPrivate } from "../../../src/scitex_browser/bridge/extension/group.js";
 import { ownsTab } from "../../../src/scitex_browser/bridge/extension/tabowners.js";
 import { confirmReason } from "../../../src/scitex_browser/bridge/extension/confirm.js";
 import {
@@ -33,11 +33,6 @@ test("agent-created tabs use the site selection while they belong to the group",
   assert.deepEqual(delegationRows(record, { ...ctx, tabs }).map((row) => row.tabId), [8]);
 });
 
-test("a popup can join only the group of a verified grouped opener", () => {
-  const child = { ...page(8, "marked.example", -1), openerTabId: selected.id };
-  assert.deepEqual([popupGroup(child, selected, [group]), popupGroup(child, { ...selected, groupId: -1 }, [group])], [7, null]);
-});
-
 test("site navigation restores consent on return, and a new check keeps the original deadline", () => {
   const away = { ...ctx, tabs: [page(1, "other.example")] };
   const next = changeHost(record, away, "other.example", true);
@@ -64,7 +59,7 @@ test("Bitwarden stays blocked even in the group and even with a delegated comman
   [false, false, false]);
 });
 
-test("payments, sending and publishing skip the question only with a checked destination", () => {
+test("known destinations must be selected and a page can handle its own Send button", () => {
   const elements = ["Buy", "Send", "Publish"].map((label) => ({ label, formAction: selected.url }));
   const check = (element) => confirmReason({ cmd: "click", element, noAsk: true, delegated: delegatesAction(record, selected.url, "", element) });
   assert.deepEqual(elements.map((el) => [
@@ -72,7 +67,7 @@ test("payments, sending and publishing skip the question only with a checked des
     check({ ...el, formAction: another.url }) === "",
     check({ ...el, frameDestination: another.url }) === "",
     check({ ...el, formAction: "" }) === "",
-  ]), elements.map(() => [true, false, false, false]));
+  ]), [[true, false, false, false], [true, false, false, true], [true, false, false, false]]);
 });
 
 test("only the creator in the same group and job can close a tab", () => {
@@ -89,4 +84,20 @@ test("order details are readable without approving a purchase", () => {
   const urls = ["https://shop.example/orders/123", "https://shop.example/account/order-details?number=123",
     "https://shop.example/orders/123/confirm"];
   assert.deepEqual(urls.map((targetUrl) => Boolean(confirmReason({ cmd: "open", targetUrl }))), [false, false, true]);
+});
+
+test("personal New Tab inherited from a grouped tab is removed from the group", async () => {
+  // Arrange
+  const child = { id: 8, groupId: group.id, openerTabId: selected.id, pendingUrl: "chrome://newtab/" };
+  const removed = [];
+  globalThis.chrome = {
+    tabGroups: { query: async () => [group] },
+    tabs: { get: async () => child, ungroup: async (id) => removed.push(id) },
+  };
+
+  // Act
+  await keepNewTabPrivate(child);
+
+  // Assert
+  assert.deepEqual(removed, [child.id]);
 });

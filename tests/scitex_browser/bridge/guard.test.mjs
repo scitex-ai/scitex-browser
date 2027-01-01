@@ -135,7 +135,7 @@ test("the handler re-checks on fresh browser data immediately before it acts", a
 });
 
 test("ONE NEW TAB: group.js alone makes the missing group, with one tab of its own", async () => {
-  const g = (await code("group.js")).split("export function popupGroup")[0];
+  const g = (await code("group.js")).split("export async function keepNewTabPrivate")[0];
   assert.deepEqual([...g.matchAll(/chrome\.(\w+)\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1] + "." + m[2], m[3]]), [
     ["tabGroups.query", "{}"], ["tabs.create", "{ url: ask.targetUrl, active: false }"],
     ["tabs.group", "{ tabIds: [tab.id] }"], ["tabGroups.update", "id, { title: GROUP_TITLE }"],
@@ -174,6 +174,11 @@ test("AGENTS CANNOT TOUCH HIS TABS: no other source creates, moves or groups a t
       // panel. What it may do with these four is pinned in attention.test.mjs.
       if (name === "capture.js" && ["captureVisibleTab", "chrome.windows", "active: true"].includes(api)) continue;
       if (name === "group.js" && ["chrome.tabs.create", "chrome.tabs.group"].includes(api)) continue; // pinned above
+      if (name === "group.js" && api === "chrome.tabs.ungroup") {
+        assert.match(text, /if \(tab\.groupId !== groupId\) return;\s*const current = await chrome\.tabs\.get\(tab\.id\);\s*if \(current\.groupId === groupId\) await chrome\.tabs\.ungroup\(tab\.id\);/);
+        assert.equal([...text.matchAll(/chrome\.tabs\.ungroup\(/g)].length, 1);
+        continue;
+      }
       if (name === "attention.js" && ["chrome.sidePanel.open", "chrome.notifications", "chrome.windows", "active: true"].includes(api)) continue;
       assert.equal(text.includes(api), false, name + ": " + api);
     }
@@ -408,7 +413,7 @@ test("FLOOR A: a denied tab in the group gets one chat line with the reason, and
   assert.match(chat, /if \(Object\.prototype\.hasOwnProperty\.call\(s\.noticed, key\)\) return;/); // said once
   const bg = await code("background.js");
   assert.match(bg, /url: c \? "\(denied: " \+ c \+ "\)" : x\.url/);
-  assert.match(bg, /const c = d && d\.tier === 2 \? denialReason\(d\) : webUrl\(x\.url\)/);
+  assert.match(bg, /const c = restricted \? "[^"]+" :\s*d\?\.tier === 2 \? denialReason\(d\) : webUrl\(x\.url\)/);
 });
 
 // ============================================ FLOOR B: secret fields, sign-in

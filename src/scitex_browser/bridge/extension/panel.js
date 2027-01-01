@@ -201,7 +201,7 @@ function renderCaps(st) {
   const p = st.purchase || {};
   $("capInfo").textContent = p.caps
     ? "現在: 1回 " + yen(p.caps.perOrder) + " ／ 24時間 " + yen(p.caps.perWindow) + (p.spent == null ? "" : "（使用済み " + yen(p.spent) + "）")
-    : "未設定（購入はできません）";
+    : "未設定（任せたサイトで購入できます）";
 }
 const capsDone = (r) => {
   if (r && r.ok) return render();

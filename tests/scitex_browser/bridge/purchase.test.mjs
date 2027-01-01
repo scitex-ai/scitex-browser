@@ -68,12 +68,14 @@ test("MERCHANT: one exact host on a reviewed list; a look-alike gets nothing", (
   for (const name of ["purchase.js", "orderpage.js"]) assert.equal(/chrome\.|storage|import\(|fetch\(/.test(await0(name)), false, name);
 });
 
-test("MERCHANT: nothing is operated there until the owner allows the host, and only he can", () => {
+test("MERCHANT: a shared tab uses the merchant rules and a tab outside the group is refused", () => {
   const group = { id: 5, title: "SciTeX Agents" };
   const tab = { id: 1, groupId: 5, url: URL_REVIEW };
   const base = { allowWrite: true, paused: false, expired: false, access: true, tab, group, pinnedGroupId: 5, now: NOW };
   for (const cmd of ["snapshot", "click", "fill", "open"]) {
-    assert.equal(authorize({ ...base, cmd, targetUrl: URL_REVIEW, unlocks: [] }).ok, false, cmd);
+    const shared = authorize({ ...base, cmd, targetUrl: URL_REVIEW, unlocks: [] });
+    const outside = authorize({ ...base, cmd, tab: { ...tab, groupId: -1 }, targetUrl: URL_REVIEW });
+    assert.deepEqual([shared, outside.ok], [{ ok: true, unlocked: M }, false], cmd);
   }
   const unlocks = [{ host: M, tabId: 1, tier: 1, since: NOW, until: NOW + 60000 }];
   assert.deepEqual(authorize({ ...base, cmd: "click", unlocks }), { ok: true, unlocked: M });
@@ -213,16 +215,16 @@ test("QUESTION: built from the page - items, quantity, total, address; the addre
   assert.equal(yen(1234567), "￥1,234,567");
 });
 
-test("QUESTION: always asked, no skip, no timer, no site permission answers it; nothing from the agent is in it", () => {
+test("QUESTION: outside site delegation, each order has its own approval", () => {
   const bg = cache["background.js"];
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  const block = handle.slice(handle.indexOf("} else if (buy) {"), handle.indexOf("} else if (confirmReason("));
+  const block = handle.slice(handle.indexOf("} else if (buy && !delegatedPurchase) {"), handle.indexOf("} else if (confirmReason("));
   assert.match(block, /const wait = await queued\(msg, approved, t\.tab, purchaseQuestion\(agent, buy\.merchant, buy\.order, buy\.caps, buy\.spent\), "purchase",\s*\[buy\.merchant, orderKey\(buy\.order\)\]\);/);
   assert.match(block, /if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*confirmed = "asked";/);
   for (const bad of ["skipNow", "skipApplies", "unlocked", "actUntil", "timerState", "confirmReason", "args."]) assert.equal(block.includes(bad), false, bad);
   // `buy` comes from one place, the gate, which reads the page itself
   assert.equal([...handle.matchAll(/buy = /g)].length, 2); // `let buy = null` and the gate's result
-  assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject \}\);\s*if \(g\.refuse\) return \{ ok: false, error: "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
+  assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject, delegated: delegatedPurchase \}\);\s*if \(g\.refuse\) return \{ ok: false, error: "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
   // the gate runs before any question, so a refusal is never a question
   assert.ok(handle.indexOf("purchaseGate(") < handle.indexOf("queued(", handle.indexOf("let buy = null;")));
   // the host decision (pause, timer, group, denylist, --allow-write) comes first and again after his answer
@@ -243,11 +245,13 @@ test("ONE YES = ONE ORDER: read again just before the press; any difference canc
   }
   const bg = cache["background.js"];
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  const again = handle.indexOf("const again = await purchaseGate({ tab: t.tab, element: await describe(), inject });");
-  assert.ok(again > handle.lastIndexOf("\n  t = await check(msg, args);") && again < handle.indexOf("switch (cmd)"));
-  assert.match(handle, /if \(!again\.buy \|\| again\.buy\.merchant !== buy\.merchant \|\| orderKey\(again\.buy\.order\) !== orderKey\(buy\.order\)\) \{\s*return \{ ok: false, error: "denied: the order changed after the operator answered; nothing was pressed" \};/);
-  // one press, of a real button, counted against the cap before it is made
-  assert.match(handle, /if \(buy\) await ledgerAdd\(\{ ts: Date\.now\(\), total: buy\.order\.total, merchant: buy\.merchant \}\);\s*const action = press \|\| buy \? "press" [^;]+;/);
+  const again = handle.indexOf("const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase });");
+  const reserve = handle.indexOf("const recorded = await ledgerAdd(");
+  const latest = handle.indexOf("const latest = await check(msg, args);", reserve);
+  const press = handle.indexOf("return inject(tab.id, pageAct, pageArgs);", latest);
+  assert.ok(again > handle.indexOf("switch (cmd)") && reserve > again && latest > reserve && press > latest);
+  assert.match(handle, /orderKey\(again\.buy\.order\) !== orderKey\(buy\.order\)/);
+  assert.match(handle, /const action = press \|\| buy \? "press" /);
   assert.match(handle, /const pageArgs = \[action, /);
   // a press never takes the way of a field edit
   assert.match(handle, /if \(element\.hasPassword && \(action === "fill" \|\| action === "toggle"\)\) \{/);
@@ -286,7 +290,7 @@ test("GATE: what a click on a merchant page becomes", async () => {
   const other = { id: 2, url: "https://shop.example.jp/cart" };
   assert.match((await purchaseGate({ tab: other, element: button(), inject: inject(page()) })).refuse, /reviewed list/);
   assert.deepEqual(await purchaseGate({ tab: other, element: button({ label: "検索" }), inject: inject(page()) }), {});
-  assert.deepEqual(seen.length, 1); // only the one-step refusal on the merchant read the page
+  assert.equal(seen.length, 0); // the page is read only for controls that can proceed
   // no caps stored: refused
   globalThis.chrome = fakeChrome({});
   assert.match((await purchaseGate({ tab, element: button(), inject: inject(page()) })).refuse, /no spending cap is set/);
@@ -347,7 +351,7 @@ test("AUDIT: origin, a hash of the item summary, total, time, agent - no address
   assert.equal(auditRecord("click", {}, { ok: true, order: { items: "not-a-hash", total: "1" } }, "", "a").order.items, "");
   assert.equal(auditRecord("click", {}, { ok: true }, "", "a").order, undefined);
   const bg = cache["background.js"];
-  assert.match(bg, /\.\.\.\(buy \? \{ order: await orderReceipt\(buy\.merchant, buy\.order\) \} : \{\}\)/);
+  assert.match(bg, /\.\.\.\(buy \? \{ order: await orderReceipt\(buy\.merchant, buy\.order, new URL\(tab\.url\)\.origin\) \} : \{\}\)/);
   // a change of the caps is audited too
   assert.match(bg, /cmd: "owner-purchase-caps", ok: true, by: "owner \(side panel\)"/);
 });
@@ -362,7 +366,7 @@ test("PAYMENT PAGES: processors, banks and sign-in providers stay refused; leavi
     assert.match(d.reason, /^hard-denied site/, url);
   }
   const bg = cache["background.js"];
-  assert.match(bg, /if \(buy && merchantOf\(out\.url\) !== buy\.merchant\) \{\s*out\.ownersHands = true;\s*out\.note = LEFT_MERCHANT;/);
+  assert.match(bg, /if \(buy && \(!webUrl\(out\.url\) \|\| new URL\(out\.url\)\.hostname !== buy\.merchant\)\) \{\s*out\.ownersHands = true;\s*out\.note = LEFT_MERCHANT;/);
   assert.match(bg, /if \(urlDenial\(tab\.url \|\| ""\)\.tier === 2\) \{\s*out\.ownersHands = true;/);
 });
 
@@ -374,4 +378,28 @@ test("PANEL: the caps are typed by him; no permission was added", async () => {
   const m = JSON.parse(await src("manifest.json"));
   assert.deepEqual([...m.permissions].sort(), ["alarms", "notifications", "scripting", "sidePanel", "storage", "tabGroups"]);
   for (const name of Object.keys(cache)) assert.equal(/chrome\.debugger|\bfetch\(|XMLHttpRequest/.test(cache[name]), false, name);
+});
+
+test("only one simultaneous order can reserve the remaining 24-hour budget", async () => {
+  // Arrange
+  const caps = { perOrder: 5000, perWindow: 5000 };
+  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 5000] });
+  const order = { ts: NOW, total: 3980, merchant: M };
+
+  // Act
+  const reservations = await Promise.all([ledgerAdd(order, caps), ledgerAdd(order, caps)]);
+
+  // Assert
+  assert.deepEqual([reservations, await readLedger()], [[true, false], [order]]);
+});
+
+test("an order of unknown value counts against a new cap until the window ends", () => {
+  // Arrange
+  const ledger = [{ ts: NOW, total: null, merchant: "shop.example.test" }];
+
+  // Act
+  const spent = [spentInWindow(ledger, NOW + 1), spentInWindow(ledger, NOW + PURCHASE_WINDOW_MS)];
+
+  // Assert
+  assert.deepEqual(spent, [Infinity, 0]);
 });

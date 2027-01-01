@@ -2,27 +2,11 @@
 //
 // Connects OUT to the local bridge on the loopback interface, using a pairing
 // secret this worker generates itself and keeps in chrome.storage, and runs
-// agent commands on the tabs the operator has placed in the agent tab group.
-// Every command passes authorize() in guard.js, against tab and group data
-// read fresh from the browser, when it arrives and again immediately before it
-// acts. This worker never moves or closes tabs, never touches a tab the operator did
-// not put in the group, and never opens a window. When the group is missing it makes
-// it again with one new tab (group.js). A tab is activated only by his own click on the toolbar icon or on a notification,
-// to show him the agent group (attention.js); never for an agent command.
+// agent commands in the SciTeX Agents group. It checks the live group,
+// page and site delegation before acting.
 //
-// Operator-only controls (pairing, pause, timer, chat, yes/no answers, the
-// 30-minute unlock of a mail or console site, and the 30-minute no-ask of one
-// tab) arrive from the side panel page of this extension only (isPanelSender).
-// No agent command reaches them.
-//
-// What is kept where:
-//   chrome.storage.local    pairing secret and its time, paused, the optional timer's end;
-//                           for the moment of a reload he approved, the hand-over (carry.js)
-//   chrome.storage.session  the chat of the current conversation (chat.js);
-//                           the owner's unlocks (unlockstore.js)
-//                           the owner's no-asks, 30 minutes each (noaskstore.js)
-// There is no key, anywhere, that turns the yes/no question off for good, and
-// nothing turns it off for money.
+// The extension panel is the only place to pair, pause, set limits,
+// delegate sites, or answer a queued question.
 
 import {
   GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, authorize, webUrl,
@@ -33,10 +17,10 @@ import {
 } from "./guard.js";
 import { urlDenial } from "./denylist.js";
 import { unlockedQuestion } from "./unlock.js";
-import { merchantOf, purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
+import { purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
 import { purchaseGate, ledgerAdd } from "./purchasestore.js";
 import { listen } from "./attention.js";
-import { groupPopup, openOwnGroup } from "./group.js";
+import { keepNewTabPrivate, openOwnGroup } from "./group.js";
 import {
   APPROVALS_COMMAND, PENDING, RUNNING, DENIED, cancelled, controlPrint,
   agentView, ownItem,
@@ -57,7 +41,7 @@ import { unlocksNow, relock, reportNoAsks, delegateStart, delegateUpdate, delega
 import { delegatesAction, delegatesUrl } from "./delegation.js";
 import { clickWithPopupCheck } from "./popup.js";
 import { capturePage } from "./capture.js";
-import { forgetTabOwner, ownsTab, rememberTabOwner } from "./tabowners.js";
+import { forgetTabOwner, ownsTab, rememberTabOwner, isBridgeCreatedTab } from "./tabowners.js";
 import { currentDelegation } from "./delegationstore.js";
 import { paint, CHANGED, queued, settled, sweepApprovals, denyAllConfirms, question } from "./queue.js";
 
@@ -111,6 +95,11 @@ async function newConversation() {
 
 
 
+// Protected sites need a current selection on tabs added by the bridge.
+function protectedWithoutSelection(selection, url) {
+  return urlDenial(url).tier === 1 && !delegatesUrl(selection, url);
+}
+
 // ----------------------------------------------------------------- dispatch
 async function check(msg, args) {
   const t = await resolveTarget(args);
@@ -124,6 +113,17 @@ async function check(msg, args) {
     tab: t.tab, group: t.group, pinnedGroupId: t.pinnedGroupId, targetUrl: args.url,
     unlocks, now: Date.now(), delegated: !!delegation,
   });
+  if (decision.ok) {
+    const liveSelection = selection?.until > Date.now() ? selection : null;
+    const opensProtected = (msg.cmd === "new-tab" ||
+      (msg.cmd === "open" && new URL(t.tab.url).hostname !== new URL(args.url).hostname)) &&
+      protectedWithoutSelection(liveSelection, args.url);
+    const readsProtected = t.tab && msg.cmd !== "list" && msg.cmd !== "new-tab" && msg.cmd !== "close-tab" &&
+      protectedWithoutSelection(liveSelection, t.tab.url) && await isBridgeCreatedTab(t.tab);
+    if (opensProtected || readsProtected) {
+      return { ...t, decision: { ok: false, reason: "the owner must select this protected site in the side panel" } };
+    }
+  }
   // His no-ask for this tab (noask.js): read fresh, like the unlocks.
   let grant;
   if (msg.job && msg.cmd !== "ask-browser" && decision.ok) {
@@ -150,6 +150,11 @@ const SIGN_IN = "denied: the operator handles sign-in and other buttons on this 
 
 // What the agent gets back after an action that may have landed on a sign-in page.
 async function landed(tab, extra) {
+  if (urlDenial(tab.url).tier === 1 && await isBridgeCreatedTab(tab) &&
+      protectedWithoutSelection(await currentDelegation(), tab.url)) {
+    return { ok: false, tabId: tab.id, error: "denied: the owner must select this protected site in the side panel",
+      ...(extra?.order ? { order: extra.order } : {}) };
+  }
   const out = { ok: true, tabId: tab.id, url: tab.url || "", title: tab.title || "", ...extra };
   if (isLoginUrl(tab.url || "")) {
     await loginNotice(tab);
@@ -222,9 +227,9 @@ async function openGroupedTab(msg, target, args, stopped, approved) {
         (delegated && !delegatesUrl(ready.selection, url))) return { ...CHANGED };
     const grouped = await chrome.tabs.get(tab.id);
     if (grouped.groupId !== groupId || stopped()) return { ...CHANGED };
+    await rememberTabOwner(tab.id, msg, groupId);
     await chrome.tabs.update(tab.id, { url });
     navigated = true;
-    await rememberTabOwner(tab.id, msg, groupId);
   } finally {
     if (!navigated) {
       const unused = await chrome.tabs.get(tab.id).catch(() => null);
@@ -418,24 +423,17 @@ async function handle(msg, stopped, approved) {
     }
   }
 
-  // Buying: only the final order button of a listed merchant, within the
-  // owner's caps, asked every time (purchase.js). Anything else that reads
-  // like placing an order is refused here, not asked.
-  let buy = null;
-  if (cmd === "click" && !press) {
-    const g = await purchaseGate({ tab: t.tab, element, inject });
-    if (g.refuse) return { ok: false, error: "denied: " + g.refuse, ...(g.ownersHands ? { ownersHands: true } : {}) };
-    buy = g.buy || null;
-  }
-
-  // Money and irreversible actions: one yes/no item each, every time. On a
-  // host he unlocked, every fill and every click that is not a plain link is
-  // asked, with what is about to be sent. Money and sending still require
-  // approval under no-ask, as do the sign-in press and the purchase above.
   const unlocked = t.decision.unlocked || "";
   const noAsk = t.noAsk === true;
   const navigation = cmd === "open" ? args.url : "";
   const delegated = delegatesAction(t.selection, t.tab.url, navigation, element);
+  const delegatedPurchase = delegated && !!element?.formAction;
+  let buy = null;
+  if (cmd === "click" && !press) {
+    const g = await purchaseGate({ tab: t.tab, element, inject, delegated: delegatedPurchase });
+    if (g.refuse) return { ok: false, error: "denied: " + g.refuse, ...(g.ownersHands ? { ownersHands: true } : {}) };
+    buy = g.buy || null;
+  }
   let confirmed = "";
   if (press) {
     // Never skipped, never answered by a timer or an unlock: his yes, this time.
@@ -444,8 +442,7 @@ async function handle(msg, stopped, approved) {
     if (wait) return wait;
     if (stopped()) throw new Stopped();
     confirmed = "asked";
-  } else if (buy && !delegated) {
-    // Never skipped, never answered by a timer or a site permission: his yes, for this order.
+  } else if (buy && !delegatedPurchase) {
     const wait = await queued(msg, approved, t.tab, purchaseQuestion(agent, buy.merchant, buy.order, buy.caps, buy.spent), "purchase",
       [buy.merchant, orderKey(buy.order)]);
     if (wait) return wait;
@@ -485,15 +482,6 @@ async function handle(msg, stopped, approved) {
       : element.isToggle ? now.isToggle : !now.signIn);
     if (!same || !still) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
   }
-  if (buy) {
-    // One yes = this order. The page, the caps and the record are read again; any difference cancels.
-    const again = await purchaseGate({ tab: t.tab, element: await describe(), inject });
-    if (!again.buy || again.buy.merchant !== buy.merchant || orderKey(again.buy.order) !== orderKey(buy.order)) {
-      return { ok: false, error: "denied: the order changed after the operator answered; nothing was pressed" };
-    }
-    if (stopped()) throw new Stopped();
-  }
-
   if (delegated) {
     const sameDestination = (before, after) => ["href", "formAction", "frameDestination", "unknownFrameTarget"]
       .every((key) => before?.[key] === after?.[key]);
@@ -510,7 +498,9 @@ async function handle(msg, stopped, approved) {
       const tabs = [];
       for (const x of await chrome.tabs.query({ groupId: t.pinnedGroupId })) {
         const d = x.url ? urlDenial(x.url) : null;
-        const c = d && d.tier === 2 ? denialReason(d) : webUrl(x.url) ? "" : "the page is not a plain https page";
+        const restricted = d?.tier === 1 && protectedWithoutSelection(t.selection, x.url) && await isBridgeCreatedTab(x);
+        const c = restricted ? "the owner must select this protected site in the side panel" :
+          d?.tier === 2 ? denialReason(d) : webUrl(x.url) ? "" : "the page is not a plain https page";
         tabs.push({ tabId: x.id, url: c ? "(denied: " + c + ")" : x.url || "(not readable)", title: c ? "" : x.title || "" });
       }
       const timer = await timerState();
@@ -539,17 +529,10 @@ async function handle(msg, stopped, approved) {
     }
     case "click":
     case "fill": {
-      // Counted before the press: a press that may have gone through is money spent.
-      if (buy) await ledgerAdd({ ts: Date.now(), total: buy.order.total, merchant: buy.merchant });
-      if (delegated && buy) {
-        const ready = await check(msg, args);
-        if (stopped() || !ready.decision.ok || ready.tab.id !== tab.id || ready.tab.url !== tab.url ||
-            !delegatesAction(ready.selection, tab.url, "", element)) return { ...CHANGED };
-      }
       const action = press || buy ? "press" : element.isToggle ? "toggle" : cmd;
       if (activeEdits.has(tab.id)) return { ok: false, error: "the tab is finishing another field edit" };
       const pageArgs = [action, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES, tab.url];
-      if (delegated && cmd === "click" && !press && !element.isToggle) {
+      if (buy || (delegated && cmd === "click" && !press && !element.isToggle)) {
         pageArgs.push(null, {
           href: element.href, formAction: element.formAction,
           frameDestination: element.frameDestination, unknownFrameTarget: element.unknownFrameTarget,
@@ -569,9 +552,26 @@ async function handle(msg, stopped, approved) {
         }
       } else {
         const act = async () => {
+          if (buy) {
+            const current = await describe();
+            const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase });
+            if (!again.buy || again.buy.merchant !== buy.merchant ||
+                orderKey(again.buy.order) !== orderKey(buy.order) ||
+                JSON.stringify(again.buy.caps) !== JSON.stringify(buy.caps)) {
+              return { ok: false, error: "denied: the order or spending cap changed; nothing was pressed" };
+            }
+          }
           const ready = await check(msg, args);
           if (!ready.decision.ok || stopped() || ready.tab.id !== tab.id || ready.tab.url !== tab.url ||
               (delegated && !delegatesAction(ready.selection, tab.url, "", element))) return { ...CHANGED };
+          if (buy) {
+            // Reserve the spend and log the attempt before the press.
+            const recorded = await ledgerAdd({ ts: Date.now(), total: buy.order?.total ?? null, merchant: buy.merchant }, buy.caps);
+            if (!recorded) return { ok: false, error: "denied: the spending cap no longer allows this order" };
+            const latest = await check(msg, args);
+            if (!latest.decision.ok || stopped() || latest.tab.id !== tab.id || latest.tab.url !== tab.url ||
+                (delegated && !delegatesAction(latest.selection, tab.url, "", element))) return { ...CHANGED };
+          }
           return inject(tab.id, pageAct, pageArgs);
         };
         r = cmd === "click" && /download|receipt|領収書|ダウンロード/i.test(element.label || "")
@@ -579,10 +579,10 @@ async function handle(msg, stopped, approved) {
       }
       if (!r || !r.ok) return { ok: false, ...(r?.popupBlocked ? { popupBlocked: true } : {}), error: r?.error || "page action failed" };
       await sleep(500);
-      const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}), ...(buy ? { order: await orderReceipt(buy.merchant, buy.order) } : {}), noAsk });
+      const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}), ...(buy ? { order: await orderReceipt(buy.merchant, buy.order, new URL(tab.url).origin) } : {}), noAsk });
       if (r.note) out.note = r.note;
       if (press && out.signInRequired) out.note = STILL_SIGN_IN;
-      if (buy && merchantOf(out.url) !== buy.merchant) {
+      if (buy && (!webUrl(out.url) || new URL(out.url).hostname !== buy.merchant)) {
         out.ownersHands = true;
         out.note = LEFT_MERCHANT;
       }
@@ -610,10 +610,8 @@ async function makeGroupFor(msg, stopped) {
   const args = msg.args || {};
   const tab = await openOwnGroup({
     cmd: msg.cmd, targetUrl: args.url, paused: await isPaused(), expired: (await timerState()).expired, access: await hasAccess(),
-  });
+  }, msg);
   if (!tab) return null;
-  const created = await chrome.tabs.get(tab.id);
-  await rememberTabOwner(tab.id, msg, created.groupId);
   return landed(await waitComplete(tab.id, Math.min(Number(args.timeoutMs) || 30000, 120000), stopped), { madeGroup: true });
 }
 
@@ -663,7 +661,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes.pairSecret || changes.pairedAt)) jobGrants.clear();
   if (area === "local" && (changes.pairSecret || changes.pairedAt)) denyAllConfirms("pairing changed");
 });
-chrome.tabs.onCreated.addListener((tab) => { groupPopup(tab).catch(() => {}); });
+chrome.tabs.onCreated.addListener((tab) => { keepNewTabPrivate(tab).catch(() => {}); });
 chrome.tabs.onUpdated.addListener((id, info) => {
   if (info.groupId != null) {
     forgetTabOwner(id, info.groupId).catch(() => {});

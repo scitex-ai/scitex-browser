@@ -1,16 +1,12 @@
 // Where the owner's spending caps and the record of placed orders live, and
 // the reading of an order page.
 //
-// chrome.storage.local, keys `purchaseCaps` and `purchaseLedger`. An agent
-// reaches this extension only through bridge commands (list, open, snapshot,
-// wait, click, fill, reload-extension); none of them writes storage.
-// writeCaps() is called from one place: the side-panel listener in
-// background.js, behind isPanelSender. The ledger is written only when an
-// order button is pressed after the owner's yes.
+// Only the side panel sets spending caps. The worker records each
+// approved or delegated order attempt before pressing its button.
 
 import { serial } from "./chat.js";
 import {
-  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE,
+  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, readOrder, ON_REVIEW_PAGE,
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
 
@@ -20,7 +16,7 @@ export async function readCaps() {
   return cleanCaps({ perOrder: c[0], perWindow: c[1] });
 }
 
-// caps: already cleaned (cleanCaps), or null to remove them (purchases refused).
+// caps: already cleaned (cleanCaps), or null to remove them.
 export function writeCaps(caps) {
   return serial(async () => {
     const purchaseCaps = caps ? [caps.perOrder, caps.perWindow] : null;
@@ -34,11 +30,18 @@ export async function readLedger() {
   return s.purchaseLedger;
 }
 
-export function ledgerAdd(entry) {
+export function ledgerAdd(entry, expectedCaps) {
   return serial(async () => {
     const s = await chrome.storage.local.get({ purchaseLedger: [] });
+    if (expectedCaps !== undefined) {
+      const latest = await readCaps();
+      if (JSON.stringify(latest) !== JSON.stringify(expectedCaps)) return false;
+      if (latest && (!Number.isInteger(entry.total) || entry.total > latest.perOrder ||
+          !(spentInWindow(s.purchaseLedger, entry.ts) + entry.total <= latest.perWindow))) return false;
+    }
     const purchaseLedger = withPurchase(s.purchaseLedger, entry, entry.ts);
     await chrome.storage.local.set({ purchaseLedger });
+    return true;
   });
 }
 
@@ -54,10 +57,16 @@ export async function capsState(now) {
 //   { refuse, ownersHands? }        refused outright
 //   { buy: { merchant, order, caps, spent } }   the final order button, within the caps
 // inject: target.js inject(tabId, fn, args). element: describe() of the target.
-export async function purchaseGate({ tab, element, inject }) {
+export async function purchaseGate({ tab, element, inject, delegated = false }) {
   const merchant = merchantOf(tab.url);
-  const oc = orderControl({ cmd: "click", url: tab.url, element });
-  if (!merchant) return oc.order ? { refuse: oc.reason } : {};
+  const oc = orderControl({ cmd: "click", url: tab.url, element, delegated });
+  if (oc.order && !oc.ok) return { refuse: oc.reason };
+  const caps = oc.order ? await readCaps() : null;
+  if (!merchant) {
+    if (!oc.order) return {};
+    if (caps) return { refuse: "the order total cannot be verified against the spending cap on this site" };
+    return { buy: { merchant: new URL(tab.url).hostname, order: null, caps } };
+  }
   if (!oc.order && element && element.isLink === true) return {};
   const page = await inject(tab.id, pageOrder, [MERCHANTS[merchant].page]);
   if (!oc.order) {
@@ -65,8 +74,15 @@ export async function purchaseGate({ tab, element, inject }) {
     const review = (Array.isArray(page.totals) && page.totals.length > 0) || page.orderButtons !== 0;
     return review ? { refuse: ON_REVIEW_PAGE } : {};
   }
-  if (!oc.ok) return { refuse: oc.reason };
-  const d = purchaseDecision({ merchant, page, caps: await readCaps(), ledger: await readLedger(), now: Date.now() });
+  if (delegated && page?.cardEntry === true) {
+    return { refuse: "card or bank details require the operator", ownersHands: true };
+  }
+  if (delegated && !caps && page?.cardEntry === false) {
+    const read = readOrder(page);
+    const order = read.ok ? { ...read.order, currency: MERCHANTS[merchant].currency } : null;
+    return { buy: { merchant, order, caps } };
+  }
+  const d = purchaseDecision({ merchant, page, caps, ledger: await readLedger(), now: Date.now() });
   if (!d.ok) return d.ownersHands ? { refuse: d.reason, ownersHands: true } : { refuse: d.reason };
   return { buy: { merchant, order: d.order, caps: d.caps, spent: d.spent } };
 }

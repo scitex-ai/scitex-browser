@@ -316,9 +316,9 @@ test("SAFETY: after his yes the command runs again from the top and must arrive 
   assert.match(handle, /return openPrintPreview\(msg, t, stopped, approved\);/);
   // the post-yes re-checks that existed before are all still there
   assert.match(handle, /if \(!same \|\| !still\) return \{ ok: false, error: "denied: the page changed after the operator answered/);
-  assert.match(handle, /const again = await purchaseGate\(\{ tab: t\.tab, element: await describe\(\), inject \}\);/);
-  // the third one: just before a field edit on a page with a password
-  assert.equal([...handle.matchAll(/await check\(msg, args\)/g)].length, 3);
+  assert.match(handle, /const again = await purchaseGate\(\{ tab, element: current, inject, delegated: delegatedPurchase \}\);/);
+  // A field edit on a page with a password must recheck scope inside the hold.
+  assert.match(handle, /await editWithFormHold\(tab, \{ func: pageAct, args: pageArgs \}, async \(\) => \{\s*const latest = await check\(msg, args\);/);
 });
 
 test("RELOAD: the queued item shows the staged hash; at his yes the relay hashes the folder again and only it says go", async () => {

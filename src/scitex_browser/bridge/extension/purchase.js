@@ -1,28 +1,5 @@
-// Owner-confirmed purchases on a merchant site. Pure functions, no chrome.*
-// calls, so every rule is unit-tested with plain data (purchase.test.mjs).
-// Fail-closed: anything that is not positively read and recognised is refused.
-//
-// What a purchase is here:
-//   - Only on a merchant in MERCHANTS: an exact https host, written in this
-//     reviewed file. Nothing in storage, in a message, in a config file or on
-//     the command line adds one. A look-alike host matches nothing.
-//   - The merchant is a tier-1 host (denylist.js, category "merchant"): the
-//     owner unlocks it from the side panel for 30 minutes, and every fill and
-//     every click that is not a plain link is asked (unlock.js).
-//   - The final order button is asked on its own, every time, with no "not
-//     in this conversation" button and no timer or unlock that answers it.
-//     The question is built from what the extension reads on the merchant's
-//     page (orderpage.js): items, quantities, total, delivery address.
-//     Nothing an agent sends is in it except its name.
-//   - The owner sets two caps in the side panel: per order, and per 24 hours.
-//     Over a cap the order is refused, not asked. No caps = refused.
-//   - Card, CVV, expiry and bank fields are secret fields (FIELD_RULES in
-//     guard.js): never read, never filled. A page that asks for them is the
-//     owner's hands.
-//   - One yes = one press on one order page. The page is read again just
-//     before the press; any difference cancels.
-//   - The audit line carries the origin, a hash of the item summary, the
-//     total and the agent. No address, no payment detail.
+// Purchase controls, spending limits and receipts. The side panel can
+// delegate a site. Outside delegation, only reviewed checkouts can be approved.
 
 import { hostDenial } from "./denylist.js";
 import { webUrl } from "./guard.js";
@@ -33,8 +10,7 @@ const ITEMS_MAX = 20;
 
 // The final order button: its visible name is exactly one of these.
 const ORDER_EXACT_SRC = "^(注文を確定する|ご注文を確定する|注文を確定|place your order)$";
-// Anything that reads like buying. On a merchant only ORDER_EXACT is pressed;
-// everywhere else all of it is refused.
+// Outside delegation, only the exact reviewed final-order controls can be pressed.
 const ORDER_LIKE = new RegExp([
   "注文(を|の)?確定|購入(を|の)?確定|注文する|購入する|今すぐ(買う|購入)|1-?click|ワンクリック",
   "place (your |the |an )?order|buy (it )?now|(complete|confirm|submit) (your |the )?(purchase|order)|pay now|支払いを確定|お支払いを確定",
@@ -78,14 +54,14 @@ const refuse = (reason, extra) => ({ order: true, ok: false, reason, ...extra })
 //   { order: true, ok: false, reason }    yes, or it reads like one: refused
 //   { order: true, ok: true, merchant }   the final order button of a merchant
 // element: what describe() in page.js reports.
-export function orderControl({ cmd, url, element }) {
+export function orderControl({ cmd, url, element, delegated = false }) {
   if (cmd !== "click" || !element || typeof element !== "object") return { order: false };
   const names = [element.label, element.named].map(norm).filter(Boolean);
   const exact = names.some((n) => ORDER_EXACT.test(n));
   if (!exact && !names.some((n) => ORDER_LIKE.test(n))) return { order: false };
   const merchant = merchantOf(url);
-  if (!merchant) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
-  if (!exact) return refuse("only the final order button of the order confirmation page is pressed; one-step buying is the owner's");
+  if (!merchant && !delegated) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
+  if (!exact && !delegated) return refuse("only the final order button of the order confirmation page is pressed; one-step buying is the owner's");
   if (element.isLink !== false || element.isField !== false || !BUTTON_CONTROLS.includes(element.control)) {
     return refuse("the order control is not a plain button");
   }
@@ -108,15 +84,17 @@ export function spentInWindow(ledger, now) {
   if (!Array.isArray(ledger) || !Number.isFinite(now)) return Infinity;
   let sum = 0;
   for (const e of ledger) {
-    if (!e || !Number.isFinite(e.ts) || !Number.isInteger(e.total) || e.total < 0) return Infinity;
-    if (e.ts > now - PURCHASE_WINDOW_MS) sum += e.total; // an entry dated in the future counts too
+    if (!e || !Number.isFinite(e.ts)) return Infinity;
+    if (e.ts <= now - PURCHASE_WINDOW_MS) continue;
+    if (!Number.isInteger(e.total) || e.total < 0) return Infinity;
+    sum += e.total;
   }
   return sum;
 }
 
 export function withPurchase(ledger, entry, now) {
   const kept = (Array.isArray(ledger) ? ledger : []).filter((e) => e && Number.isFinite(e.ts) && e.ts > now - PURCHASE_WINDOW_MS);
-  return kept.concat([{ ts: entry.ts, total: entry.total, merchant: entry.merchant }]).slice(-200);
+  return kept.concat([{ ts: entry.ts, total: entry.total, merchant: entry.merchant }]);
 }
 
 // --------------------------------------------------------------- the order
@@ -185,8 +163,9 @@ export async function sha256Hex(text) {
 }
 
 // What the agent and the audit get: no address, no item text.
-export async function orderReceipt(merchant, order) {
-  return { origin: "https://" + merchant, items: await sha256Hex(itemSummary(order)), total: order.total, currency: order.currency };
+export async function orderReceipt(merchant, order, origin = "https://" + merchant) {
+  if (!order) return { origin, items: "", total: null, currency: "" };
+  return { origin, items: await sha256Hex(itemSummary(order)), total: order.total, currency: order.currency };
 }
 
 // The question. The first line (the only one a desktop notification shows,

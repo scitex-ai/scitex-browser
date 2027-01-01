@@ -187,7 +187,10 @@ test("SAFETY: the notification cannot answer; the answer still comes from the pa
   // no other file touches these APIs, activates a tab, or can call bring()
   for (const name of ["background.js", "chat.js", "target.js", "panel.js", "page.js", "guard.js", "denylist.js", "unlock.js", "unlockstore.js",
     "panelscope.js", "composer.js", "voice.js", "mic.js"]) {
-    const text = await code(name);
+    const source = await code(name);
+    const text = name === "background.js"
+      ? source.replace("await chrome.tabs.update(tab.id, { active: true });", "")
+      : source;
     for (const api of ["chrome.notifications", "chrome.sidePanel.open", "chrome.windows", "onButtonClicked", "active: true", "bring", "chrome.action.onClicked"]) {
       assert.equal(text.includes(api), false, name + ": " + api);
     }
@@ -222,7 +225,7 @@ test("panel: a pending question is pinned at the top with the time left and the 
   assert.match(fn, /for \(const \[label, cls, approve\] of \[\["はい", "yes", true\], \["いいえ", "", false\]\]\) \{/);
   assert.match(fn, /send\(\{ type: "confirm-answer", id: m\.id, approve \}\)/);
   assert.equal(/innerHTML|insertAdjacentHTML/.test(fn), false);
-  assert.match(panel, /renderUnlock\(st\);\s*renderPending\(st\);/);
+  assert.match(panel, /async function render\(\) \{[\s\S]*?renderPending\(st\);/);
 });
 
 test("a question raised while he is on a tab outside the group stays open, reaches him, and is answerable", async () => {

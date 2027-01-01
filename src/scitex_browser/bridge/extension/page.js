@@ -281,7 +281,13 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey, ap
     for (const root of roots) {
       capture.observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
     }
-    return true;
+    return new Promise((resolve) => {
+      const deadline = setTimeout(() => resolve(false), 3000);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        clearTimeout(deadline);
+        resolve(!capture.changed && capture.observer.takeRecords().length === 0);
+      }));
+    });
   }
 
   if (action === "previous-entry") {
@@ -496,7 +502,7 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey, ap
     }
     return {
       href: typeof link?.href === "string" ? link.href : "",
-      formAction: submits ? (el.formAction || form.action || "") : "",
+      formAction: submits ? (el.hasAttribute("formaction") ? el.formAction : form.action || location.href) : "",
       frameDestination, unknownFrameTarget,
     };
   };
@@ -574,6 +580,10 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey, ap
   if (action === "press") {
     const button = tag === "BUTTON" || (tag === "INPUT" && ["submit", "button", "image"].includes(type));
     if (!button || isField || el.closest("a[href]")) return { ok: false, error: "sign-in page: only its sign-in button can be pressed" };
+    if (approvalScope && (signIn() || pageContext().loginUrl ||
+        (nativeSubmit && el.form && pageContext().passwords.some((field) => field.form === el.form)))) {
+      return { ok: false, error: "the operator must press the submit button on a password form" };
+    }
     el.scrollIntoView({ block: "center" });
     el.click();
     loginContext();

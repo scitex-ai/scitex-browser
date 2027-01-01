@@ -1,4 +1,4 @@
-"""Exercise the debugger capture in a dedicated Chromium profile."""
+"""Exercise visible-tab capture in a dedicated Chromium profile."""
 
 import base64
 import io
@@ -60,12 +60,27 @@ def capture_browser(job_browser):  # noqa: F811
     return context, tab, worker, tab_id, run
 
 
-def test_capture_covers_revealed_password_and_bitwarden_suggestion(capture_browser):
+@pytest.mark.parametrize("frame_ms", [0, 60, 250])
+def test_capture_covers_revealed_password_and_bitwarden_suggestion(
+    capture_browser, frame_ms
+):
     # Arrange
     _, tab, _, _, run = capture_browser
     run("snapshot")
     tab.locator("#pw").fill("synthetic-value")
     tab.evaluate("""() => { shown.textContent = pw.value; pw.type = "text"; }""")
+
+    tab.evaluate(
+        """(frameMs) => {
+        function paint() {
+            const end = performance.now() + frameMs;
+            while (performance.now() < end) {}
+            requestAnimationFrame(paint);
+        }
+        requestAnimationFrame(paint);
+    }""",
+        frame_ms,
+    )
 
     # Act
     result = run("capture-page")

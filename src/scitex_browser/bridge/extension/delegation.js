@@ -48,7 +48,8 @@ export function delegatesUrl(record, url) {
 export function delegatesAction(record, tabUrl, navigation, element) {
   if (navigation) return delegatesUrl(record, tabUrl) && delegatesUrl(record, navigation);
   const sensitive = element && confirmReason({ cmd: "click", element, noAsk: true });
-  if (sensitive && !element.href && !element.formAction) return false;
+  const send = /^(?:send(?: message| email| mail)?|送信(?:する)?)$/iu.test(element?.label?.trim() || "");
+  if (sensitive && !element.href && !element.formAction && !send) return false;
   return delegatesUrl(record, tabUrl) && !element?.unknownFrameTarget &&
     [element?.href, element?.formAction, element?.frameDestination].every((url) => !url || delegatesUrl(record, url));
 }
