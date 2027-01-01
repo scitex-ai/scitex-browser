@@ -71,3 +71,25 @@ before registering either file with that run.
 Clew uses its configured provenance store. The capture's UTC time and final
 address remain in the capture manifest. Keep it beside the original PDF so
 that the record can be verified later.
+
+Compare two captures
+--------------------
+
+Pass the older bundle first and the newer bundle second. Both need the same
+final URL. The comparison verifies the original PDFs against their recorded
+hashes and compares their selectable text using the optional PyMuPDF backend.
+
+.. code-block:: python
+
+   from scitex_browser.pdf import compare_web_evidence
+
+   compare_web_evidence(
+       "local-evidence/older",
+       "local-evidence/newer",
+       "local-evidence/comparison",
+   )
+
+Open comparison.html to read removed and added lines side by side. Use
+comparison.json for the same changes, final URL, UTC capture times, and PDF
+SHA-256 values. Line wrapping can affect the result. Images, layout, and
+scanned text without a text layer are outside the comparison.
