@@ -6,7 +6,7 @@ const MONEY = new RegExp([
   "kaiyaku|sakujo|ikan|koushin|shiharai|kounyu|moushikomi|kakutei|taikai|meigi|chumon|chuumon|kessai|haishi",
   "支払|購入|申込|申し込|確定|解約|削除|移管|名義変更|注文|決済|退会|廃止|更新|課金|振込|送金|出金|引き落と|キャンセル",
 ].join("|"), "i");
-const SENDING = /\b(send|publish)\b|送信|公開/iu;
+const SENDING = /\b(send|(?:un|re)?publish)\b|送信|公開/iu;
 
 // ACTION: additionally applies to buttons, submit controls and script links.
 const ACTION = new RegExp([

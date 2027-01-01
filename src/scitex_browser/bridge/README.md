@@ -288,8 +288,14 @@ Rules, and where they are enforced (all in the extension):
   shown in the yes/no line either.
 - **Audit.** `owner-unlock` and `owner-relock` (with the reason) are written
   to the browser host's `audit.jsonl`; a command that ran on an unlocked host
-  carries `unlocked: <host>`. `list` and `status` print
-  `unlocked: mail.example.com until 18:55`.
+  carries `unlocked: <host>`. `status` shows the host, tab and expiry for
+  both site unlocks and the operator’s “go ahead without asking” permissions.
+  The expiry is shown in the CLI’s local time zone. A no-ask entry follows its
+  tab on navigation under the existing access rules.
+  Use `scitex-browser-bridge --timeout 120 watch` for one line when a new
+  permission appears. Add a hostname to wait only for that site or immediately
+  report its current permission. Update the extension, relay and CLI together
+  to show no-ask permissions in these commands.
 
 ## Host access, stated plainly
 

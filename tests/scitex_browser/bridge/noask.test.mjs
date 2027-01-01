@@ -262,6 +262,10 @@ test("C: sending still requires confirmation under no-ask", () => {
   const cases = [
     { cmd: "click", element: btn("送信") },
     { cmd: "click", element: btn("Publish") },
+    { cmd: "click", element: btn("Unpublish") },
+    { cmd: "click", element: btn("Republish") },
+    { cmd: "open", targetUrl: "https://example.com/posts/unpublish" },
+    { cmd: "open", targetUrl: "https://example.com/posts/republish" },
     { cmd: "click", element: { label: "Go", isLink: true, href: "https://example.com/messages/send" } },
     { cmd: "click", element: btn("次へ", { submits: true, formMethod: "post", formAction: "https://example.com/send" }) },
     { cmd: "new-tab", targetUrl: "https://example.com/send" },

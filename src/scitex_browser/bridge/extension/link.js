@@ -10,7 +10,7 @@ import { cleanFiles } from "./files.js";
 import { BRIDGE_PORT } from "./config.js";
 import { chatAppend, chatDelivered, chatReadBy, scanGroup } from "./chat.js";
 import { VERSION, isPaused, run } from "./background.js";
-import { unlocksNow, relock, handOver, restoreCarry, discardCarry } from "./owner.js";
+import { unlocksNow, reportNoAsks, relock, handOver, restoreCarry, discardCarry } from "./owner.js";
 import { writeCarry, dropOldCarry } from "./carry.js";
 import { paint } from "./queue.js";
 
@@ -78,6 +78,10 @@ function pushUnlocks(unlocks) {
   if (linkOpen()) ws.send(JSON.stringify({ type: "unlocks", unlocks: unlocks.map((r) => ({ host: r.host, until: r.until, tabId: r.tabId })) }));
 }
 
+function pushNoAsks(noAsks) {
+  if (linkOpen()) ws.send(JSON.stringify({ type: "no-asks", noAsks }));
+}
+
 async function ownerAudit(rec) {
   if (linkOpen()) ws.send(JSON.stringify({ type: "audit", audit: rec }));
   else await auditKeep(rec);
@@ -122,6 +126,7 @@ async function connect(pairing, secret) {
       // Unlock and relock lines written while the bridge was away, then the current state.
       for (const rec of await auditTake()) sock.send(JSON.stringify({ type: "audit", audit: rec }));
       pushUnlocks(await unlocksNow());
+      await reportNoAsks();
       return;
     }
     // The relay hashed the staged folder again after his yes and it is unchanged.
@@ -212,4 +217,4 @@ function armReload(value) {
   reloadArmed = value;
 }
 
-export { pdfRelay, ws, connected, lastLink, loadConfig, startPairing, chatSend, linkOpen, pushUnlocks, ownerAudit, connect, armReload };
+export { pdfRelay, ws, connected, lastLink, loadConfig, startPairing, chatSend, linkOpen, pushUnlocks, pushNoAsks, ownerAudit, connect, armReload };

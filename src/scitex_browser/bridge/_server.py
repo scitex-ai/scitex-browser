@@ -144,6 +144,7 @@ def make_handler(state_dir, agent_token, state=None, pin="", locate=_pin.staged_
     state = state if state is not None else {}
     state.setdefault("ext", None)
     state.setdefault("unlocks", [])
+    state.setdefault("no_ask", [])
     state.setdefault("version", "")
     state.setdefault("reloads", {})
     state.setdefault("pending", {})
@@ -263,6 +264,9 @@ def make_handler(state_dir, agent_token, state=None, pin="", locate=_pin.staged_
                         # Shown by `status`. Nothing is decided with it here.
                         state["unlocks"] = clean_unlocks(msg.get("unlocks"))
                         continue
+                    if msg.get("type") == "no-asks":
+                        state["no_ask"] = clean_unlocks(msg.get("noAsks"))
+                        continue
                     # The audit line is written here, on the browser host, where
                     # no agent command can reach it. It is not sent on.
                     rec = msg.pop("audit", None)
@@ -318,6 +322,7 @@ def make_handler(state_dir, agent_token, state=None, pin="", locate=_pin.staged_
                 if state["ext"] is ws:
                     state["ext"] = None
                     state["unlocks"] = []
+                    state["no_ask"] = []
                     state["version"] = ""
             return
 
@@ -358,6 +363,7 @@ def make_handler(state_dir, agent_token, state=None, pin="", locate=_pin.staged_
                             "paired": (state_dir / "ext.token.sha256").exists(),
                             "pairing_window_open": pairing_open(state_dir),
                             "unlocked": active_unlocks(state["unlocks"]),
+                            "no_ask": active_unlocks(state["no_ask"]),
                         }
                     )
                 )

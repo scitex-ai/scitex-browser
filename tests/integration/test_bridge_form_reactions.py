@@ -157,6 +157,10 @@ def test_password_text_is_masked_without_erasing_ordinary_words(password_page, s
     "handler, expected",
     [
         ("this.value = ''", (False, "the page did not retain the requested value")),
+        (
+            "setTimeout(() => { this.value = ''; }, 400)",
+            (False, "the page did not retain the requested value"),
+        ),
         ("this.value = '１２３-４'", (True, "the page reformatted the entered value")),
     ],
 )

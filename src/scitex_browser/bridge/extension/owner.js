@@ -14,7 +14,7 @@ import { pendingOf, panelView } from "./approvals.js";
 import { chatAppend, scanGroup } from "./chat.js";
 import { resolveTarget } from "./target.js";
 import { VERSION, PANEL_URL, isPaused, timerState, hasAccess } from "./background.js";
-import { connected, lastLink, loadConfig, pushUnlocks, ownerAudit } from "./link.js";
+import { connected, lastLink, loadConfig, pushUnlocks, pushNoAsks, ownerAudit } from "./link.js";
 import { sweepApprovals } from "./queue.js";
 import { applyCarry, carryAudit, carryRefused, takeCarry, writeCarry } from "./carry.js";
 
@@ -84,6 +84,17 @@ async function noAsksNow(force) {
   const r = await liveNoAsks(force);
   for (const e of r.ended) await sayNoAsk("end", e.rec, e.reason);
   return r.noAsks;
+}
+
+// Publish current tab hosts, since a no-ask follows its tab on navigation.
+let statusReport = Promise.resolve();
+function reportNoAsks() {
+  statusReport = statusReport.catch(() => {}).then(async () => {
+    const records = await noAsksNow();
+    const tabs = await chrome.tabs.query({});
+    pushNoAsks(noAskRows(tabs, records, Date.now()).on);
+  });
+  return statusReport;
 }
 
 // For check() in background.js: does his no-ask cover this tab now?
@@ -198,4 +209,4 @@ async function setCaps(m) {
   return { ok: true };
 }
 
-export { unlocksNow, relock, handOver, restoreCarry, discardCarry, unlockHost, relockHost, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps };
+export { unlocksNow, relock, handOver, restoreCarry, discardCarry, unlockHost, relockHost, reportNoAsks, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps };

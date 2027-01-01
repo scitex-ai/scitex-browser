@@ -159,6 +159,25 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
     }
     return masked;
   };
+  const maskLink = (href) => {
+    if (!URL.canParse(href)) return maskText(href);
+    const url = new URL(href);
+    const decode = (part) => part.replace(/(?:%[\da-f]{2})+/gi, (escapes) => {
+      try { return decodeURIComponent(escapes); } catch { return escapes; }
+    });
+    const path = decode(url.pathname);
+    const parts = [
+      ...url.pathname.split("/").map(decode),
+      ...[...url.searchParams].flat(),
+      decode(url.username), decode(url.password),
+    ];
+    for (const secret of passwordValues()) {
+      const short = [...secret].length < 4;
+      if (!short && path.includes(secret)) return "[HIDDEN]";
+      if (parts.some((part) => short ? part === secret : part.includes(secret))) return "[HIDDEN]";
+    }
+    return maskText(href);
+  };
   const fieldInfo = (el, facts = pageContext()) => ({
     type: (el.getAttribute("type") || "text").toLowerCase(),
     wasPassword: seenPassword(el),
@@ -211,7 +230,7 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
         maskText(el.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
           el.getAttribute("alt") || el.getAttribute("placeholder")), 80);
       if (text) o.text = text;
-      if (tag === "a") o.href = maskText(el.href.split("#")[0]);
+      if (tag === "a") o.href = el.href ? maskLink(el.href.split("#")[0]) : "";
       if (tag === "input" || tag === "textarea" || tag === "select") {
         if (passwordForm) o.value = "[HIDDEN]";
         else if (secretWhy(el)) o.value = "[HIDDEN]";
@@ -288,6 +307,8 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
       const failure = change();
       loginContext();
       await new Promise((resolve) => setTimeout(resolve, 180));
+      loginContext();
+      await new Promise((resolve) => setTimeout(resolve, 320));
       const current = loginContext();
       if (blocked) return { ok: false, blocked: true };
       return failure || { ...readBack(current), held: needsHold };

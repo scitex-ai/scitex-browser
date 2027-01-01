@@ -10,6 +10,7 @@ exact site for 30 minutes with the button in his side panel. He can pause
 everything from the side panel.
 
   scitex-browser-bridge status              bridge up? extension connected?
+  scitex-browser-bridge watch [HOST]        wait for one permission and show its end time
   scitex-browser-bridge list                tabs in the agent group (only those)
   scitex-browser-bridge open URL            navigate a tab that is already in the group
   scitex-browser-bridge snapshot            title, URL, text, interactive elements
@@ -63,8 +64,9 @@ the restart; he opens it again with the toolbar icon.
 A refusal such as "denied: mail/account console \u2014 the owner can allow it for
 30 min from the side panel" means exactly that: ask him, in your reply, to
 press the button for that tab. There is no command, flag, chat text or config
-that unlocks a site; only his click in the side panel does. `status` and
-`list` then show "unlocked: <host> until HH:MM". On an unlocked site every
+that unlocks a site; only his click in the side panel does. `status` shows
+site unlocks and no-ask permissions with their expiry. `watch [HOST]`
+reports one permission, waiting up to --timeout seconds. On an unlocked site every
 fill and every click that is not a plain link puts a yes/no line in his chat
 showing what would be sent, each time; secret fields stay unread and unfilled.
 
@@ -87,7 +89,6 @@ host's 127.0.0.1 only and is never forwarded or exposed on a network interface.
 """
 
 import argparse
-import datetime
 import json
 import os
 import pathlib
@@ -115,6 +116,7 @@ from ._host import (  # noqa: F401
     ssh_argv,
 )
 from ._settings import ENV, LOCAL, agent_id, audit, load_config
+from ._status import unlocked_lines, watch_permission
 
 _out = slogging.getPlainConsole(__name__).emit
 
@@ -129,18 +131,6 @@ APPROVAL_POLL = 5.0  # seconds between two looks at a queued item
 
 def strip_query(url):
     return url.split("#")[0].split("?")[0] if isinstance(url, str) else url
-
-
-def unlocked_lines(unlocked):
-    """`unlocked: <host> until HH:MM` for each site the owner has unlocked."""
-    out = []
-    for u in unlocked if isinstance(unlocked, list) else []:
-        try:
-            end = datetime.datetime.fromtimestamp(u["until"] / 1000)
-            out.append("unlocked: %s until %s" % (u["host"], end.strftime("%H:%M")))
-        except (KeyError, TypeError, ValueError, OverflowError, OSError):
-            continue
-    return out
 
 
 NOTICE_AFTER = 5.0
@@ -264,6 +254,7 @@ def main(argv=None):
         "action",
         choices=[
             "status",
+            "watch",
             "setup",
             "list",
             "open",
@@ -291,11 +282,10 @@ def main(argv=None):
             p.error("approvals takes: list | wait ID | cancel ID")
         if len(a.args) == 2 and not a.args[1].isdigit():
             p.error("approvals: ID is the number a command returned as `pending`")
-    elif a.action == "save-pdf" and len(a.args) > 1:
-        p.error("save-pdf takes at most one selector")
-    elif a.action != "save-pdf" and (
-        len(a.args) < need or (len(a.args) > need and a.action != "wait")
-    ):
+    elif a.action in {"save-pdf", "watch"}:
+        if len(a.args) > 1:
+            p.error("%s takes at most one argument" % a.action)
+    elif len(a.args) < need or (len(a.args) > need and a.action != "wait"):
         p.error("%s takes %d argument(s)" % (a.action, need))
 
     cfg = load_config()
@@ -315,7 +305,7 @@ def main(argv=None):
         return 1
     job_proof = None
     credential = os.environ.get(ENV + "JOB_PROOF")
-    if credential and a.action not in {"status", "setup"}:
+    if credential and a.action not in {"status", "watch", "setup"}:
         try:
             record = json.loads(pathlib.Path(credential).read_text())
             job_proof = {key: record[key] for key in ("id", "token")}
@@ -392,6 +382,9 @@ def main(argv=None):
                 res = approval_wait(
                     cfg, agent, args["id"], a.timeout, job_proof=job_proof
                 )
+            elif a.action == "watch":
+                host = a.args[0].lower() if a.args else ""
+                res = watch_permission(cfg, a.timeout, host, a.tab)
             else:
                 res = call(cfg, a.action, req, a.timeout)
         except subprocess.TimeoutExpired:
@@ -449,10 +442,13 @@ def main(argv=None):
                 what = "image" if path.endswith((".png", ".jpg", ".webp")) else "file"
                 _out("%s (on the browser host): %s" % (what, path))
     else:
-        for line in unlocked_lines(res.get("unlocked")):
-            _out(line)
+        for key, label in (("unlocked", "unlocked"), ("no_ask", "no-ask")):
+            for line in unlocked_lines(
+                res.get(key), label, a.action in {"status", "watch"}
+            ):
+                _out(line)
         for k, v in res.items():
-            if k not in ("ok", "unlocked"):
+            if k not in ("ok", "unlocked", "no_ask"):
                 _out(
                     "%s: %s"
                     % (

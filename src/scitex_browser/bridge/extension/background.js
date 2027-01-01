@@ -53,7 +53,7 @@ import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js
 // The connection to the relay, the owner's panel controls and the approvals
 // queue live in their own modules (link.js, owner.js, queue.js).
 import { pdfRelay, ws, startPairing, chatSend, linkOpen, ownerAudit, connect, armReload } from "./link.js";
-import { unlocksNow, relock, unlockHost, relockHost, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps } from "./owner.js";
+import { unlocksNow, relock, unlockHost, relockHost, reportNoAsks, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps } from "./owner.js";
 import { paint, CHANGED, queued, settled, sweepApprovals, denyAllConfirms, question } from "./queue.js";
 
 const activeEdits = new Set();
@@ -535,6 +535,7 @@ async function run(msg, approved) {
 
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "session" && changes.noAsks) reportNoAsks().catch(() => {});
   if (area === "local" && changes.paused) {
     if (changes.paused.newValue !== false) {
       killGen++;
@@ -551,7 +552,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.tabs.onUpdated.addListener((id, info) => {
   if (info.groupId != null) relock(); // a tab that left the group loses its unlock
-  if (info.url) sweepApprovals().catch(() => {}); // a queued item for the page it left ends
+  if (info.url) {
+    sweepApprovals().catch(() => {});
+    reportNoAsks().catch(() => {});
+  } // a queued item for the page it left ends
   if (info.url || info.groupId != null || info.status === "complete") scanGroup().catch(() => {});
 });
 chrome.tabs.onRemoved.addListener(() => {

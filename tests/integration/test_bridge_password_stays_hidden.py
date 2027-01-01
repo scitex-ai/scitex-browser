@@ -235,19 +235,33 @@ def test_a_password_typed_since_the_last_look_stays_masked(password_page, shown)
     assert "sample-private" not in snapshot
 
 
-def test_a_link_with_the_password_in_its_address_is_masked(password_page):  # noqa: F811
+@pytest.mark.parametrize(
+    "value, address",
+    [
+        ("sample-private", "/go?x=sample-private"),
+        ("sample private", "/go?x=sample%20private"),
+        ("sample private", "/go?x=sample+private"),
+        ("sample private", "/go/sample%20private"),
+    ],
+)
+def test_a_link_with_a_password_in_its_address_is_masked(
+    password_page,  # noqa: F811
+    value,
+    address,
+):
     # Arrange
     _, open_page, run = password_page
-    open_page(
-        "<input type=password value=sample-private><a href='/go?x=sample-private'>go</a>"
-    )
+    open_page(f"<input type=password value='{value}'><a href='{address}'>go</a>")
 
     # Act
-    snapshot = json.dumps(run("snapshot"))
+    links = [
+        element["href"]
+        for element in run("snapshot")["elements"]
+        if element["tag"] == "a"
+    ]
 
     # Assert
-    assert "sample-private" not in snapshot
-
+    assert links == ["[HIDDEN]"]
 
 
 def test_only_the_last_typed_value_survives_a_cleared_password_box(password_page):  # noqa: F811
