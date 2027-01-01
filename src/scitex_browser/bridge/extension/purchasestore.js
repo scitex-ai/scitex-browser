@@ -6,7 +6,7 @@
 
 import { serial } from "./chat.js";
 import {
-  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, payingRoute, genericOrderPage, samePurchaseSite, orderAttemptKey,
+  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, applicationControl, payingRoute, genericOrderPage, samePurchaseSite, orderAttemptKey,
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
 
@@ -91,17 +91,23 @@ export async function purchaseGate({ tab, element, inject, delegated = false }) 
   const reviewed = merchantOf(tab.url);
   const merchant = new URL(tab.url).hostname;
   const oc = orderControl({ cmd: "click", url: tab.url, element, delegated, generic: true });
-  if (!oc.order && (!element || (element.isLink === true && (reviewed || !lastStep(element))) || element.isToggle)) return {};
+  if (!element || element.isToggle) return {};
+  const application = !oc.order && applicationControl(element);
+  if (!oc.order && !application && element.isLink === true && (reviewed || !lastStep(element))) return {};
 
   const inspect = (cfg) => inject(tab.id, pageOrder, [cfg]).catch(() => null);
-  if (!oc.order && !reviewed) {
+  if (application) {
+    const strict = Object.values(MERCHANTS)[0].page;
+    const page = await inspect({ ...strict, totalLabels: ANY_TOTAL, detectForeignTotal: true });
+    if (!page?.ok) return { refuse: "the page could not be read" };
+    if (!page.cardEntry && !page.totals.length && !page.foreignTotal) return {};
+  } else if (!oc.order && !reviewed) {
     const last = lastStep(element);
     const strict = Object.values(MERCHANTS)[0].page;
     const page = await inspect(last ? { ...strict, totalLabels: ANY_TOTAL } : strict);
     if (!page?.ok) return { refuse: "the page could not be read" };
     if (!page.cardEntry && !page.totals.length && !page.orderButtons && !(last && payingRoute(tab.url))) return {};
-  }
-  if (!oc.order && reviewed) {
+  } else if (!oc.order && reviewed) {
     const page = await inspect(MERCHANTS[reviewed].page);
     if (!page?.ok) return { refuse: "the page could not be read" };
     return page.totals.length || page.orderButtons !== 0 ? { refuse: ON_REVIEW_PAGE } : {};

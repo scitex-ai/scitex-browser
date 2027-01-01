@@ -28,13 +28,21 @@ export function pageOrder(cfg) {
   // Grand total: a short piece of text that is exactly "<label> <amount>".
   const totalRe = new RegExp(
     "^(?:" + cfg.totalLabels + ")\\s*[:：]?\\s*(?:[（(]税込[)）])?\\s*[:：]?\\s*(?:[￥¥]\\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)|([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\\s*円)$", "i");
+  const currency = "(?:[$€£₩]|USD|EUR|GBP|CNY|AUD|CAD|KRW|HKD|SGD|CHF)";
+  const amount = "[0-9]+(?:[.,][0-9]+)*";
+  const foreignTotalRe = cfg.detectForeignTotal ? new RegExp(
+    "^(?:" + cfg.totalLabels + ")\\s*:?\\s*(?:" + currency + "\\s*" + amount +
+    "|" + amount + "\\s*" + currency + ")$", "i") : null;
   const pageText = (document.body?.innerText || "").normalize("NFKC");
   const recurring = /定期(?:便|購読|購入|支払|契約|配送)?|毎[月年週]|自動(?:更新|継続)|無料(?:体験|トライアル)|サブスク|subscription|recurring|free trial|auto[ -]?renew|per (?:month|year|week)|monthly|annually|\/(?:mo|yr)\b/i.test(pageText);
   const ambiguous = /送料.{0,12}(?:後で|未定|別途)|送料別|税別|税抜|(?:円|¥[\d,]+)\s*(?:から|〜|~)|(?:from|starting at)\s*¥?\s*\d|(?:shipping|tax)(?:es)?[ :]*(?:(?:is|will be|to be) )?(?:extra|excluded|calculated later|calculated at checkout|at checkout)|plus (?:tax|shipping)|[€£$₩]|(?:\b(?:USD|EUR|GBP|CNY|AUD|CAD|KRW|HKD|SGD|CHF)\b)|米ドル|ユーロ/i.test(pageText);
   const totals = [];
+  let foreignTotal = false;
   for (const el of document.querySelectorAll("tr, li, div, p, span, td, dl")) {
     if ((el.textContent || "").length > 200 || !shown(el)) continue;
-    const m = totalRe.exec(clip(el.innerText, 80).normalize("NFKC"));
+    const text = clip(el.innerText, 80).normalize("NFKC");
+    const m = totalRe.exec(text);
+    if (foreignTotalRe?.test(text)) foreignTotal = true;
     if (m) totals.push({ element: el, amount: Number((m[1] || m[2]).replace(/,/g, "")) });
   }
 
@@ -82,7 +90,7 @@ export function pageOrder(cfg) {
     .map(({ amount }) => amount);
   return {
     ok: true, url: location.href, totals: cfg.generic ? amounts : [...new Set(amounts)],
-    items, address, cardEntry, orderButtons, recurring, ambiguous,
+    items, address, cardEntry, orderButtons, recurring, ambiguous, foreignTotal,
     generic: cfg.generic === true, addressAmbiguous: where.length > 1,
   };
 }

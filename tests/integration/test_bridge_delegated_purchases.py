@@ -413,6 +413,71 @@ def test_generic_order_checks(shared_page, label, amount, terms, destination, ex
     ) == (True, allowed, None, int(allowed), True)
 
 
+@pytest.mark.parametrize(
+    ("control", "payment", "allowed", "message"),
+    [
+        ('<button id="apply">申し込む</button>', "", True, ""),
+        ('<a id="apply" href="#apply">申し込む</a>', "", True, ""),
+        (
+            '<button id="apply">申し込む</button>',
+            "<p>合計 ￥3,980</p>",
+            False,
+            CAPS_REQUIRED,
+        ),
+        (
+            '<a id="apply" href="#apply">申し込む</a>',
+            "<p>Total: $20.00</p>",
+            False,
+            CAPS_REQUIRED,
+        ),
+        (
+            '<button id="apply">申し込む</button>',
+            '<input autocomplete="cc-number">',
+            False,
+            CAPS_REQUIRED,
+        ),
+    ],
+    ids=["free-button", "free-link", "yen-total", "foreign-total", "card-field"],
+)
+def test_application_control_requires_payment_context(
+    shared_page, control, payment, allowed, message
+):
+    # Arrange
+    context, _, tab, _, state, run = shared_page
+    host = "apply.example.test"
+    address = f"https://{host}/moushikomi"
+    context.route(
+        address,
+        lambda route: route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f"""
+                {payment}
+                <form method="post" action="/moushikomi">{control}</form>
+                <script>
+                  window.applied = 0;
+                  document.getElementById("apply").onclick = (event) => {{
+                    event.preventDefault();
+                    window.applied++;
+                  }};
+                </script>
+            """,
+        ),
+    )
+    tab.goto(address)
+    state([host])
+
+    # Act
+    result = run("click", selector="#apply")
+    pressed = tab.evaluate("window.applied")
+
+    # Assert
+    assert (result["ok"], message in result.get("error", ""), pressed) == (
+        allowed,
+        True,
+        int(allowed),
+    )
+
+
 def test_pending_order_requires_operator_check_and_uses_global_limit(shared_page):
     # Arrange
     worker, _, run, panel = prepare_generic_checkout(shared_page)

@@ -109,6 +109,12 @@ const LAST_WORD = /確定|完了|実行|^(?:次へ|進む|送信|はい|ok|yes|n
 // A link can carry the order, too: a store's script hangs on it. Most links that
 // speak of paying only lead to a page about it, so here the last step must be named.
 const ORDERING_LINK = /確定|完了|実行|する$|(?:confirm|complete|submit|place|finish).*(?:pay|purchase|order|checkout|subscription)|(?:order|buy|pay|subscribe|book|upgrade|renew) now|confirm and/i;
+const APPLICATION = /^申し?込(?:む|み|する)?[。！!]?$/;
+
+export function applicationControl(element) {
+  return [element?.label, element?.named].map(norm).some((name) => APPLICATION.test(name));
+}
+
 export function lastStep(element) {
   return [element?.label, element?.named].map(norm).some((n) => LAST_WORD.test(n));
 }
@@ -130,8 +136,8 @@ export function orderControl({ cmd, url, element, delegated = false, generic = f
   const merchant = merchantOf(url);
   const link = element.isLink === true;
   const paying = (merchant || delegated || generic) && !(link && merchant) &&
-    (names.some((n) => PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n)) && (!link || (n.length <= 40 && ORDERING_LINK.test(n)))) ||
-      (!merchant && String(element.formMethod || "").toLowerCase() === "post" && payingRoute(destination)));
+    (names.some((n) => !APPLICATION.test(n) && PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n)) && (!link || (n.length <= 40 && ORDERING_LINK.test(n)))) ||
+      (!merchant && !applicationControl(element) && String(element.formMethod || "").toLowerCase() === "post" && payingRoute(destination)));
   if (!exact && !paying && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };
   if (!merchant && !delegated && !generic) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
   if (merchant && !exact && !delegated) return refuse("only the final order button of the order confirmation page is pressed; one-step buying is the owner's");
