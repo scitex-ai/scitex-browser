@@ -25,6 +25,8 @@ const PAYING = /購入|注文|決済|支払|課金|振込|送金|寄付|入札|�
 const VIEWING = /履歴|詳細|一覧|検索|方法|history|details?|search|track|sort/i;
 const PROCEED = /^(?:ご?購入手続きに進む|レジ[にへ]進む|(?:proceed|go|continue) to checkout|check ?out)$/i;
 const PAYING_ROUTE = /(?:^|[/_?&=.-])(?:checkout|pay|payments?|purchase|orders?|subscribe|kounyu|kessai|shiharai|chu?umon|moushikomi)(?:$|[/_?&=.-])/i;
+// The same in the other places a store writes its step: #/checkout, ?step=payment.
+const PAYING_STEP = /#[!/]*(?:[^?#]*\/)?(?:checkout|pay|payments?|purchase)(?:$|[/?&])|[?&](?:step|page|view|mode|action|stage)=(?:checkout|pay|payment|purchase)(?:$|[&#])|\/checkoutnow(?:$|[/?#])|\/(?:cart|billing|plan|subscription)\/confirm(?:$|[/?#])/i;
 const ORDER_EXACT = new RegExp(ORDER_EXACT_SRC, "i");
 const BUTTON_CONTROLS = ["button", "input:submit", "input:button", "input:image"];
 
@@ -68,7 +70,8 @@ export function purchaseUrl(url) {
 
 export function payingRoute(url) {
   try {
-    return PAYING_ROUTE.test(decodeURIComponent(new URL(url).pathname));
+    const u = new URL(url);
+    return PAYING_ROUTE.test(decodeURIComponent(u.pathname)) || PAYING_STEP.test(decodeURIComponent(u.pathname + u.search + u.hash));
   } catch {
     return false;
   }
@@ -85,18 +88,40 @@ const ORDERING_LINK = /確定|完了|実行|する$|(?:confirm|complete|submit|p
 const CJK = "[\\u3040-\\u30ff\\u4e00-\\u9fff]";
 const SPACED = new RegExp("(?<=" + CJK + ")\\s+(?=" + CJK + ")", "g");
 const wordsOf = (element) => [element?.label, element?.named].map((n) => norm(n).normalize("NFKC").replace(SPACED, "")).filter(Boolean);
+// Words beside an amount of money that make it a sum to pay.
+export const SUM_WORD = "合計|総額|小計|お?会計|請求|支払|ご?利用料|月額|年額|\\b(?:sub|grand )?total\\b|\\bamount\\b|\\byou pay\\b|\\bto pay\\b|\\bdue\\b";
+// Where only a price is seen, these words still close a deal. 次へ and OK do not: a list of goods has them.
+const CLOSING = /確定|完了|実行|同意|承諾|契約|申し?込|\b(?:agree|accept|confirm|complete|submit|finish)\b/i;
+export function closingStep(element) {
+  return wordsOf(element).some((n) => CLOSING.test(n));
+}
 // On a payment page whose store nobody reviewed, only what is known to order nothing
 // is pressed: a control by one of these names, or a link that leads to another page.
 const HARMLESS = /^(?:検索|絞り込み|並べ替え|保存|下書き保存|追加|編集|変更|削除|戻る|前へ|閉じる|キャンセル|取り消し|詳細|一覧|再計算|印刷|コピー|ヘルプ|メニュー|ログアウト|カートに入れる|カートに追加|買い物を続ける|[+＋−-]|search|filter|sort|save|save draft|add|edit|change|delete|remove|back|previous|close|cancel|details|refresh|recalculate|print|copy|help|menu|log ?out|sign ?out|add to cart|continue shopping)(?:する)?$/i;
+// The same with what it is done to. Each thing is named: 座席を追加 or 980円で追加 costs money.
+const HARMLESS_MORE = /^(?:検索する|クーポンを適用|数量を変更|(?:お?届け先|配送先|住所)の?を?(?:変更|編集|追加)|お気に入りに追加|(?:あと|後)で買う|詳細を(?:見る|表示)|(?:前のページ|前の画面|カート|一覧)[にへ]戻る|絞り込む|apply coupon|change (?:address|quantity)|(?:edit|add) address|view details|back to (?:cart|list)|save for later)(?:する)?$/i;
+// Receipts, turning pages and the language: looked at and fetched on pages with a total.
+const RECEIPT = /^(?:(?:この|ご?注文の?|お?支払い?の?|ご?利用の?|ご?購入の?|電子|適格)?(?:領収書|請求書|明細書?|レシート)等?\s*(?:PDF)?\s*(?:の|を|で)?\s*(?:PDF)?\s*(?:の|を|で)?\s*(?:表示|見る|確認|ダウンロード|保存|印刷|発行|再発行)?(?:する)?|(?:PDF|CSV)?\s*(?:を|で)?\s*(?:ダウンロード|表示)(?:する)?|(?:(?:view|download|print|get|save|show|open) )?(?:your |the |my )?(?:pdf |vat |tax )?(?:receipt|invoice|statement)s?(?: \(?pdf\)?| as pdf)?|(?:download|view)(?: pdf)?|pdf)$/i;
+const BROWSING = /^(?:\d{1,3}|(?:\d{4}年)?\d{1,2}月分?|[<>‹›«»]|(?:前|次)のページへ?|最初|最後|もっと見る|(?:next|previous) page|(?:show|view|see|load) more|言語|日本語|language|english)$/i;
+export function receiptControl(element) {
+  const names = wordsOf(element);
+  return names.length > 0 && names.every((n) => RECEIPT.test(n));
+}
+const COOKIES = /^(?:(?:すべて|全て|必須)の)?\s*(?:cookies?|クッキー)\s*(?:を|の)?(?:受け入れる|許可|拒否|設定)(?:する)?$|^(?:accept|reject|allow|decline|manage) (?:(?:all|only|necessary|essential|optional) )*cookies?$/i;
+const PAGE_OF_LIST = /[?&](?:page|p|offset|start)=[0-9]+(?:$|[&#])/i;
+// A plain address that by itself completes a payment.
+const COMPLETING = /\/(?:execute|complete|confirm|submit|finish|capture)(?:$|[/?#])/i;
+const harmlessName = (n) => [HARMLESS, HARMLESS_MORE, RECEIPT, BROWSING, COOKIES].some((known) => known.test(n));
 const ABOUT = /(?:について|流れ|履歴|ご?案内|規約|ポリシー|history|terms(?: of (?:use|service))?|policy|guide|faq)$/i;
 export function harmlessOnPayment(element, url) {
   const names = wordsOf(element);
   if (!names.length) return false;
-  if (names.every((n) => HARMLESS.test(n))) return true;
-  if (element.isLink !== true || lastStep(element)) return false;
+  if (names.every(harmlessName)) return true;
+  if (element.isLink !== true) return false;
+  if (lastStep(element)) return PAGE_OF_LIST.test(String(element.href || "")) && names.every((n) => /^(?:次へ|next)$/i.test(n));
   if (names.every((n) => ABOUT.test(n))) return true;
   const bare = (u) => String(u || "").split("#")[0];
-  return bare(element.href) !== bare(url);
+  return bare(element.href) !== bare(url) && !(payingRoute(element.href) && COMPLETING.test(element.href));
 }
 export function lastStep(element) {
   return wordsOf(element).some((n) => LAST_WORD.test(n));
@@ -118,7 +143,7 @@ export function orderControl({ cmd, url, element, delegated = false, ticked = de
   const destination = element.formAction || element.href;
   const merchant = merchantOf(url);
   const link = element.isLink === true;
-  const paying = (merchant || ticked) && !(link && merchant) &&
+  const paying = (merchant || ticked) && !(link && merchant) && !receiptControl(element) &&
     (names.some((n) => PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n)) && (!link || (n.length <= 40 && ORDERING_LINK.test(n)))) ||
       (!merchant && String(element.formMethod || "").toLowerCase() === "post" && payingRoute(destination)));
   if (!exact && !paying && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };

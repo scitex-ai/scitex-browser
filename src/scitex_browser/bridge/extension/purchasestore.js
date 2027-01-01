@@ -6,7 +6,7 @@
 
 import { serial } from "./chat.js";
 import {
-  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, payingRoute, harmlessOnPayment,
+  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, payingRoute, harmlessOnPayment, closingStep, receiptControl, SUM_WORD,
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
 
@@ -81,17 +81,19 @@ export async function purchaseGate({ tab, element, inject, delegated = false, ti
     if (ticked ? harmless : element.isLink === true && !lastStep(element)) return {};
     const last = lastStep(element);
     const reads = Object.values(MERCHANTS)[0].page;
-    const page = await inject(tab.id, pageOrder, [{ ...reads, anySum: ANY_TOTAL, ...(last ? { totalLabels: ANY_TOTAL } : {}) }]).catch(() => null);
+    const page = await inject(tab.id, pageOrder, [{ ...reads, sumWord: SUM_WORD, ...(last ? { totalLabels: ANY_TOTAL } : {}) }]).catch(() => null);
     if (!page || page.ok !== true) return { refuse: "the page could not be read" };
     if (!page.cardEntry && !page.totals.length && !page.orderButtons &&
-        !(ticked && page.sumShown) && !((last || ticked) && payingRoute(tab.url))) return {};
+        !(ticked && (page.sumShown || page.payFrame || (page.priceShown && closingStep(element)))) && !((last || ticked) && payingRoute(tab.url))) return {};
     return { refuse: await readCaps() ? "the store or payment destination is outside the purchase settings" : PURCHASE_CAPS_REQUIRED };
   }
-  if (!oc.order && element && element.isLink === true) return {};
-  const page = await inject(tab.id, pageOrder, [MERCHANTS[merchant].page]);
+  if (!oc.order && element && (element.isLink === true || (ticked && receiptControl(element)))) return {};
+  const reads = MERCHANTS[merchant].page;
+  const page = await inject(tab.id, pageOrder, [oc.order ? reads : { ...reads, sumWord: SUM_WORD }]);
   if (!oc.order) {
     if (!page || page.ok !== true) return { refuse: "the page could not be read" };
-    const review = (Array.isArray(page.totals) && page.totals.length > 0) || page.orderButtons !== 0;
+    const review = (Array.isArray(page.totals) && page.totals.length > 0) || page.orderButtons !== 0 ||
+      (ticked && page.sumShown === true && closingStep(element));
     return review ? { refuse: ON_REVIEW_PAGE } : {};
   }
   if (delegated && page?.cardEntry === true) {
