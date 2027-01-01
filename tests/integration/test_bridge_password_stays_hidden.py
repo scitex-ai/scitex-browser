@@ -85,7 +85,9 @@ def test_a_choice_is_found_by_value_or_text_or_refused(
     assert (answer["ok"], tab.locator("#area").input_value()) == expected
 
 
-def test_agent_cannot_press_the_password_reveal_choice(password_page):  # noqa: F811
+def test_a_reveal_choice_changes_the_page_but_keeps_the_snapshot_masked(
+    password_page,  # noqa: F811
+):
     # Arrange
     tab, open_page, run = password_page
     open_page(PAGE % "secretless")
@@ -94,31 +96,95 @@ def test_agent_cannot_press_the_password_reveal_choice(password_page):  # noqa: 
     answer = run("click", "#show")
 
     # Assert
-    assert (answer["ok"], tab.locator("#show").is_checked()) == (False, False)
+    assert (
+        answer["ok"],
+        tab.locator('[name="secretless"]').get_attribute("type"),
+        "sample-private" in json.dumps(run("snapshot")),
+    ) == (True, "text", False)
+
+
+LISTEN = """<form>%s</form><script>
+  const field = document.querySelector("#field");
+  for (const kind of ["input", "change"])
+    field.addEventListener(kind, () => { document.title = "heard"; });
+</script>"""
 
 
 @pytest.mark.parametrize(
-    "command, selector, value", [("click", "#choice", ""), ("fill", "#region", "13")]
+    "beside",
+    [
+        "",
+        "<iframe srcdoc=x></iframe>",
+        "<own-box></own-box>",
+        "<input type=password hidden>",
+        "<input type=password><input type=password>",
+    ],
 )
-def test_native_choices_leave_form_handlers_for_the_operator(
-    password_page,  # noqa: F811
-    command,
-    selector,
-    value,
-):
+@pytest.mark.parametrize(
+    "field, command",
+    [
+        ("<input id=field>", "fill"),
+        ("<select id=field><option>-</option><option>13</option></select>", "fill"),
+        ("<input id=field type=checkbox>", "click"),
+        ("<input id=field type=radio>", "click"),
+    ],
+)
+def test_the_page_hears_every_entry(password_page, beside, field, command):  # noqa: F811
     # Arrange
     tab, open_page, run = password_page
-    open_page("""
-      <form><input type="checkbox" id="choice">
-      <select id="region"><option value="">-</option><option value="13">Tokyo</option></select>
-      </form>
-      <script>
-        document.querySelector('form').addEventListener('change', () => { document.title = 'Changed'; });
-      </script>
-    """)
+    open_page(LISTEN % (field + beside))
 
     # Act
-    answer = run(command, selector, value)
+    answer = run(command, "#field", "13")
 
     # Assert
-    assert (answer["ok"], tab.title()) == (True, "")
+    assert (answer["ok"], tab.title()) == (True, "heard")
+
+
+def test_a_button_beside_a_hidden_password_box_is_pressed(password_page):  # noqa: F811
+    # Arrange
+    tab, open_page, run = password_page
+    open_page(
+        "<button type=button id=open onclick=\"document.title = 'pressed'\">Open</button>"
+        "<input type=password hidden>"
+    )
+
+    # Act
+    answer = run("click", "#open")
+
+    # Assert
+    assert (answer["ok"], tab.title()) == (True, "pressed")
+
+
+def test_a_listener_cannot_send_the_form_of_a_password_page(password_page):  # noqa: F811
+    # Arrange
+    tab, open_page, run = password_page
+    open_page(
+        "<form onsubmit=\"document.title = 'SENT'; return false\">"
+        "<input type=password><input id=field></form><script>"
+        "field.addEventListener('change', () => field.form.requestSubmit());</script>"
+    )
+
+    # Act
+    answer = run("fill", "#field", "x")
+
+    # Assert
+    assert (answer["ok"], tab.title()) == (False, "")
+
+
+def test_a_password_shown_by_a_listener_stays_masked(password_page):  # noqa: F811
+    # Arrange
+    tab, open_page, run = password_page
+    open_page(
+        "<input id=secretless type=password value=sample-private>"
+        "<label><input id=field type=checkbox>Option</label><script>"
+        "field.addEventListener('change', () => { secretless.type = 'text'; });</script>"
+    )
+
+    # Act
+    run("click", "#field")
+    snapshot = json.dumps(run("snapshot"))
+    written = run("fill", "#secretless", "replacement")["ok"]
+
+    # Assert
+    assert ("sample-private" in snapshot, written) == (False, False)

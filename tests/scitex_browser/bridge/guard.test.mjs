@@ -120,12 +120,12 @@ test("no default tab unless the group holds exactly one", () => {
 test("the handler re-checks on fresh browser data immediately before it acts", async () => {
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  assert.equal([...handle.matchAll(/await check\(msg, args\)/g)].length, 2);
+  assert.equal([...handle.matchAll(/\bt = await check\(msg, args\)/g)].length, 2);
   assert.equal([...handle.matchAll(/if \(!t\.decision\.ok\) return/g)].length, 2);
   // the second check sits after the question and before the first action
-  assert.ok(handle.lastIndexOf("await check(msg, args)") > handle.lastIndexOf("await queued("));
+  assert.ok(handle.lastIndexOf("\n  t = await check(msg, args);") > handle.lastIndexOf("await queued("));
   assert.equal(handle.includes("askOperator"), false);
-  assert.ok(handle.lastIndexOf("await check(msg, args)") < handle.indexOf("switch (cmd)"));
+  assert.ok(handle.lastIndexOf("\n  t = await check(msg, args);") < handle.indexOf("switch (cmd)"));
   // there is one decision function and one place that calls it
   assert.equal([...bg.matchAll(/authorize\(/g)].length, 1);
   // the target is read from the browser: tab by id, group by the tab's groupId
@@ -296,7 +296,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.21");
+  assert.equal(m.version, "0.4.22");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -564,7 +564,7 @@ test("SIGN-IN: one chat line asks him to sign in again, and other buttons are pr
   assert.ok(byBox > 0 && byBox < handle.indexOf("confirmReason("));
   assert.equal([...handle.matchAll(/return \{ ok: false, error: SIGN_IN, signInRequired: true \}/g)].length, 1);
   const page = await src("page.js");
-  assert.match(page, /if \(action === "click"\) \{\s*if \(pageContext\(\)\.passwords\.length \|\| pageContext\(\)\.loginUrl\)/);
+  assert.match(page, /if \(action === "click"\) \{\s*if \(signIn\(\) \|\| pageContext\(\)\.loginUrl\)/);
 });
 
 // ============================== FLOOR C: money and irreversible actions, yes/no
@@ -728,8 +728,8 @@ test("RULING 4: no path leads to a money or irreversible click that he was not a
   assert.deepEqual([...queued.matchAll(/\breturn ([^;]{0,60})/g)].map((m) => m[1].slice(0, 40)),
     ["sameRequest(approved, kind, print) ? nul", "{ ok: true, pending: id, kind: item.kind"]);
   // 4. and the page action is after that point, in the same function, with no other way in
-  assert.ok(handle.indexOf("inject(tab.id, pageAct, [action,") > from);
-  assert.equal([...bg.matchAll(/pageAct, \[action,/g)].length, 1);
+  assert.ok(handle.indexOf("inject(tab.id, pageAct, pageArgs)") > from);
+  assert.equal([...bg.matchAll(/inject\(tab\.id, pageAct, pageArgs\)/g)].length, 1);
 });
 
 test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, the CLI or the config", async () => {

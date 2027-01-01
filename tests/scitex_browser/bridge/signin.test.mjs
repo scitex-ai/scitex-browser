@@ -104,8 +104,8 @@ test("PRESS: banking, payment, password-manager and sign-in-provider hosts stay 
   const first = handle.indexOf('let t = await check(msg, args);\n  if (!t.decision.ok) return { ok: false, error: "denied: " + t.decision.reason };');
   assert.ok(first > 0 && first < handle.indexOf("signInPress("));
   // and again on fresh data after his yes, before the press
-  assert.ok(handle.lastIndexOf("t = await check(msg, args);") > handle.indexOf("signInQuestion("));
-  assert.ok(handle.lastIndexOf("t = await check(msg, args);") < handle.indexOf('const action = press || buy ? "press"'));
+  assert.ok(handle.lastIndexOf("\n  t = await check(msg, args);") > handle.indexOf("signInQuestion("));
+  assert.ok(handle.lastIndexOf("\n  t = await check(msg, args);") < handle.indexOf('const action = press || buy ? "press"'));
 });
 
 // ============================================================== always asked
@@ -121,7 +121,7 @@ test("PRESS: the owner is asked every time; no skip, timer or unlock answers for
   // there is no way to a press that does not pass that question
   assert.equal([...handle.matchAll(/press = signInPress\(/g)].length, 1);
   assert.equal([...handle.matchAll(/"press"/g)].length, 1);
-  assert.match(handle, /inject\(tab\.id, pageAct, \[action, /);
+  assert.match(handle, /inject\(tab\.id, pageAct, pageArgs\)/);
   assert.ok(handle.indexOf("if (press) {") < handle.indexOf('const action = press || buy ? "press"'));
   // --allow-write is required as for every click (authorize), and a pause stops it
   const d = authorize({ cmd: "click", allowWrite: false, paused: false, expired: false, access: true,
@@ -191,7 +191,7 @@ test("SIGN-IN: a snapshot of a sign-in page returns no field value at all - not 
   assert.match(page, /const visiblePasswords = pageContext\(\)\.passwords\.filter\(visible\)\.length;/);
   assert.match(page, /if \(passwordForm\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/);
   // and the fields that describe() collects for a question carry no value on a sign-in page
-  assert.match(page, /value: why \? "\[HIDDEN\]" : onSignIn \? "\[HIDDEN\]" : /);
+  assert.match(page, /value: why \|\| onSignIn \? "\[HIDDEN\]" : /);
   // the question for a press is built from the host, the kind and the button's label only
   assert.equal((await code("guard.js")).slice((await code("guard.js")).indexOf("export function signInQuestion")).split("export function withoutValues")[0].includes("formFields"), false);
 });

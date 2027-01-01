@@ -150,22 +150,27 @@ def test_password_appearing_during_input_protects_the_target(
     """)
 
     # Act
+    first = run("fill", "#first-name", "Sample")
     result = run("fill", "#first-name", "Sample")
     snapshot = json.dumps(run("snapshot"))
 
     # Assert
     assert (
+        first["ok"],
         result["ok"],
         tab.locator("#first-name").input_value(),
         "sample-late" in snapshot,
     ) == (
+        False,
         expected,
         "Sample" if expected else "",
         False,
     )
 
 
-@pytest.mark.parametrize("beside", ["", '<input type="password"><input type="password">'])
+@pytest.mark.parametrize(
+    "beside", ["", '<input type="password"><input type="password">']
+)
 @pytest.mark.parametrize("kind", ["checkbox", "radio"])
 @pytest.mark.parametrize("words", ["Card payment", "author:read", "Verified only"])
 def test_a_choice_is_made_whatever_its_words(password_page, beside, kind, words):

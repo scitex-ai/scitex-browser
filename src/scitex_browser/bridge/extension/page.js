@@ -1,5 +1,5 @@
 // Chromium serializes this function on its own for isolated-world injection.
-export function pageAct(action, selector, value, rules, expectedUrl) {
+export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
   function sensitiveField(field) {
     if (!field || typeof field !== "object") return "unknown field";
     const type = String(field.type || "text").toLowerCase();
@@ -24,10 +24,35 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
   const samePage = () => expectedUrl === undefined || location.href === expectedUrl;
   if (!samePage()) return { ok: false, error: "the page changed before the action" };
 
-  const seenPasswords = globalThis.bridgePasswords ??= new WeakSet();
+  // Kept only in the extension's isolated world for this document.
+  const history = globalThis.bridgePasswordHistory ??= {
+    nodes: new WeakSet(), ids: new Set(), names: new Set(), values: new Set(),
+    roots: new WeakSet(), observer: null,
+  };
+  const remember = (el) => {
+    history.nodes.add(el);
+    if (el.id) history.ids.add(el.id);
+    if (el.name) history.names.add(el.name);
+    if (el.value) history.values.add(el.value);
+  };
+  const observe = (records) => {
+    for (const record of records) {
+      const el = record.target;
+      if (el instanceof HTMLInputElement && (el.type === "password" ||
+          record.oldValue?.toLowerCase() === "password")) remember(el);
+    }
+  };
+  history.observer ??= new MutationObserver(observe);
+  const seenPassword = (el) => history.nodes.has(el) ||
+    (el instanceof HTMLInputElement && (
+      (el.id && history.ids.has(el.id)) || (el.name && history.names.has(el.name)) ||
+      (el.value && history.values.has(el.value))
+    ));
   function loginContext() {
     const passwords = [];
     let embedded = 0;
+    const inputs = [];
+    observe(history.observer.takeRecords());
     const dom = globalThis.chrome?.dom;
     const canInspectClosedRoots = typeof dom?.openOrClosedShadowRoot === "function";
     let complete = canInspectClosedRoots;
@@ -44,9 +69,16 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     try {
       const roots = [document];
       while (roots.length) {
-        for (const el of roots.pop().querySelectorAll("*")) {
-          if (el.matches("input[type=password]")) seenPasswords.add(el);
-          if (seenPasswords.has(el)) passwords.push(el);
+        const root = roots.pop();
+        if (!history.roots.has(root)) {
+          history.observer.observe(root, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["type"] });
+          history.roots.add(root);
+        }
+        for (const el of root.querySelectorAll("*")) {
+          if (el instanceof HTMLInputElement) {
+            if (el.type === "password" || history.nodes.has(el)) remember(el);
+            inputs.push(el);
+          }
           if (el.matches("iframe, frame, object, embed")) embedded++;
           // The extension API also sees closed roots on ordinary HTML elements.
           const open = el.shadowRoot;
@@ -60,6 +92,7 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     } catch {
       complete = false;
     }
+    for (const el of inputs) if (seenPassword(el)) passwords.push(el);
     return {
       passwords,
       passwordInputs: complete ? passwords.length : null,
@@ -73,18 +106,34 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
   const pageContext = () => context ??= loginContext();
   const shown = (el) => {
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    const visibility = getComputedStyle(el).visibility;
+    return r.width > 0 && r.height > 0 && visibility !== "hidden" && visibility !== "collapse";
   };
-  const guarded = (facts) => facts.passwordInputs !== 0 || facts.hasFrames !== false || facts.loginUrl;
   const signIn = () => pageContext().passwords.some(shown);
   const clip = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 80);
   const labelOf = (el) => {
     const lab = el.closest("label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
-    return lab ? clip(lab.innerText) : "";
+    return lab ? clip(maskText(lab.innerText)) : "";
+  };
+  const maskText = (text) => {
+    let masked = String(text ?? "");
+    const values = [...history.values].sort((a, b) => b.length - a.length);
+    for (const secret of values) {
+      if ([...secret].length >= 4) {
+        masked = masked.split(secret).join("[HIDDEN]");
+      } else {
+        // Short secrets are only masked when displayed as a whole value.
+        const escaped = secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const valueLine = new RegExp("^(\\s*(?:(?:password|パスワード)\\s*[:：]\\s*)?)" +
+          escaped + "(?=\\s*$)", "gim");
+        masked = masked.replace(valueLine, "$1[HIDDEN]");
+      }
+    }
+    return masked;
   };
   const fieldInfo = (el, facts = pageContext()) => ({
     type: (el.getAttribute("type") || "text").toLowerCase(),
-    wasPassword: seenPasswords.has(el),
+    wasPassword: seenPassword(el),
     autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase(),
     loginContact: facts.loginUrl && el.tagName === "INPUT" && ["email", "tel"].includes(el.type) &&
       facts.passwords.some((password) => password.form === el.form),
@@ -129,17 +178,17 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
       const type = el.getAttribute("type");
       if (type) o.type = type;
       const name = el.getAttribute("name");
-      if (name) o.name = name;
+      if (name) o.name = maskText(name);
       const text = clip(
-        el.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
-        el.getAttribute("alt") || el.getAttribute("placeholder"), 80);
+        maskText(el.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
+          el.getAttribute("alt") || el.getAttribute("placeholder")), 80);
       if (text) o.text = text;
       if (tag === "a") o.href = el.href.split("#")[0];
       if (tag === "input" || tag === "textarea" || tag === "select") {
         if (passwordForm) o.value = "[HIDDEN]";
         else if (secretWhy(el)) o.value = "[HIDDEN]";
         else if (type === "checkbox" || type === "radio") o.checked = el.checked;
-        else o.value = clip(el.value, 80);
+        else o.value = clip(maskText(el.value), 80);
       }
       if (el.disabled) o.disabled = true;
       elements.push(o);
@@ -147,10 +196,10 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     }
     return {
       url: location.href,
-      title: document.title,
+      title: maskText(document.title),
       signIn: visiblePasswords === 1, passwordForm,
       // Account and member numbers printed next to their label are masked.
-      text: (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n")
+      text: maskText(document.body?.innerText).replace(/\n{3,}/g, "\n\n")
         .replace(/((?:ID|会員番号|お客様番号|顧客番号|契約者番号|アカウント番号|Account (?:No\.?|Number|ID)|Member (?:No\.?|ID)|Customer (?:No\.?|ID))\s*[:：]\s*)[A-Za-z0-9_-]{4,}/gi, "$1[HIDDEN]")
         .replace(/\b(?:\d[ -]?){13,19}\b/g, "[HIDDEN]") // anything shaped like a card number
         .slice(0, value),
@@ -192,10 +241,32 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
   const isToggle = tag === "INPUT" && ["checkbox", "radio"].includes(type);
   const inputControl = isField || isToggle;
-  // A native value change skips site handlers that could reveal a secret or send a form.
-  const writesWithHandlers = () => ["onclick", "oninput", "onchange", "onfocus", "onfocusin"]
-    .some((name) => el.hasAttribute(name));
-  const needsOperator = { ok: false, error: "this field has an action the operator must perform" };
+  const nativeSubmit = (tag === "BUTTON" && el.type === "submit") ||
+    (tag === "INPUT" && ["submit", "image"].includes(type));
+  const fieldChanged = { ok: false, error: "the page did not retain the requested value" };
+  const tellPage = async (change, readBack) => {
+    const needsHold = pageContext().passwords.length > 0;
+    if (needsHold && (!holdKey || document.dispatchEvent(new Event(holdKey, { cancelable: true })))) {
+      return { ok: false, error: "could not hold form submissions; retry the edit" };
+    }
+    let blocked = false;
+    const hold = (event) => {
+      blocked = true;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    if (needsHold) window.addEventListener("submit", hold, true);
+    try {
+      const failure = change();
+      loginContext();
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const current = loginContext();
+      if (blocked) return { ok: false, blocked: true };
+      return failure || { ...readBack(current), held: needsHold };
+    } finally {
+      window.removeEventListener("submit", hold, true);
+    }
+  };
   if (action === "describe") {
     const near = () => labelOf(el) || (el.previousElementSibling ? clip(el.previousElementSibling.innerText) : "");
     const human = clip(el.innerText) || clip(el.getAttribute("aria-label")) || near() ||
@@ -203,12 +274,11 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     const link = el.closest("a[href]");
     const href = link ? link.href : "";
     const isLink = !!link && /^https:/i.test(href) && !link.getAttribute("onclick") && !el.getAttribute("onclick");
-    const form = el.closest("form");
+    const form = el.form || el.closest("form");
     // Inside a dialog (ARIA dialog, aria-modal, or an open <dialog>): where a page
     // puts the last step of something that cannot be undone. Read by confirmReason().
     const inDialog = !!el.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
-    const submits = !!form && !isField && !link &&
-      ((tag === "BUTTON" && type !== "button" && type !== "reset") || (tag === "INPUT" && ["submit", "image"].includes(type)));
+    const submits = !!form && nativeSubmit;
     // What pressing this control would send: the visible fields of its form
     // (or, without a form, of the nearest block that holds fields). Shown to
     // the owner in the yes/no question; a secret field's value never leaves the page.
@@ -236,15 +306,15 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
         const why = secretWhy(f);
         const sel = f.tagName === "SELECT" && f.selectedOptions[0] ? f.selectedOptions[0].text : "";
         formFields.push({
-          label: labelOf(f) || clip(f.getAttribute("aria-label")) || f.getAttribute("name") || f.id || "",
-          value: why ? "[HIDDEN]" : onSignIn ? "[HIDDEN]" : ft === "checkbox" ? (f.checked ? "オン" : "オフ") : f.tagName === "SELECT" ? long(sel) : long(f.value),
+          label: labelOf(f) || clip(maskText(f.getAttribute("aria-label") || f.getAttribute("name") || f.id)),
+          value: why || onSignIn ? "[HIDDEN]" : ft === "checkbox" ? (f.checked ? "オン" : "オフ") : long(maskText(f.tagName === "SELECT" ? sel : f.value)),
           field: fieldInfo(f), secret: why,
         });
         if (formFields.length >= 40) break;
       }
     }
     return {
-      ok: true, label: human, kind: isLink ? "link" : isField ? "field" : "button",
+      ok: true, label: maskText(human), hasPassword: pageContext().passwords.length > 0, kind: isLink ? "link" : isField ? "field" : "button",
       href: isLink ? href.split("#")[0] : "", isLink, isField, submits,
       formMethod: submits ? (el.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() : "",
       formAction: submits ? (el.formAction || form.action || "") : "",
@@ -268,22 +338,21 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     if (!button || isField || el.closest("a[href]")) return { ok: false, error: "sign-in page: only its sign-in button can be pressed" };
     el.scrollIntoView({ block: "center" });
     el.click();
+    loginContext();
     return { ok: true };
   }
   if (action === "toggle") {
     if (!isToggle || el.matches(":disabled")) return { ok: false, error: "refusing to change this choice field" };
-    const labels = [...el.labels].map((label) => label.innerText).join(" ");
-    const words = [el.id, el.name, el.getAttribute("title"), el.getAttribute("aria-label"),
-      ...((el.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => document.getElementById(id)?.innerText)),
-      labels].join(" ");
-    const reveals = /(?:^|\s)(?:show|reveal|unmask|visibility)(?:\s|$)|(?:show|reveal|unmask|toggle|hide).{0,24}(?:pass(?:word)?|pwd|pw)|(?:password|pwd|pw).{0,24}(?:show|reveal|unmask|visibility)|表示する|(?:パスワード|暗証).{0,12}(?:表示|隠す)/i;
-    if (guarded(pageContext()) && (reveals.test(words) || writesWithHandlers())) return needsOperator;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked").set.call(el, type === "radio" || !el.checked);
-    return { ok: true };
+    const wanted = type === "radio" || !el.checked;
+    return tellPage(() => { el.click(); }, () =>
+      el.isConnected && samePage() && el.type === type && el.checked === wanted ? { ok: true } : fieldChanged);
   }
   if (action === "click") {
-    if (pageContext().passwords.length || pageContext().loginUrl) {
+    if (signIn() || pageContext().loginUrl) {
       return { ok: false, error: "sign-in page: this control needs the operator" };
+    }
+    if (nativeSubmit && el.form && pageContext().passwords.some((field) => field.form === el.form)) {
+      return { ok: false, error: "the operator must press the submit button on a password form" };
     }
     el.scrollIntoView({ block: "center" });
     // Some menu buttons open on pointerdown and never handle a click.
@@ -293,9 +362,13 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
         bubbles: true, cancelable: true, composed: true,
         pointerType: "mouse", isPrimary: true, button: 0, buttons: 1,
       }));
-      if (!click || el.getAttribute("aria-expanded") === "true") return { ok: true };
+      if (!click || el.getAttribute("aria-expanded") === "true") {
+        loginContext();
+        return { ok: true };
+      }
     }
     el.click();
+    loginContext();
     return { ok: true };
   }
   if (action === "fill") {
@@ -306,36 +379,53 @@ export function pageAct(action, selector, value, rules, expectedUrl) {
     const why = secretWhy(el);
     if (why) return refuse(why);
     if (el.matches(":disabled") || el.readOnly) return { ok: false, error: "this field cannot be edited" };
-    const protectedPage = guarded(pageContext());
-    if (protectedPage && writesWithHandlers()) return needsOperator;
+    if (!["INPUT", "TEXTAREA", "SELECT"].includes(tag)) {
+      return { ok: false, error: "this field type cannot be edited" };
+    }
     const isSelect = tag === "SELECT";
-    if (!protectedPage && !isSelect) el.focus();
-    // Focus handlers can synchronously change the form before the write.
-    const current = loginContext();
-    const afterFocus = secretWhy(el, current);
-    if (afterFocus) return refuse(afterFocus);
-    if (!el.isConnected || !samePage() || (el.getAttribute("type") || "").toLowerCase() !== type) {
-      return { ok: false, error: "the field or page changed before input" };
-    }
-    if (isSelect) {
-      const options = [...el.options];
-      const normal = (text) => text.replace(/\s+/g, " ").trim();
-      const exact = options.filter((option) => option.value === value);
-      const matches = exact.length ? exact : options.filter((option) => normal(option.label) === normal(value));
-      if (matches.length !== 1 || matches[0].matches(":disabled")) {
-        return { ok: false, error: "choose one enabled option by its value or label" };
+    let expected = value;
+    return tellPage(() => {
+      el.focus();
+      // Focus handlers can synchronously change the form before the write.
+      const current = loginContext();
+      const afterFocus = secretWhy(el, current);
+      if (afterFocus) return refuse(afterFocus);
+      if (!pageContext().passwords.length && current.passwords.length) {
+        return { ok: false, error: "a password field appeared; retry the edit" };
       }
-      el.selectedIndex = matches[0].index;
-    } else {
-      const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
-      setter.call(el, value);
-      if (!protectedPage && !guarded(current)) {
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
+      if (!el.isConnected || !samePage() || (el.getAttribute("type") || "").toLowerCase() !== type) {
+        return { ok: false, error: "the field or page changed before input" };
       }
-    }
-    return { ok: true };
+      if (el.matches(":disabled") || el.readOnly) return fieldChanged;
+      if (isSelect) {
+        const options = [...el.options];
+        const normal = (text) => text.replace(/\s+/g, " ").trim();
+        const exact = options.filter((option) => option.value === value);
+        const matches = exact.length ? exact : options.filter((option) => normal(option.label) === normal(value));
+        if (matches.length !== 1 || matches[0].matches(":disabled")) {
+          return { ok: false, error: "choose one enabled option by its value or label" };
+        }
+        expected = matches[0].value;
+        el.selectedIndex = matches[0].index;
+      } else {
+        const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+      }
+      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      const afterInput = secretWhy(el, loginContext());
+      if (afterInput) return refuse(afterInput);
+      if (el.isConnected && samePage()) el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, (current) => {
+      if (!el.isConnected || !samePage()) return fieldChanged;
+      const why = secretWhy(el, current);
+      if (why) return refuse(why);
+      if (el.value === expected && (!isSelect || el.selectedIndex >= 0)) return { ok: true };
+      const normalize = (text) => text.normalize("NFKC").replace(/[\s\p{Dash_Punctuation}]/gu, "");
+      if (!isSelect && el.value && normalize(el.value) === normalize(expected)) {
+        return { ok: true, note: "the page reformatted the entered value" };
+      }
+      return fieldChanged;
+    });
   }
   return { ok: false, error: "unknown page action " + action };
 }

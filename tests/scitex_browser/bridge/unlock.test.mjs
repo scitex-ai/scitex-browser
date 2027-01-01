@@ -407,7 +407,7 @@ test("B: nothing about an unlock is written to lasting storage, and every end ha
   const check = bg.slice(bg.indexOf("async function check("), bg.indexOf("const SIGN_IN"));
   assert.match(check, /const unlocks = await unlocksNow\(\);[\s\S]*unlocks, now: Date\.now\(\),/);
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  assert.equal([...handle.matchAll(/await check\(msg, args\)/g)].length, 2);
+  assert.equal([...handle.matchAll(/\bt = await check\(msg, args\)/g)].length, 2);
 });
 
 test("B: audit line on unlock and on relock; list and status report it", async () => {
@@ -459,7 +459,9 @@ test("C: on an unlocked host secret fields are exactly as secret as anywhere", a
   }
   // snapshot and the page actions get the same rules, whatever the host
   assert.match(handle, /inject\(tab\.id, pageAct, \["snapshot", "", Number\(args\.maxText\) \|\| 20000, FIELD_RULES\]\)/);
-  assert.match(handle, /inject\(tab\.id, pageAct, \[action, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES, tab\.url\]\)/);
+  assert.match(handle, /const pageArgs = \[action, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES, tab\.url\]/);
+  assert.match(handle, /editWithFormHold\(tab, \{ func: pageAct, args: pageArgs \}/);
+  assert.match(handle, /inject\(tab\.id, pageAct, pageArgs\)/);
   const page = await src("page.js");
   assert.match(page, /if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/);
   assert.match(page, /if \(action === "click"\) \{\s*if \(signIn\(\) \|\| pageContext\(\)\.loginUrl\)/);
@@ -597,7 +599,7 @@ test("E: the page script reports the visible fields of the control's form, secre
   assert.match(describe, /let scope = form;/);
   assert.match(describe, /if \(\["submit", "button", "image", "reset", "hidden", "file"\]\.includes\(ft\) \|\| !shown\(f\)\) continue;/);
   assert.match(describe, /const why = secretWhy\(f\);/);
-  assert.match(describe, /value: why \? "\[HIDDEN\]" : /);
+  assert.match(describe, /value: why \|\| onSignIn \? "\[HIDDEN\]" : /);
   assert.match(describe, /field: fieldInfo\(f\), secret: why,/);
   assert.match(describe, /secret: inputControl \? secretWhy\(el\) : "", formFields,/);
   const bg = await code("background.js");

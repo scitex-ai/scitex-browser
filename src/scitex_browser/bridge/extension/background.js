@@ -43,6 +43,7 @@ import {
 } from "./approvals.js";
 import { claimApproval, finishApproval } from "./approvalstore.js";
 import { watchPanels, syncPanels, scopeNow } from "./panelscope.js";
+import { editWithFormHold } from "./formhold.js";
 import { pageAct } from "./page.js";
 import { pdfSource, readPdf } from "./savepdf.js";
 import {
@@ -55,6 +56,7 @@ import { pdfRelay, ws, startPairing, chatSend, linkOpen, ownerAudit, connect, ar
 import { unlocksNow, relock, unlockHost, relockHost, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps } from "./owner.js";
 import { paint, CHANGED, queued, settled, sweepApprovals, denyAllConfirms, question } from "./queue.js";
 
+const activeEdits = new Set();
 const VERSION = chrome.runtime.getManifest().version;
 const PANEL_URL = chrome.runtime.getURL("panel.html");
 
@@ -447,10 +449,27 @@ async function handle(msg, stopped, approved) {
       // Counted before the press: a press that may have gone through is money spent.
       if (buy) await ledgerAdd({ ts: Date.now(), total: buy.order.total, merchant: buy.merchant });
       const action = press || buy ? "press" : element.isToggle ? "toggle" : cmd;
-      const r = await inject(tab.id, pageAct, [action, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES, tab.url]);
+      if (activeEdits.has(tab.id)) return { ok: false, error: "the tab is finishing another field edit" };
+      const pageArgs = [action, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES, tab.url];
+      let r;
+      if (element.hasPassword && (action === "fill" || action === "toggle")) {
+        activeEdits.add(tab.id);
+        try {
+          r = await editWithFormHold(tab, { func: pageAct, args: pageArgs }, async () => {
+            const latest = await check(msg, args);
+            return !stopped() && latest.decision.ok && latest.tab.id === tab.id && latest.tab.url === tab.url &&
+              (latest.decision.unlocked || "") === unlocked && (!noAsk || latest.noAsk === true);
+          });
+        } finally {
+          activeEdits.delete(tab.id);
+        }
+      } else {
+        r = await inject(tab.id, pageAct, pageArgs);
+      }
       if (!r || !r.ok) return { ok: false, error: (r && r.error) || "page action failed" };
       await sleep(500);
       const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}), ...(buy ? { order: await orderReceipt(buy.merchant, buy.order) } : {}), noAsk });
+      if (r.note) out.note = r.note;
       if (press && out.signInRequired) out.note = STILL_SIGN_IN;
       if (buy && merchantOf(out.url) !== buy.merchant) {
         out.ownersHands = true;
