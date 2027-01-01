@@ -27,21 +27,22 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
   // Kept only in the extension's isolated world for this document.
   const history = globalThis.bridgePasswordHistory ??= {
     nodes: new WeakSet(), ids: new Set(), names: new Set(), values: new Set(),
-    roots: new WeakSet(), observer: null, typed: new Map(),
+    roots: new WeakSet(), observer: null, typed: new Map(), erasing: new WeakSet(),
   };
-  const remember = (el) => {
+  const remember = (el, edited = false) => {
     history.nodes.add(el);
     if (el.id) history.ids.add(el.id);
     if (el.name) history.names.add(el.name);
-    const last = history.typed.get(el);
-    const value = el.value || last;
-    // The page may use the same box for its next field: keep the earlier words too,
-    // but not each step of typing or of the backspace key.
-    const typing = !last || value.startsWith(last) || (last.startsWith(value) && last.length - value.length === 1);
-    if (!typing) history.values.add(last);
-    if (el.isConnected) {
-      if (value) history.typed.set(el, value);
-    } else {
+    const last = history.typed.get(el) || "";
+    const value = edited ? el.value : el.value || last;
+    if (value !== last) {
+      // Remember what was there before the first deletion, not each shorter prefix.
+      if (last && !value.startsWith(last) && !history.erasing.has(el)) history.values.add(last);
+      if (last.startsWith(value)) history.erasing.add(el);
+      else history.erasing.delete(el);
+    }
+    if (el.isConnected && value) history.typed.set(el, value);
+    else {
       if (value) history.values.add(value);
       history.typed.delete(el);
     }
@@ -64,8 +65,8 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
   // The page may take a box away before the next look: keep what was typed last.
   const typed = (event) => {
     const el = event.composedPath()[0];
-    if (el instanceof HTMLInputElement && el.value && (el.type === "password" || history.nodes.has(el))) {
-      remember(el);
+    if (el instanceof HTMLInputElement && (el.type === "password" || history.nodes.has(el))) {
+      remember(el, true);
     }
   };
   const passwordValues = () => new Set([...history.values, ...history.typed.values()]);
@@ -217,7 +218,7 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
     const visiblePasswords = pageContext().passwords.filter(visible).length;
     const passwordForm = visiblePasswords > 0;
     const elements = [];
-    const q = "a[href], button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem]";
+    const q = "a[*|href], button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem]";
     for (const el of document.querySelectorAll(q)) {
       if (!visible(el)) continue;
       const tag = el.tagName.toLowerCase();
@@ -228,9 +229,14 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
       if (name) o.name = maskText(name);
       const text = clip(
         maskText(el.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
-          el.getAttribute("alt") || el.getAttribute("placeholder")), 80);
+          el.getAttribute("alt") || el.getAttribute("placeholder") ||
+          (el instanceof SVGElement ? el.textContent : "")), 80);
       if (text) o.text = text;
-      if (tag === "a") o.href = el.href ? maskLink(el.href.split("#")[0]) : "";
+      if (tag === "a") {
+        const href = typeof el.href === "string" ? el.href : el.href?.baseVal;
+        o.href = href && URL.canParse(href, el.baseURI)
+          ? maskLink(new URL(href, el.baseURI).href.split("#")[0]) : "";
+      }
       if (tag === "input" || tag === "textarea" || tag === "select") {
         if (passwordForm) o.value = "[HIDDEN]";
         else if (secretWhy(el)) o.value = "[HIDDEN]";

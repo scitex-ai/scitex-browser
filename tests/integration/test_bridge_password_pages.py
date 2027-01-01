@@ -183,3 +183,28 @@ def test_a_choice_is_made_whatever_its_words(password_page, beside, kind, words)
 
     # Assert
     assert (result["ok"], tab.locator("#choice").is_checked()) == (True, True)
+
+
+def test_background_shared_tab_accepts_ordinary_input(password_page, job_browser):  # noqa: F811
+    # Arrange
+    tab, open_page, run = password_page
+    context, worker, _ = job_browser
+    open_page('<input id="name"><input id="protected" type="password">')
+    front = context.new_page()
+    front.bring_to_front()
+
+    # Act
+    was_active = worker.evaluate(
+        "async (url) => (await chrome.tabs.query({url}))[0].active", tab.url
+    )
+    answer = run("fill", "#name", "Sample Name")
+    protected = run("fill", "#protected", "replacement")
+
+    # Assert
+    assert (
+        was_active,
+        answer["ok"],
+        tab.locator("#name").input_value(),
+        protected["ok"],
+        tab.locator("#protected").input_value(),
+    ) == (False, True, "Sample Name", False, "")

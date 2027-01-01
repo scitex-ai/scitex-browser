@@ -315,3 +315,47 @@ def test_a_password_stays_masked_when_its_box_is_used_again(
 
     # Assert
     assert "sample-private" not in snapshot
+
+
+def test_snapshot_after_replacing_a_password_one_backspace_at_a_time(password_page):  # noqa: F811
+    # Arrange
+    tab, open_page, run = password_page
+    open_page(
+        '<input id="box" type="password"><p id="shown"></p><p>sample public words</p>'
+    )
+    run("snapshot")
+    field = tab.locator("#box")
+    field.press_sequentially("sample-private")
+    tab.evaluate("() => { window.previous = box.value; }")
+
+    # Act
+    for _ in "sample-private":
+        field.press("Backspace")
+    field.press_sequentially("another-value")
+    tab.evaluate("() => { shown.textContent = 'Password: ' + window.previous; }")
+    result = run("snapshot")
+
+    # Assert
+    assert (
+        "sample-private" in result["text"],
+        "sample public words" in result["text"],
+    ) == (False, True)
+
+
+@pytest.mark.parametrize("attribute", ["href", "xlink:href"])
+def test_snapshot_reads_svg_links(password_page, attribute):  # noqa: F811
+    # Arrange
+    _, open_page, run = password_page
+    open_page(
+        f'<svg width="200" height="60"><a {attribute}="/next"><text x="5" y="25">Next</text></a></svg>'
+    )
+
+    # Act
+    result = run("snapshot")
+
+    # Assert
+    assert [
+        (item["href"], item["text"])
+        for item in result["elements"]
+        if item["tag"] == "a"
+    ] == [("https://receipts.example/next", "Next")]

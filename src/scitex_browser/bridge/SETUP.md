@@ -299,11 +299,9 @@ Agent host, `~/.scitex/browser/bridge/config.json` (local, never committed):
 ```
 
 or the environment variables `SCITEX_BROWSER_BRIDGE_SSH_HOST`, `_AGENTS`,
-`_DEFAULT_AGENT`, `_DIR`, `_PORT`, `_AUDIT`. Put `finance` alongside the
-existing allowed names in `config.json` when setting up the relay for finance.
-When sac supplies the agent list, the launcher and setup can pass the same
-comma-separated names through `SCITEX_BROWSER_BRIDGE_AGENTS` from sac's
-inventory. Until then, setup still reads `config.json`.
+`_DEFAULT_AGENT`, `_DIR`, `_PORT`, `_AUDIT`. Add each allowed agent to
+`config.json`. A launcher can supply the same comma-separated names through
+`SCITEX_BROWSER_BRIDGE_AGENTS`.
 
 ```
 scitex-browser-bridge setup                  # copy relay + extension to the browser host
@@ -368,8 +366,8 @@ one-use address can fail. Redirects and script-only controls are refused. No new
 `setup` before loading the extension.
 
 The panel shows the current session name and action. Use `--task "Save receipts"`
-for a more specific description. The panel and audit use the name sac supplies in
-`SCITEX_CARDS_AGENT_ID`. The command stops if that variable is missing or empty.
+for a more specific description. The panel and audit use the name the launcher
+sets in `SCITEX_CARDS_AGENT_ID`. The command stops if that variable is missing or empty.
 The name is a label. Agents running as the same user on the same machine can
 set it to someone else's name. Bridge still asks the operator each time it
 recognizes a payment, a send, or a publish action on a site, even on tabs where
@@ -380,7 +378,7 @@ can issue a job credential in its private `job-credentials.json` registry,
 keyed by job ID, with `sha256` of a random credential, `agent`, `task`, and
 `until` in Unix milliseconds. Pass the job a private file containing its
 `id` and `token` and set `SCITEX_BROWSER_BRIDGE_JOB_PROOF` to that file.
-The registered job name must match the name sac supplies.
+The registered job name must match the name supplied by the launcher.
 Once the owner turns on the switch, the job can run `ask-browser` for a shared
 tab. The panel names the requester and task. An owner yes grants that job up
 to 30 minutes on that tab and origin, subject to the existing site permissions

@@ -5,6 +5,25 @@ All notable changes to `scitex-browser` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2027-01-01
+
+### Added
+
+- Bridge can open tabs in **SciTeX Agents** and save supported PDFs to Downloads.
+  The agent gets the saved filename. The print command opens print preview.
+- `status` lists shared sites with a temporary permission and its expiry.
+  `watch` reports when a matching permission appears.
+- The side panel shows the agent name and task. The operator can choose to
+  receive requests from agents outside the allowlist. This option starts off.
+  The launcher supplies the agent name as a label. Actions such as purchases,
+  sending and publishing still require confirmation.
+
+### Fixed
+
+- Ordinary fields work on pages that also contain a password box. Bridge
+  checks that the change took effect and reports when it stops form submission.
+- Row menus that open on pointer down work. Pages with SVG links can be read.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

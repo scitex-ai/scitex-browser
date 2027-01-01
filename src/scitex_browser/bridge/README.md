@@ -359,4 +359,6 @@ focuses a window (`bring()` in `attention.js`). No agent command, relay
 message or page reaches it; the test ban on tab activation and
 `chrome.windows` is lifted for that one function only.
 
+Only agents on the allowed-agent list may run `scitex-browser-bridge setup`.
+
 See [setup and operation](SETUP.md) for installing, reloading and using the Bridge.

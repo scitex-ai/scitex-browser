@@ -292,7 +292,7 @@ def main(argv=None):
     agent = agent_id()
     if not valid_agent_name(agent):
         error = (
-            "denied: SCITEX_CARDS_AGENT_ID must contain the agent name supplied by sac"
+            "denied: SCITEX_CARDS_AGENT_ID must contain the agent name supplied by the launcher"
         )
         audit(
             cfg["audit"],

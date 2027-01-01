@@ -82,6 +82,7 @@ jobs:
               "import-smoke / import-smoke-on-ubuntu-py3-12",
               "quality-audit / audit",
               "rtd-sphinx-build / docs-sphinx",
+              "bridge-tests",
           ]
           repo, commit = os.environ["GITHUB_REPOSITORY"], os.environ["COMMIT"]
 
