@@ -306,7 +306,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.27");
+  assert.equal(m.version, "0.4.28");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -802,7 +802,7 @@ test("panel: operator controls are accepted only from the extension's own panel 
 test("the panel has the site chooser and no audit log", async () => {
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(ids, ["attachBtn", "attachFile", "attached", "capClear", "capInfo", "capOrder", "capSave", "capWindow", "caps", "capsOpen", "captureEnable", "chat", "chatMsg", "chatSend", "chatText", "composer", "delegate", "delegation", "delegationActive", "delegationRules", "delegationSites", "dot", "empty", "enable", "jobRequests",
+  assert.deepEqual(ids, ["attachBtn", "attachFile", "attached", "capClear", "capInfo", "capMerchant", "capOrder", "capSave", "capWindow", "caps", "capsOpen", "captureEnable", "chat", "chatMsg", "chatSend", "chatText", "composer", "delegate", "delegation", "delegationActive", "delegationRules", "delegationSites", "dot", "empty", "enable", "jobRequests",
     "menu", "menuToggle", "micSetup", "more", "newChat", "pair", "pending", "setup", "setupText", "status", "statusText", "stepAlt", "stepDetail", "stepTitle", "timerOff", "title", "toggle", "voice", "work"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);

@@ -17,8 +17,8 @@ import {
 } from "./guard.js";
 import { urlDenial } from "./denylist.js";
 import { unlockedQuestion } from "./unlock.js";
-import { purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
-import { purchaseGate, ledgerAdd } from "./purchasestore.js";
+import { purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE, purchaseUrl, PURCHASE_CAPS_REQUIRED } from "./purchase.js";
+import { purchaseGate, ledgerAdd, readCaps } from "./purchasestore.js";
 import { listen } from "./attention.js";
 import { forgetPopup, isPendingPopup, keepPagePopupPrivate, openOwnGroup, recordSharedSite, wasSharedOnSite } from "./group.js";
 import {
@@ -330,6 +330,10 @@ async function handle(msg, stopped, approved) {
   const task = msg.job?.task || String(msg.task || "").trim().slice(0, 100) || taskNames[cmd];
   const bridgeWork = { agent, task };
   if (task) await chrome.storage.session.set({ bridgeWork });
+  if (["open", "new-tab"].includes(cmd) && purchaseUrl(args.url)) {
+    const caps = await readCaps();
+    return { ok: false, error: caps ? "the order cannot be verified from a URL" : PURCHASE_CAPS_REQUIRED };
+  }
   if (cmd === "new-tab") return openGroupedTab(msg, t, args, stopped, approved);
   if (cmd === "close-tab") {
     if (!Number.isInteger(args.tabId)) return { ok: false, error: "name the tab to close with --tab" };
@@ -437,7 +441,7 @@ async function handle(msg, stopped, approved) {
   let buy = null;
   if (cmd === "click" && !press) {
     const g = await purchaseGate({ tab: t.tab, element, inject, delegated: delegatedPurchase });
-    if (g.refuse) return { ok: false, error: "denied: " + g.refuse, ...(g.ownersHands ? { ownersHands: true } : {}) };
+    if (g.refuse) return { ok: false, error: g.refuse === PURCHASE_CAPS_REQUIRED ? g.refuse : "denied: " + g.refuse, ...(g.ownersHands ? { ownersHands: true } : {}) };
     buy = g.buy || null;
   }
   let confirmed = "";
@@ -562,6 +566,7 @@ async function handle(msg, stopped, approved) {
           if (buy) {
             const current = await describe();
             const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase });
+            if (again.refuse === PURCHASE_CAPS_REQUIRED) return { ok: false, error: again.refuse };
             if (!again.buy || again.buy.merchant !== buy.merchant ||
                 orderKey(again.buy.order) !== orderKey(buy.order) ||
                 JSON.stringify(again.buy.caps) !== JSON.stringify(buy.caps)) {
@@ -573,11 +578,17 @@ async function handle(msg, stopped, approved) {
               (delegated && !delegatesAction(ready.selection, tab.url, "", element))) return { ...CHANGED };
           if (buy) {
             // Reserve the spend and log the attempt before the press.
-            const recorded = await ledgerAdd({ ts: Date.now(), total: buy.order?.total ?? null, merchant: buy.merchant }, buy.caps);
-            if (!recorded) return { ok: false, error: "denied: the spending cap no longer allows this order" };
+            const recorded = await ledgerAdd({ ts: Date.now(), total: buy.order.total, merchant: buy.merchant }, buy.caps);
+            if (!recorded) return {
+              ok: false,
+              error: await readCaps() ? "denied: the spending cap no longer allows this order" : PURCHASE_CAPS_REQUIRED,
+            };
             const latest = await check(msg, args);
             if (!latest.decision.ok || stopped() || latest.tab.id !== tab.id || latest.tab.url !== tab.url ||
                 (delegated && !delegatesAction(latest.selection, tab.url, "", element))) return { ...CHANGED };
+            const caps = await readCaps();
+            if (!caps) return { ok: false, error: PURCHASE_CAPS_REQUIRED };
+            if (JSON.stringify(caps) !== JSON.stringify(buy.caps) || stopped()) return { ...CHANGED };
           }
           return inject(tab.id, pageAct, pageArgs);
         };

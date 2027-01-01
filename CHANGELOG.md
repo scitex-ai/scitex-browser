@@ -16,8 +16,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The side panel shows the agent name and task. The operator can choose to
   receive requests from agents outside the allowlist. This option starts off.
   The launcher supplies the agent name as a label. The operator can delegate
-  selected sites for 30 minutes. During that time, supported purchases,
-  sending and publishing on those sites can proceed without another prompt.
+  selected sites for 30 minutes. During that time, sending and publishing on
+  those sites can proceed without another prompt. Purchases require a supported
+  store and both per-order and 24-hour limits in the side panel.
+  Purchases are blocked by default and when any setting is missing or invalid.
+- Relay `restart` respects the operator's stop.
 
 ### Fixed
 

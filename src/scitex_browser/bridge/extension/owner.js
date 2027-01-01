@@ -183,13 +183,14 @@ async function setTimer(choice) {
 // The spending caps for purchases. The side-panel listener below is the only caller.
 async function setCaps(m) {
   const caps = m.clear === true ? null : cleanCaps(m);
-  if (!caps && m.clear !== true) return { ok: false, error: "caps must be whole yen, 1 or more, per order not above per 24 hours" };
+  if (!caps && m.clear !== true) return { ok: false, error: "choose a supported store and both spending limits in whole yen" };
   await writeCaps(caps);
   await chatAppend({
-    kind: "sys", text: caps ? "購入の上限を設定しました: 1回 " + yen(caps.perOrder) + " ／ 24時間 " + yen(caps.perWindow) : "購入の上限を消しました（任せたサイトでは上限なしに購入できます）",
+    kind: "sys", text: caps ? "購入の上限を設定しました: " + caps.merchant + " ／ 1回 " + yen(caps.perOrder) + " ／ 24時間 " + yen(caps.perWindow) : "購入の上限を消しました。購入するには、店と金額の上限を設定してください",
   });
   await ownerAudit({
     ts: new Date().toISOString(), cmd: "owner-purchase-caps", ok: true, by: "owner (side panel)",
+    merchant: caps ? caps.merchant : null,
     perOrder: caps ? caps.perOrder : null, perWindow: caps ? caps.perWindow : null,
   });
   return { ok: true };

@@ -43,35 +43,65 @@ def shared_page(job_browser):  # noqa: F811
     return context, worker, tab, tab_id, state, run
 
 
+MERCHANT = "www.amazon.co.jp"
+CAPS_REQUIRED = "購入の上限が未設定です。拡張機能の画面で決めてください"
+
+
 @pytest.mark.parametrize(
-    ("hosts", "offset", "caps", "destination", "allowed"),
+    ("caps", "label", "total", "allowed", "error"),
     [
-        (["receipts.example"], 60_000, None, "/receipt", True),
-        ([], 60_000, None, "/receipt", False),
-        (["receipts.example"], -1, None, "/receipt", False),
-        (["receipts.example"], 60_000, [5000, 10000], "/receipt", False),
-        (["receipts.example"], 60_000, None, "https://unselected.example/", False),
+        (None, "Place your order", 3980, False, CAPS_REQUIRED),
+        (None, "Pay now", 3980, False, CAPS_REQUIRED),
+        (None, "購入する", 3980, False, CAPS_REQUIRED),
+        (["5000", 10000, MERCHANT], "Place your order", 3980, False, CAPS_REQUIRED),
+        ([5000, 10000], "Place your order", 3980, False, CAPS_REQUIRED),
+        ([None, None, MERCHANT], "Place your order", 3980, False, CAPS_REQUIRED),
+        ([5000, 10000, MERCHANT], "Place your order", 3980, True, ""),
+        ([5000, 10000, MERCHANT], "Place your order", 5001, False, "per-order cap"),
     ],
-    ids=["selected", "unselected", "expired", "unknown-total", "other-site"],
+    ids=[
+        "unset-order",
+        "unset-payment",
+        "unset-purchase",
+        "corrupt",
+        "amount-only",
+        "store-only",
+        "within-limits",
+        "over-limit",
+    ],
 )
-def test_orders_at_an_unlisted_store(
-    shared_page, hosts, offset, caps, destination, allowed
-):
+def test_purchase_settings_in_chromium(shared_page, caps, label, total, allowed, error):
     # Arrange
-    _, worker, tab, _, state, run = shared_page
-    tab.set_content(f"""
-        <form action="{destination}" onsubmit="event.preventDefault(); window.ordered++">
-          <button id="order">Place your order</button>
-        </form>
-        <script>window.ordered = 0</script>
-    """)
+    context, worker, tab, _, state, run = shared_page
+    address = f"https://{MERCHANT}/synthetic-review"
+    context.route(
+        f"https://{MERCHANT}/**",
+        lambda route: route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f"""
+                <p>注文合計 {total} 円</p>
+                <div data-testid="line-item">
+                  <span data-testid="item-title">Synthetic item</span>
+                  <span class="quantity-display">1</span>
+                </div>
+                <p data-testid="address-text">Synthetic address</p>
+                <form action="/synthetic-order"
+                      onsubmit="event.preventDefault(); window.ordered++">
+                  <button id="order">{label}</button>
+                </form>
+                <script>window.ordered = 0</script>
+            """,
+        ),
+    )
+    tab.goto(address)
     worker.evaluate("(caps) => chrome.storage.local.set({purchaseCaps: caps})", caps)
-    state(hosts, offset)
+    state([MERCHANT])
 
     # Act
     result = run("click", selector="#order")
     ledger = worker.evaluate("() => chrome.storage.local.get({purchaseLedger: []})")
     seen = tab.evaluate("window.ordered")
+    message = result.get("error", "")
 
     # Assert
     assert (
@@ -80,7 +110,8 @@ def test_orders_at_an_unlisted_store(
         seen,
         len(ledger["purchaseLedger"]),
         bool(result["audit"].get("order")),
-    ) == (allowed, None, int(allowed), int(allowed), allowed)
+        error in message,
+    ) == (allowed, None, int(allowed), int(allowed), allowed, True)
 
 
 def test_protected_sites_need_selection_on_agent_tabs(shared_page):

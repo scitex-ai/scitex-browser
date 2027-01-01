@@ -7,14 +7,17 @@ import { webUrl } from "./guard.js";
 export const PURCHASE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const CAP_MAX = 10000000; // a typing slip above this is not a cap
 const ITEMS_MAX = 20;
+export const PURCHASE_CAPS_REQUIRED = "購入の上限が未設定です。拡張機能の画面で決めてください";
 
 // The final order button: its visible name is exactly one of these.
 const ORDER_EXACT_SRC = "^(注文を確定する|ご注文を確定する|注文を確定|place your order)$";
 // Outside delegation, only the exact reviewed final-order controls can be pressed.
 const ORDER_LIKE = new RegExp([
   "注文(を|の)?確定|購入(を|の)?確定|注文する|購入する|今すぐ(買う|購入)|1-?click|ワンクリック",
-  "place (your |the |an )?order|buy (it )?now|(complete|confirm|submit) (your |the )?(purchase|order)|pay now|支払いを確定|お支払いを確定",
+  "place (your |the |an )?order|buy (it )?now|(complete|confirm|submit) (your |the )?(purchase|order|payment)",
+  "\\bpay (?:now|[¥￥$€£]|[0-9])|^(buy|purchase|pay|order|支払う|お支払い|購入|注文|決済)(?:[!.。]|$)|(?:お?支払(?:い)?|決済)(?:を)?(?:する|確定|完了)",
 ].join("|"), "i");
+const PURCHASE_ROUTE = /(?:^|[/#?&=])(?:(?:place|confirm|submit|complete|finalize)[_/-]?(?:order|purchase|payment)|(?:purchase|payment|order)[_/-]?(?:confirm|submit|complete|finalize)|buy[_/-]?now|pay[_/-]?now)(?:$|[/#?&=])/i;
 const ORDER_EXACT = new RegExp(ORDER_EXACT_SRC, "i");
 const BUTTON_CONTROLS = ["button", "input:submit", "input:button", "input:image"];
 
@@ -46,6 +49,16 @@ export function merchantOf(url) {
   return Object.prototype.hasOwnProperty.call(MERCHANTS, host) ? host : "";
 }
 
+export function purchaseUrl(url) {
+  if (!webUrl(url)) return false;
+  const u = new URL(url);
+  try {
+    return PURCHASE_ROUTE.test(decodeURIComponent(u.pathname + u.search + u.hash));
+  } catch {
+    return false;
+  }
+}
+
 const norm = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
 const refuse = (reason, extra) => ({ order: true, ok: false, reason, ...extra });
 
@@ -58,7 +71,9 @@ export function orderControl({ cmd, url, element, delegated = false }) {
   if (cmd !== "click" || !element || typeof element !== "object") return { order: false };
   const names = [element.label, element.named].map(norm).filter(Boolean);
   const exact = names.some((n) => ORDER_EXACT.test(n));
-  if (!exact && !names.some((n) => ORDER_LIKE.test(n))) return { order: false };
+  if (element.isToggle) return { order: false };
+  const destination = element.formAction || element.href;
+  if (!exact && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };
   const merchant = merchantOf(url);
   if (!merchant && !delegated) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
   if (!exact && !delegated) return refuse("only the final order button of the order confirmation page is pressed; one-step buying is the owner's");
@@ -69,14 +84,15 @@ export function orderControl({ cmd, url, element, delegated = false }) {
 }
 
 // ---------------------------------------------------------------------- caps
-// caps: { perOrder, perWindow }, whole yen, set by the owner in the panel.
+// Both whole-yen limits and the selected store are required.
 export function cleanCaps(input) {
   const o = input && typeof input === "object" ? input : {};
-  const perOrder = Number(o.perOrder);
-  const perWindow = Number(o.perWindow);
+  const perOrder = o.perOrder;
+  const perWindow = o.perWindow;
   const whole = (n) => Number.isInteger(n) && n >= 1 && n <= CAP_MAX;
   if (!whole(perOrder) || !whole(perWindow) || perOrder > perWindow) return null;
-  return { perOrder, perWindow };
+  if (typeof o.merchant !== "string" || !Object.hasOwn(MERCHANTS, o.merchant)) return null;
+  return { perOrder, perWindow, merchant: o.merchant };
 }
 
 // Yen counted against the window. An unreadable ledger counts as everything.
@@ -128,9 +144,10 @@ export function readOrder(page) {
 export function purchaseDecision({ merchant, page, caps, ledger, now }) {
   const no = (reason, extra) => ({ ok: false, reason, ...extra });
   if (!merchant || !Object.prototype.hasOwnProperty.call(MERCHANTS, merchant)) return no("not a merchant on the reviewed list");
-  if (!page || merchantOf(page.url) !== merchant) return no("the order page is not on the merchant");
   const limit = cleanCaps(caps);
-  if (!limit) return no("no spending cap is set: the owner sets it in the side panel first");
+  if (!limit) return no(PURCHASE_CAPS_REQUIRED);
+  if (limit.merchant !== merchant) return no("the store is outside the purchase settings");
+  if (!page || merchantOf(page.url) !== merchant) return no("the order page is not on the merchant");
   const r = readOrder(page);
   if (!r.ok) return no(r.reason, r.ownersHands ? { ownersHands: true } : {});
   const total = r.order.total;

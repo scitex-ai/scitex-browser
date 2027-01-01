@@ -104,3 +104,40 @@ def test_the_unit_restarts_the_relay_unless_the_owner_stopped_it(home):
     _, text = relay(home, "unit")
     # Assert
     assert wanted <= set(text.splitlines())
+
+
+def test_restart_replaces_the_relay_without_an_owner_stop(home):
+    # Arrange
+    relay(home, "start")
+    first = (home / "bridge.pid").read_text()
+
+    # Act
+    rc, _ = relay(home, "restart")
+
+    # Assert
+    assert (
+        rc,
+        (home / "bridge.pid").read_text() != first,
+        listening(home),
+        (home / "stopped").exists(),
+    ) == (0, True, True, False)
+
+
+def test_restart_cannot_clear_an_owner_stop(home):
+    # Arrange
+    relay(home, "stop")
+    marker = home / "stopped"
+    marker.write_text("owner stopped")
+
+    # Act
+    rc, said = relay(home, "restart")
+    misuse, _ = relay(home, "restart", "--owner")
+
+    # Assert
+    assert (
+        rc,
+        "stopped by the owner" in said,
+        misuse,
+        marker.read_text(),
+        relay(home, "status")[1].strip(),
+    ) == (3, True, 2, "owner stopped", "stopped by the owner")

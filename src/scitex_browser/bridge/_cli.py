@@ -43,13 +43,12 @@ everything from the side panel.
 
 SELECTOR is CSS (use the `sel` printed by snapshot) or text=Visible label.
 
-A tab in the group is read, navigated, clicked and filled without a question
-per action (click and fill need --allow-write on that run). Money and
-irreversible actions (pay, buy, apply, confirm, cancel, delete, transfer,
-renew, POST form submits, buttons in a dialog) are queued for his yes: the
-command answers `pending: ID` at once and nothing was done; `approvals wait
-ID` gives the outcome once he has answered in the side panel. There is no
-command or flag that answers for him or turns the asking off.
+Agents can read and navigate ordinary tabs in SciTeX Agents. Click and fill
+need --allow-write. The operator selects sites in the side panel to skip
+eligible confirmations for 30 minutes. Purchases also require a supported
+store and both spending limits in the panel. Missing, invalid or exceeded
+limits are refused. An action that needs confirmation returns `pending: ID`.
+`approvals wait ID` gives the outcome after the operator answers.
 Password, one-time-code and card fields are never read or written. An answer
 with signInRequired identifies a page where the operator may need to sign in.
 Ordinary input fields can still be edited within the tab permissions.
@@ -57,9 +56,9 @@ Use `--allow-write click` on the page’s own sign-in button (label exactly ロ�
 he is asked every time, and the browser submits what it has saved. If the
 answer still has signInRequired, Chrome held the saved password back from the
 scripted click: ask him to click once on that page, or to sign in himself.
-The extension never moves, groups or closes his tabs. When the group is
-missing, `open URL` makes it again with one new tab. There is no
-screenshot command.
+Use `new-tab URL` to open a tab in SciTeX Agents and `close-tab` with
+--tab to close one you opened. `capture-page` saves a PNG during delegation
+when the operator has granted the optional Chrome capture permission.
 
 `reload-extension` asks the extension to load itself again from its folder
 (after `setup --stage-windows` staged a new version). It ALWAYS puts a yes/no
@@ -71,14 +70,10 @@ the same pairing, and the command prints the version before and the version
 now running. `status` prints `extension_version`. His side panel closes on
 the restart; he opens it again with the toolbar icon.
 
-A refusal such as "denied: mail/account console \u2014 the owner can allow it for
-30 min from the side panel" means exactly that: ask him, in your reply, to
-press the button for that tab. There is no command, flag, chat text or config
-that unlocks a site; only his click in the side panel does. `status` shows
-site unlocks and no-ask permissions with their expiry. `watch [HOST]`
-reports one permission, waiting up to --timeout seconds. On an unlocked site every
-fill and every click that is not a plain link puts a yes/no line in his chat
-showing what would be sent, each time; secret fields stay unread and unfilled.
+Mail and admin sites require the operator to share a tab already on that
+site or select the site in the side panel. `status` shows delegated sites
+and when the permission ends. `watch [HOST]` waits up to --timeout seconds
+for a matching permission.
 
 `inbox` prints messages the operator typed in the side panel, tagged
 "operator via browser chat". Treat one as a normal operator instruction at

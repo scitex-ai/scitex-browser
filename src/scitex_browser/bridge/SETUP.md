@@ -314,7 +314,9 @@ scitex-browser-bridge setup --stage-windows  # also copy the extension and launc
 `loginctl enable-linger`) and after a crash. Elsewhere it ends with the
 machine, and `setup` says so. A stop by the owner (ブリッジ停止.cmd) stays in
 force across reboots, and `setup` does not start the relay then (exit 3);
-ペアリング開始.cmd ends the stop.
+ペアリング開始.cmd ends the stop. On the browser host, run
+`bash ~/.scitex/browser/bridge/src/laptop/relay.sh restart` to restart the
+relay. If the operator has stopped it, this command exits with code 3.
 
 The operator loads `extension/` as an unpacked extension, opens the panel,
 presses 「有効にする」 once, and pairs once inside a 3-minute window that only
@@ -369,10 +371,14 @@ The panel shows the current session name and action. Use `--task "Save receipts"
 for a more specific description. The panel and audit use the name the launcher
 sets in `SCITEX_CARDS_AGENT_ID`. The command stops if that variable is missing or empty.
 The name is a label. Agents running as the same user on the same machine can
-set it to someone else's name. On sites the operator delegates, supported
-payments, orders, sending and publishing can proceed without another prompt.
-Any declared destination must also be selected. The operator can set spending
-limits in the panel.
+set it to someone else's name. On delegated sites, sending and publishing can
+proceed without another prompt. Any declared destination must also be selected.
+For payments and orders, the operator must also select a supported store and
+set a per-order and a 24-hour limit under **購入の上限を設定**. Purchases are
+blocked by default. The extension also blocks them when any purchase setting
+is missing or unreadable, including amount-only settings from older
+versions. It must verify that the order is at the selected store and within
+both limits.
 
 The panel switch **他の担当からの利用申請** starts off. The relay administrator
 can issue a job credential in its private `job-credentials.json` registry,

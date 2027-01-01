@@ -6,20 +6,25 @@
 
 import { serial } from "./chat.js";
 import {
-  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, readOrder, ON_REVIEW_PAGE,
+  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED,
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
 
 export async function readCaps() {
-  const s = await chrome.storage.local.get({ purchaseCaps: null });
-  const c = Array.isArray(s.purchaseCaps) ? s.purchaseCaps : [];
-  return cleanCaps({ perOrder: c[0], perWindow: c[1] });
+  try {
+    const { purchaseCaps } = await chrome.storage.local.get({ purchaseCaps: null });
+    if (!Array.isArray(purchaseCaps) || purchaseCaps.length !== 3) return null;
+    const [perOrder, perWindow, merchant] = purchaseCaps;
+    return cleanCaps({ perOrder, perWindow, merchant });
+  } catch {
+    return null;
+  }
 }
 
 // caps: already cleaned (cleanCaps), or null to remove them.
 export function writeCaps(caps) {
   return serial(async () => {
-    const purchaseCaps = caps ? [caps.perOrder, caps.perWindow] : null;
+    const purchaseCaps = caps ? [caps.perOrder, caps.perWindow, caps.merchant] : null;
     if (purchaseCaps) await chrome.storage.local.set({ purchaseCaps });
     else await chrome.storage.local.remove(["purchaseCaps"]);
   });
@@ -35,9 +40,10 @@ export function ledgerAdd(entry, expectedCaps) {
     const s = await chrome.storage.local.get({ purchaseLedger: [] });
     if (expectedCaps !== undefined) {
       const latest = await readCaps();
-      if (JSON.stringify(latest) !== JSON.stringify(expectedCaps)) return false;
-      if (latest && (!Number.isInteger(entry.total) || entry.total > latest.perOrder ||
-          !(spentInWindow(s.purchaseLedger, entry.ts) + entry.total <= latest.perWindow))) return false;
+      if (!latest || JSON.stringify(latest) !== JSON.stringify(expectedCaps)) return false;
+      if (entry.merchant !== latest.merchant || !Number.isInteger(entry.total) || entry.total < 1 ||
+          entry.total > latest.perOrder ||
+          !(spentInWindow(s.purchaseLedger, entry.ts) + entry.total <= latest.perWindow)) return false;
     }
     const purchaseLedger = withPurchase(s.purchaseLedger, entry, entry.ts);
     await chrome.storage.local.set({ purchaseLedger });
@@ -60,13 +66,15 @@ export async function capsState(now) {
 export async function purchaseGate({ tab, element, inject, delegated = false }) {
   const merchant = merchantOf(tab.url);
   const oc = orderControl({ cmd: "click", url: tab.url, element, delegated });
-  if (oc.order && !oc.ok) return { refuse: oc.reason };
   const caps = oc.order ? await readCaps() : null;
-  if (!merchant) {
-    if (!oc.order) return {};
-    if (caps) return { refuse: "the order total cannot be verified against the spending cap on this site" };
-    return { buy: { merchant: new URL(tab.url).hostname, order: null, caps } };
+  if (oc.order) {
+    if (!caps) return { refuse: PURCHASE_CAPS_REQUIRED };
+    if (!oc.ok) return { refuse: oc.reason };
+    if (merchant !== caps.merchant || (element.formAction && merchantOf(element.formAction) !== merchant)) {
+      return { refuse: "the store or payment destination is outside the purchase settings" };
+    }
   }
+  if (!merchant) return {};
   if (!oc.order && element && element.isLink === true) return {};
   const page = await inject(tab.id, pageOrder, [MERCHANTS[merchant].page]);
   if (!oc.order) {
@@ -76,11 +84,6 @@ export async function purchaseGate({ tab, element, inject, delegated = false }) 
   }
   if (delegated && page?.cardEntry === true) {
     return { refuse: "card or bank details require the operator", ownersHands: true };
-  }
-  if (delegated && !caps && page?.cardEntry === false) {
-    const read = readOrder(page);
-    const order = read.ok ? { ...read.order, currency: MERCHANTS[merchant].currency } : null;
-    return { buy: { merchant, order, caps } };
   }
   const d = purchaseDecision({ merchant, page, caps, ledger: await readLedger(), now: Date.now() });
   if (!d.ok) return d.ownersHands ? { refuse: d.reason, ownersHands: true } : { refuse: d.reason };

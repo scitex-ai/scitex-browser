@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
   MERCHANTS, merchantOf, orderControl, cleanCaps, spentInWindow, withPurchase, readOrder, purchaseDecision,
-  orderKey, itemSummary, sha256Hex, orderReceipt, purchaseQuestion, yen, PURCHASE_WINDOW_MS, CAP_MAX,
+  orderKey, itemSummary, sha256Hex, orderReceipt, purchaseQuestion, yen, PURCHASE_WINDOW_MS, CAP_MAX, PURCHASE_CAPS_REQUIRED,
 } from "../../../src/scitex_browser/bridge/extension/purchase.js";
 import { purchaseGate, readCaps, writeCaps, ledgerAdd, readLedger, capsState } from "../../../src/scitex_browser/bridge/extension/purchasestore.js";
 import { hostDenial, urlDenial, TIER1_CATEGORIES } from "../../../src/scitex_browser/bridge/extension/denylist.js";
@@ -33,7 +33,7 @@ const page = (extra = {}) => ({
   ok: true, url: URL_REVIEW, totals: [3980], items: [{ title: "USB-C ケーブル 2m", qty: 2 }], address: "渡邉 裕亮 静岡県浜松市…",
   cardEntry: false, orderButtons: 2, ...extra,
 });
-const CAPS = { perOrder: 5000, perWindow: 10000 };
+const CAPS = { perOrder: 5000, perWindow: 10000, merchant: M };
 const decide = (extra = {}) => purchaseDecision({ merchant: M, page: page(), caps: CAPS, ledger: [], now: NOW, ...extra });
 
 // A hand-written chrome.storage.local, enough for purchasestore.js.
@@ -122,12 +122,12 @@ test("ORDER: on every other site an order button is refused outright", () => {
 
 // ============================================================== the caps
 test("CAPS: whole yen, per order not above per 24 hours; anything else is no cap", () => {
-  assert.deepEqual(cleanCaps({ perOrder: 5000, perWindow: 10000, extra: 1 }), { perOrder: 5000, perWindow: 10000 });
-  assert.deepEqual(cleanCaps({ perOrder: 1, perWindow: 1 }), { perOrder: 1, perWindow: 1 });
+  assert.deepEqual(cleanCaps({ ...CAPS, extra: 1 }), CAPS);
+  assert.deepEqual(cleanCaps({ perOrder: 1, perWindow: 1, merchant: M }), { perOrder: 1, perWindow: 1, merchant: M });
   for (const bad of [null, undefined, {}, "x", { perOrder: 0, perWindow: 10 }, { perOrder: -1, perWindow: 10 }, { perOrder: 1.5, perWindow: 10 },
     { perOrder: 20, perWindow: 10 }, { perOrder: "abc", perWindow: 10 }, { perOrder: 5, perWindow: Infinity }, { perOrder: NaN, perWindow: 10 },
     { perOrder: 5 }, { perWindow: 5 }, { perOrder: 5, perWindow: CAP_MAX + 1 }]) {
-    assert.equal(cleanCaps(bad), null, JSON.stringify(bad));
+    assert.equal(cleanCaps(bad && typeof bad === "object" ? { merchant: M, ...bad } : bad), null, JSON.stringify(bad));
   }
   assert.equal(PURCHASE_WINDOW_MS, 24 * 60 * 60 * 1000);
 });
@@ -135,7 +135,7 @@ test("CAPS: whole yen, per order not above per 24 hours; anything else is no cap
 test("CAPS: no cap = refused; over a cap = refused; neither is ever asked", () => {
   assert.equal(decide().ok, true);
   for (const caps of [null, undefined, {}, { perOrder: 0, perWindow: 0 }, { perOrder: 20, perWindow: 10 }]) {
-    assert.match(decide({ caps }).reason, /^no spending cap is set/, JSON.stringify(caps));
+    assert.equal(decide({ caps }).reason, PURCHASE_CAPS_REQUIRED, JSON.stringify(caps));
   }
   assert.match(decide({ page: page({ totals: [5001] }) }).reason, /^over the owner's per-order cap/);
   assert.equal(decide({ page: page({ totals: [5000] }) }).ok, true);
@@ -224,7 +224,7 @@ test("QUESTION: outside site delegation, each order has its own approval", () =>
   for (const bad of ["skipNow", "skipApplies", "unlocked", "actUntil", "timerState", "confirmReason", "args."]) assert.equal(block.includes(bad), false, bad);
   // `buy` comes from one place, the gate, which reads the page itself
   assert.equal([...handle.matchAll(/buy = /g)].length, 2); // `let buy = null` and the gate's result
-  assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject, delegated: delegatedPurchase \}\);\s*if \(g\.refuse\) return \{ ok: false, error: "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
+  assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject, delegated: delegatedPurchase \}\);\s*if \(g\.refuse\) return \{ ok: false, error: g\.refuse === PURCHASE_CAPS_REQUIRED \? g\.refuse : "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
   // the gate runs before any question, so a refusal is never a question
   assert.ok(handle.indexOf("purchaseGate(") < handle.indexOf("queued(", handle.indexOf("let buy = null;")));
   // the host decision (pause, timer, group, denylist, --allow-write) comes first and again after his answer
@@ -262,7 +262,7 @@ test("ONE YES = ONE ORDER: read again just before the press; any difference canc
 
 // ================================================== the gate, with a fake page
 test("GATE: what a click on a merchant page becomes", async () => {
-  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 10000], purchaseLedger: [] });
+  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 10000, M], purchaseLedger: [] });
   const tab = { id: 1, url: URL_REVIEW };
   let seen = [];
   const inject = (p) => async (tabId, fn, args) => { seen.push([tabId, fn.name, args.length, args[0] === MERCHANTS[M].page]); return p; };
@@ -293,7 +293,7 @@ test("GATE: what a click on a merchant page becomes", async () => {
   assert.equal(seen.length, 0); // the page is read only for controls that can proceed
   // no caps stored: refused
   globalThis.chrome = fakeChrome({});
-  assert.match((await purchaseGate({ tab, element: button(), inject: inject(page()) })).refuse, /no spending cap is set/);
+  assert.equal((await purchaseGate({ tab, element: button(), inject: inject(page()) })).refuse, PURCHASE_CAPS_REQUIRED);
 });
 
 test("CAPS STORE: only the owner's side panel writes the caps", async () => {
@@ -301,7 +301,7 @@ test("CAPS STORE: only the owner's side panel writes the caps", async () => {
   globalThis.chrome = c;
   assert.equal(await readCaps(), null);
   await writeCaps(CAPS);
-  assert.deepEqual(c.storage.local.data, { purchaseCaps: [5000, 10000] });
+  assert.deepEqual(c.storage.local.data, { purchaseCaps: [5000, 10000, M] });
   assert.deepEqual(await readCaps(), CAPS);
   await ledgerAdd({ ts: NOW, total: 3980, merchant: M });
   assert.deepEqual(await readLedger(), [{ ts: NOW, total: 3980, merchant: M }]);
@@ -314,7 +314,7 @@ test("CAPS STORE: only the owner's side panel writes the caps", async () => {
   const all = ["background.js", "purchasestore.js", "panel.js", "page.js", "purchase.js", "orderpage.js"];
   for (const name of all) {
     const n = [...cache[name].matchAll(/purchaseCaps/g)].length;
-    assert.equal(n, name === "purchasestore.js" ? 7 : 0, name);
+    assert.equal(n, name === "purchasestore.js" ? 9 : 0, name);
   }
   const bg = cache["background.js"];
   assert.equal([...bg.matchAll(/writeCaps\(/g)].length, 1);
@@ -372,9 +372,9 @@ test("PAYMENT PAGES: processors, banks and sign-in providers stay refused; leavi
 
 test("PANEL: the caps are typed by him; no permission was added", async () => {
   const html = await src("panel.html");
-  for (const id of ["caps", "capsOpen", "capOrder", "capWindow", "capSave", "capClear", "capInfo"]) assert.ok(html.includes('id="' + id + '"'), id);
+  for (const id of ["caps", "capsOpen", "capOrder", "capMerchant", "capWindow", "capSave", "capClear", "capInfo"]) assert.ok(html.includes('id="' + id + '"'), id);
   const panel = cache["panel.js"];
-  assert.match(panel, /send\(\{ type: "purchase-caps", perOrder: Number\(\$\("capOrder"\)\.value\), perWindow: Number\(\$\("capWindow"\)\.value\) \}\)/);
+  assert.match(panel, /send\(\{ type: "purchase-caps", perOrder: Number\(\$\("capOrder"\)\.value\), perWindow: Number\(\$\("capWindow"\)\.value\), merchant: capMerchant\.value \}\)/);
   const m = JSON.parse(await src("manifest.json"));
   assert.deepEqual([...m.permissions].sort(), ["alarms", "notifications", "scripting", "sidePanel", "storage", "tabGroups"]);
   for (const name of Object.keys(cache)) assert.equal(/chrome\.debugger|\bfetch\(|XMLHttpRequest/.test(cache[name]), false, name);
@@ -382,8 +382,8 @@ test("PANEL: the caps are typed by him; no permission was added", async () => {
 
 test("only one simultaneous order can reserve the remaining 24-hour budget", async () => {
   // Arrange
-  const caps = { perOrder: 5000, perWindow: 5000 };
-  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 5000] });
+  const caps = { perOrder: 5000, perWindow: 5000, merchant: M };
+  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 5000, M] });
   const order = { ts: NOW, total: 3980, merchant: M };
 
   // Act
@@ -402,4 +402,19 @@ test("an order of unknown value counts against a new cap until the window ends",
 
   // Assert
   assert.deepEqual(spent, [Infinity, 0]);
+});
+
+
+test("unreadable purchase storage refuses even a delegated payment", async () => {
+  // Arrange
+  globalThis.chrome = fakeChrome();
+  chrome.storage.local.get = async () => { throw new Error("unreadable"); };
+
+  // Act
+  const result = await purchaseGate({
+    tab: { id: 1, url: URL_REVIEW }, element: button({ label: "支払う" }), delegated: true,
+  });
+
+  // Assert
+  assert.deepEqual(result, { refuse: PURCHASE_CAPS_REQUIRED });
 });

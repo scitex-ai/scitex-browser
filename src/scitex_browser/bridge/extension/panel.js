@@ -1,3 +1,4 @@
+import { MERCHANTS } from "./purchase.js";
 // Side panel: a chat, a pause button and one status line. Everything shown
 // here is written with textContent; nothing from a web page is ever inserted
 // as HTML. The input box is the only source of operator -> agent messages.
@@ -196,21 +197,23 @@ const renderDelegation = delegationPanel({
 });
 
 // Spending caps for purchases: set here, by him, and nowhere else.
+const capMerchant = $("capMerchant");
+for (const host of Object.keys(MERCHANTS)) capMerchant.add(new Option(host, host));
 const yen = (n) => "￥" + Number(n).toLocaleString("ja-JP");
 function renderCaps(st) {
   const p = st.purchase || {};
   $("capInfo").textContent = p.caps
-    ? "現在: 1回 " + yen(p.caps.perOrder) + " ／ 24時間 " + yen(p.caps.perWindow) + (p.spent == null ? "" : "（使用済み " + yen(p.spent) + "）")
-    : "未設定（任せたサイトで購入できます）";
+    ? "現在: " + p.caps.merchant + " ／ 1回 " + yen(p.caps.perOrder) + " ／ 24時間 " + yen(p.caps.perWindow) + (p.spent == null ? "" : "（使用済み " + yen(p.spent) + "）")
+    : "購入の上限が未設定です。拡張機能の画面で決めてください";
 }
 const capsDone = (r) => {
   if (r && r.ok) return render();
-  $("capInfo").textContent = "設定できませんでした（1円以上の整数、1回 ≦ 24時間）";
+  $("capInfo").textContent = "店を選び、1回と24時間の上限を1円以上の整数で入力してください（1回 ≦ 24時間）";
   return null;
 };
 $("capsOpen").addEventListener("click", () => { $("caps").hidden = !$("caps").hidden; });
 $("capSave").addEventListener("click", () => {
-  send({ type: "purchase-caps", perOrder: Number($("capOrder").value), perWindow: Number($("capWindow").value) }).then(capsDone);
+  send({ type: "purchase-caps", perOrder: Number($("capOrder").value), perWindow: Number($("capWindow").value), merchant: capMerchant.value }).then(capsDone);
 });
 $("capClear").addEventListener("click", () => send({ type: "purchase-caps", clear: true }).then(capsDone));
 
