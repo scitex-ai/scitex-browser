@@ -9,7 +9,7 @@
 // delegate sites, or answer a queued question.
 
 import {
-  GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, authorize, webUrl,
+  GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, authorize, webUrl, resolvePinnedGroup,
   accessGranted, actExpired, confirmReason, sensitiveField,
   isLoginUrl, auditRecord, isPanelSender, denialReason,
   RELOAD_COMMAND, reloadDecision, reloadQuestion, RELOAD_GO_MS,
@@ -20,7 +20,7 @@ import { unlockedQuestion } from "./unlock.js";
 import { purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
 import { purchaseGate, ledgerAdd } from "./purchasestore.js";
 import { listen } from "./attention.js";
-import { keepNewTabPrivate, openOwnGroup } from "./group.js";
+import { forgetPopup, isPendingPopup, keepPagePopupPrivate, openOwnGroup, recordSharedSite, wasSharedOnSite } from "./group.js";
 import {
   APPROVALS_COMMAND, PENDING, RUNNING, DENIED, cancelled, controlPrint,
   agentView, ownItem,
@@ -41,7 +41,7 @@ import { unlocksNow, relock, reportNoAsks, delegateStart, delegateUpdate, delega
 import { delegatesAction, delegatesUrl } from "./delegation.js";
 import { clickWithPopupCheck } from "./popup.js";
 import { capturePage } from "./capture.js";
-import { forgetTabOwner, ownsTab, rememberTabOwner, isBridgeCreatedTab } from "./tabowners.js";
+import { forgetTabOwner, ownsTab, rememberTabOwner } from "./tabowners.js";
 import { currentDelegation } from "./delegationstore.js";
 import { paint, CHANGED, queued, settled, sweepApprovals, denyAllConfirms, question } from "./queue.js";
 
@@ -95,9 +95,13 @@ async function newConversation() {
 
 
 
-// Protected sites need a current selection on tabs added by the bridge.
-function protectedWithoutSelection(selection, url) {
-  return urlDenial(url).tier === 1 && !delegatesUrl(selection, url);
+const PROTECTED_SITE = "the owner must select this protected site in the side panel";
+
+async function protectedSiteDenied(tab, selection, url = tab?.url) {
+  if (urlDenial(url).tier !== 1) return false;
+  if (selection?.until > Date.now() && (!tab || selection.groupId === tab.groupId) &&
+      delegatesUrl(selection, url)) return false;
+  return !tab || !await wasSharedOnSite(tab, url);
 }
 
 // ----------------------------------------------------------------- dispatch
@@ -114,14 +118,16 @@ async function check(msg, args) {
     unlocks, now: Date.now(), delegated: !!delegation,
   });
   if (decision.ok) {
-    const liveSelection = selection?.until > Date.now() ? selection : null;
-    const opensProtected = (msg.cmd === "new-tab" ||
-      (msg.cmd === "open" && new URL(t.tab.url).hostname !== new URL(args.url).hostname)) &&
-      protectedWithoutSelection(liveSelection, args.url);
-    const readsProtected = t.tab && msg.cmd !== "list" && msg.cmd !== "new-tab" && msg.cmd !== "close-tab" &&
-      protectedWithoutSelection(liveSelection, t.tab.url) && await isBridgeCreatedTab(t.tab);
+    if (t.tab && msg.cmd !== "list" && msg.cmd !== "new-tab" && isPendingPopup(t.tab.id)) {
+      return { ...t, decision: { ok: false, reason: "the new tab has not been shared by the operator" } };
+    }
+    const opensProtected = msg.cmd === "new-tab"
+      ? await protectedSiteDenied(null, selection, args.url)
+      : msg.cmd === "open" && await protectedSiteDenied(t.tab, selection, args.url);
+    const readsProtected = t.tab && !["list", "new-tab", "close-tab"].includes(msg.cmd) &&
+      await protectedSiteDenied(t.tab, selection);
     if (opensProtected || readsProtected) {
-      return { ...t, decision: { ok: false, reason: "the owner must select this protected site in the side panel" } };
+      return { ...t, decision: { ok: false, reason: PROTECTED_SITE } };
     }
   }
   // His no-ask for this tab (noask.js): read fresh, like the unlocks.
@@ -150,9 +156,9 @@ const SIGN_IN = "denied: the operator handles sign-in and other buttons on this 
 
 // What the agent gets back after an action that may have landed on a sign-in page.
 async function landed(tab, extra) {
-  if (urlDenial(tab.url).tier === 1 && await isBridgeCreatedTab(tab) &&
-      protectedWithoutSelection(await currentDelegation(), tab.url)) {
-    return { ok: false, tabId: tab.id, error: "denied: the owner must select this protected site in the side panel",
+  if (urlDenial(tab.url).tier === 1 && (tab.groupId !== resolvePinnedGroup(await chrome.tabGroups.query({})) ||
+      await protectedSiteDenied(tab, await currentDelegation()))) {
+    return { ok: false, tabId: tab.id, error: "denied: " + PROTECTED_SITE,
       ...(extra?.order ? { order: extra.order } : {}) };
   }
   const out = { ok: true, tabId: tab.id, url: tab.url || "", title: tab.title || "", ...extra };
@@ -398,7 +404,7 @@ async function handle(msg, stopped, approved) {
     }
   }
 
-  const describe = () => inject(t.tab.id, pageAct, ["describe", String(args.selector || ""), "", FIELD_RULES]);
+  const describe = () => inject(t.tab.id, pageAct, ["describe", String(args.selector || ""), "", FIELD_RULES, t.tab.url]);
   let element = null;
   // Classify input fields individually. On a sign-in page other controls
   // still use the existing sign-in button check and approval.
@@ -497,9 +503,10 @@ async function handle(msg, stopped, approved) {
     case "list": {
       const tabs = [];
       for (const x of await chrome.tabs.query({ groupId: t.pinnedGroupId })) {
+        if (isPendingPopup(x.id)) continue;
         const d = x.url ? urlDenial(x.url) : null;
-        const restricted = d?.tier === 1 && protectedWithoutSelection(t.selection, x.url) && await isBridgeCreatedTab(x);
-        const c = restricted ? "the owner must select this protected site in the side panel" :
+        const restricted = await protectedSiteDenied(x, t.selection);
+        const c = restricted ? PROTECTED_SITE :
           d?.tier === 2 ? denialReason(d) : webUrl(x.url) ? "" : "the page is not a plain https page";
         tabs.push({ tabId: x.id, url: c ? "(denied: " + c + ")" : x.url || "(not readable)", title: c ? "" : x.title || "" });
       }
@@ -514,7 +521,7 @@ async function handle(msg, stopped, approved) {
       return landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, noAsk });
     }
     case "snapshot": {
-      const snap = await inject(tab.id, pageAct, ["snapshot", "", Number(args.maxText) || 20000, FIELD_RULES]);
+      const snap = await inject(tab.id, pageAct, ["snapshot", "", Number(args.maxText) || 20000, FIELD_RULES, tab.url]);
       if (!snap) return { ok: false, error: "the page could not be read" };
       const out = { ok: true, tabId: tab.id, ...snap };
       delete out.signIn;
@@ -593,7 +600,9 @@ async function handle(msg, stopped, approved) {
       const end = Date.now() + timeout;
       while (Date.now() < end) {
         if (stopped()) throw new Stopped();
-        const r = await inject(tab.id, pageAct, ["exists", String(args.selector), "", FIELD_RULES]).catch(() => null);
+        const fresh = await check(msg, args);
+        if (!fresh.decision.ok || fresh.tab.id !== tab.id || fresh.tab.url !== tab.url) return { ...CHANGED };
+        const r = await inject(tab.id, pageAct, ["exists", String(args.selector), "", FIELD_RULES, tab.url]).catch(() => null);
         if (r && r.ok && r.count > 0) return { ok: true, tabId: tab.id, count: r.count, url: tab.url };
         await sleep(300);
       }
@@ -661,20 +670,25 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes.pairSecret || changes.pairedAt)) jobGrants.clear();
   if (area === "local" && (changes.pairSecret || changes.pairedAt)) denyAllConfirms("pairing changed");
 });
-chrome.tabs.onCreated.addListener((tab) => { keepNewTabPrivate(tab).catch(() => {}); });
-chrome.tabs.onUpdated.addListener((id, info) => {
+chrome.tabs.onCreated.addListener((tab) => { keepPagePopupPrivate(tab).catch(() => {}); });
+chrome.tabs.onUpdated.addListener((id, info, tab) => {
   if (info.groupId != null) {
+    recordSharedSite(id, info.groupId, isPendingPopup(id) ? null : tab).catch(() => {});
     forgetTabOwner(id, info.groupId).catch(() => {});
     relock();
     reportNoAsks().catch(() => {});
   } // a tab that left the group loses its unlock
+  keepPagePopupPrivate(tab, info).catch(() => {});
   if (info.url) {
     sweepApprovals().catch(() => {});
     reportNoAsks().catch(() => {});
   } // a queued item for the page it left ends
   if (info.url || info.groupId != null || info.status === "complete") scanGroup().catch(() => {});
 });
+chrome.tabs.onDetached.addListener((id) => { recordSharedSite(id, -1).catch(() => {}); });
 chrome.tabs.onRemoved.addListener((id) => {
+  forgetPopup(id);
+  recordSharedSite(id, -1).catch(() => {});
   forgetTabOwner(id).catch(() => {});
   relock(); // a closed tab loses its access
   reportNoAsks().catch(() => {});

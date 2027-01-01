@@ -85,12 +85,16 @@ def test_orders_at_an_unlisted_store(
 
 def test_protected_sites_need_selection_on_agent_tabs(shared_page):
     # Arrange
-    context, _, tab, _, state, run = shared_page
+    context, worker, tab, tab_id, state, run = shared_page
     mail = "https://mail.example.test/"
     redirect = "https://ordinary.example.test/redirect"
     context.route(mail, lambda route: route.fulfill(body="<p>Synthetic mail</p>"))
     context.route(
-        redirect, lambda route: route.fulfill(status=302, headers={"Location": mail})
+        redirect,
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body=f"<script>location.replace({mail!r})</script>",
+        ),
     )
 
     # Act
@@ -98,6 +102,14 @@ def test_protected_sites_need_selection_on_agent_tabs(shared_page):
     redirected = run("new-tab", url=redirect)
     denied_read = run("snapshot", tabId=redirected.get("tabId"))
     tab.goto(mail)
+    worker.evaluate(
+        """async (tabId) => {
+            const {groupId} = await chrome.tabs.get(tabId);
+            await chrome.tabs.ungroup(tabId);
+            await chrome.tabs.group({tabIds: [tabId], groupId});
+        }""",
+        tab_id,
+    )
     owner_read = run("snapshot")
     state(["mail.example.test"])
     allowed = run("new-tab", url=mail)
@@ -199,3 +211,72 @@ def test_operator_opened_tabs_stay_outside_the_agents_group(shared_page):
         [-1, -1],
         {tab_id, agent["tabId"]},
     )
+
+
+@pytest.mark.parametrize("command", ["open", "click"], ids=["redirect", "link"])
+def test_protected_navigation_needs_selection_on_operator_tabs(shared_page, command):
+    # Arrange
+    context, _, tab, tab_id, _, run = shared_page
+    mail = "https://mail.example.test/"
+    redirect = "https://ordinary.example.test/redirect"
+    context.route(
+        mail,
+        lambda route: route.fulfill(
+            body="<title>Synthetic mailbox</title><p>Example message</p>"
+        ),
+    )
+    context.route(
+        redirect,
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body=f"<script>location.replace({mail!r})</script>",
+        ),
+    )
+    tab.set_content(f'<a id="mail" href="{mail}">Inbox</a>')
+    args = {"open": {"url": redirect}, "click": {"selector": "#mail"}}
+
+    # Act
+    navigation = run(command, **args[command])
+    read = run("snapshot")
+    listing = next(item for item in run("list")["tabs"] if item["tabId"] == tab_id)
+
+    # Assert
+    assert (
+        tab.url,
+        navigation["ok"],
+        "title" in navigation,
+        read["ok"],
+        listing["title"],
+    ) == (
+        mail,
+        False,
+        False,
+        False,
+        "",
+    )
+
+
+def test_operator_can_add_a_blank_tab_to_the_group(shared_page):
+    # Arrange
+    context, worker, _, tab_id, _, run = shared_page
+    destination = "https://ordinary.example.test/"
+    context.route(
+        destination, lambda route: route.fulfill(body="<p>Synthetic page</p>")
+    )
+
+    # Act
+    with context.expect_page() as fresh_tab:
+        included = worker.evaluate(
+            """async (tabId) => {
+                const {groupId, windowId} = await chrome.tabs.get(tabId);
+                const fresh = await chrome.tabs.create({windowId, active: true, url: "about:blank"});
+                await chrome.tabs.group({groupId, tabIds: [fresh.id]});
+                return fresh.id;
+            }""",
+            tab_id,
+        )
+    fresh_tab.value.goto(destination)
+    read = run("snapshot", tabId=included)
+
+    # Assert
+    assert (read["ok"], read.get("url")) == (True, destination)

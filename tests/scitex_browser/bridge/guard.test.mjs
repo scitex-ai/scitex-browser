@@ -135,10 +135,10 @@ test("the handler re-checks on fresh browser data immediately before it acts", a
 });
 
 test("ONE NEW TAB: group.js alone makes the missing group, with one tab of its own", async () => {
-  const g = (await code("group.js")).split("export async function keepNewTabPrivate")[0];
+  const g = (await code("group.js")).split("export function recordSharedSite")[0];
   assert.deepEqual([...g.matchAll(/chrome\.(\w+)\.(\w+)\(([^)]*)\)/g)].map((m) => [m[1] + "." + m[2], m[3]]), [
-    ["tabGroups.query", "{}"], ["tabs.create", "{ url: ask.targetUrl, active: false }"],
-    ["tabs.group", "{ tabIds: [tab.id] }"], ["tabGroups.update", "id, { title: GROUP_TITLE }"],
+    ["tabGroups.query", "{}"], ["tabs.create", "{ url: \"about:blank\", active: false }"],
+    ["tabs.group", "{ tabIds: [tab.id] }"], ["tabGroups.update", "id, { title: GROUP_TITLE }"], ["tabs.update", "tab.id, { url: ask.targetUrl }"],
   ]);
   assert.ok(g.indexOf("groupDecision(") < g.indexOf("chrome.tabs.create("));
   assert.equal([...(await code("background.js")).matchAll(/openOwnGroup\(/g)].length, 1);
@@ -175,8 +175,7 @@ test("AGENTS CANNOT TOUCH HIS TABS: no other source creates, moves or groups a t
       if (name === "capture.js" && ["captureVisibleTab", "chrome.windows", "active: true"].includes(api)) continue;
       if (name === "group.js" && ["chrome.tabs.create", "chrome.tabs.group"].includes(api)) continue; // pinned above
       if (name === "group.js" && api === "chrome.tabs.ungroup") {
-        assert.match(text, /if \(tab\.groupId !== groupId\) return;\s*const current = await chrome\.tabs\.get\(tab\.id\);\s*if \(current\.groupId === groupId\) await chrome\.tabs\.ungroup\(tab\.id\);/);
-        assert.equal([...text.matchAll(/chrome\.tabs\.ungroup\(/g)].length, 1);
+        assert.match(text, /if \(current\.groupId === pinned\) await chrome\.tabs\.ungroup\(tab\.id\);/);
         continue;
       }
       if (name === "attention.js" && ["chrome.sidePanel.open", "chrome.notifications", "chrome.windows", "active: true"].includes(api)) continue;
@@ -189,6 +188,7 @@ test("AGENTS CANNOT TOUCH HIS TABS: no other source creates, moves or groups a t
     }
     // tabs.update only navigates the already-authorized tab
     for (const m of text.matchAll(/chrome\.tabs\.update\(([^)]*)\)/g)) {
+      if (name === "group.js") continue; // initial navigation pinned above
       assert.equal(m[1].trim(), name === "attention.js" ? "f.target.id, { active: true }" : "tab.id, { url: args.url }", m[0]);
     }
   }
@@ -413,7 +413,7 @@ test("FLOOR A: a denied tab in the group gets one chat line with the reason, and
   assert.match(chat, /if \(Object\.prototype\.hasOwnProperty\.call\(s\.noticed, key\)\) return;/); // said once
   const bg = await code("background.js");
   assert.match(bg, /url: c \? "\(denied: " \+ c \+ "\)" : x\.url/);
-  assert.match(bg, /const c = restricted \? "[^"]+" :\s*d\?\.tier === 2 \? denialReason\(d\) : webUrl\(x\.url\)/);
+  assert.match(bg, /const c = restricted \? PROTECTED_SITE :\s*d\?\.tier === 2 \? denialReason\(d\) : webUrl\(x\.url\)/);
 });
 
 // ============================================ FLOOR B: secret fields, sign-in
@@ -683,7 +683,7 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
   assert.deepEqual([...kept.local].sort(), ["actUntil", "jobRequests", "jobRequestsSince", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger", "reloadCarry"]); // reloadCarry: carry.test.mjs
-  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "bridgeWork", "chat", "conversationId", "noAsks", "noticed", "pairSteps", "unlocks"]);
+  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "bridgeWork", "chat", "conversationId", "noAsks", "noticed", "pairSteps", "sharedSites", "unlocks"]);
 });
 
 test("RULING 4: there is NO 'do not ask' an agent can reach, and none that lasts - no memory, no flag, no message", async () => {

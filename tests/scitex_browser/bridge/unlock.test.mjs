@@ -371,8 +371,8 @@ test("B: nothing about an unlock is written to lasting storage, and every end ha
   assert.match(bg, /relock\("paused"\);/); // pause
   assert.match(bg, /if \(area === "local" && \(changes\.pairSecret \|\| changes\.pairedAt\)\) relock\("pairing changed"\);/);
   assert.match(bg, /await chrome\.storage\.local\.set\(\{ pairSecret: secret, pairedAt: Date\.now\(\) \}\);/);
-  assert.match(bg, /chrome\.tabs\.onRemoved\.addListener\(\(id\) => \{[\s\S]{0,100}relock\(\);/); // tab closed
-  assert.match(bg, /if \(info\.groupId != null\) \{[\s\S]{0,100}relock\(\);/); // tab left the group
+  assert.match(bg, /chrome\.tabs\.onRemoved\.addListener\(\(id\) => \{[\s\S]{0,220}relock\(\);/); // tab closed
+  assert.match(bg, /if \(info\.groupId != null\) \{[\s\S]{0,220}relock\(\);/); // tab left the group
   assert.match(bg, /chrome\.runtime\.onStartup\.addListener\(\(\) => \{\s*relock\("Chrome restarted"\);/);
   assert.match(bg, /if \(a\.name !== "reconnect"\) return;\s*connect\(false\);\s*relock\(\);/); // the clock, twice a minute
   // and every command reads the records fresh, twice: on arrival and immediately before acting
@@ -428,7 +428,7 @@ test("C: on an unlocked host secret fields are exactly as secret as anywhere", a
     assert.ok(at > 0 && at < firstUnlocked, guard);
   }
   // snapshot and the page actions get the same rules, whatever the host
-  assert.match(handle, /inject\(tab\.id, pageAct, \["snapshot", "", Number\(args\.maxText\) \|\| 20000, FIELD_RULES\]\)/);
+  assert.match(handle, /inject\(tab\.id, pageAct, \["snapshot", "", Number\(args\.maxText\) \|\| 20000, FIELD_RULES, tab\.url\]\)/);
   assert.match(handle, /const pageArgs = \[action, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES, tab\.url\]/);
   assert.match(handle, /editWithFormHold\(tab, \{ func: pageAct, args: pageArgs \}/);
   assert.match(handle, /inject\(tab\.id, pageAct, pageArgs\)/);

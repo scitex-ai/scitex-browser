@@ -204,11 +204,12 @@ hash. Card, bank and PIN fields stay protected.
 The side panel lists eligible sites in **SciTeX Agents** once, with every box
 checked initially. Uncheck any site you want to leave out and press
 「全部任せる」. 「やめる」 ends the delegation early. Chrome restart or relay
-reconnect also ends it. Tabs the bridge opens need a current selection to
-access protected sites such as mail and admin consoles. The operator can
-still add those tabs to the group directly. Tabs opened from page links or the
-Chrome toolbar stay separate unless the operator adds them. Use the bridge’s
-`new-tab` command to open a shared tab. On a selected site, an explicit
+reconnect also ends it. Agents can read mail and admin sites during a live
+selection or if the tab was already showing that site when it joined the
+group. If Chrome restores the group after a restart, select the site again or
+move the tab out and back in while the site is open. Tabs opened with Chrome’s
+“New tab in group” stay in the group. Use the bridge’s `new-tab` command to
+open a shared tab. On a selected site, an explicit
 Send button can run even when the page handles sending in its own script.
 If the page declares a destination, that site must also be selected.
 

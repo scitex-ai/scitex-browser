@@ -207,8 +207,8 @@ test("B: every trigger that ends an unlock ends a no-ask too (one relock call, b
   assert.match(bg, /currentDelegation\(force\)\.catch/);
   assert.match(bg, /relock\("paused"\);/);
   assert.match(bg, /if \(area === "local" && \(changes\.pairSecret \|\| changes\.pairedAt\)\) relock\("pairing changed"\);/);
-  assert.match(bg, /chrome\.tabs\.onRemoved\.addListener\(\(id\) => \{[\s\S]{0,100}relock\(\);/);
-  assert.match(bg, /if \(info\.groupId != null\) \{[\s\S]{0,100}relock\(\);/);
+  assert.match(bg, /chrome\.tabs\.onRemoved\.addListener\(\(id\) => \{[\s\S]{0,220}relock\(\);/);
+  assert.match(bg, /if \(info\.groupId != null\) \{[\s\S]{0,220}relock\(\);/);
   assert.match(bg, /chrome\.runtime\.onStartup\.addListener\(\(\) => \{\s*relock\("Chrome restarted"\);/);
   assert.match(bg, /for \(const e of r\.ended\) await sayNoAsk\("end", e\.rec, e\.reason\);/);
   assert.match(bg, /await currentDelegation\("owner"\);/);
@@ -308,17 +308,17 @@ test("D: floor B, sign-in, purchase and reload come before or apart from the no-
   assert.equal(/noAsk|noask/i.test(await code("purchasestore.js")), false);
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  const first = handle.indexOf("const noAsk = t.noAsk === true;");
+  const first = handle.indexOf("} else if (confirmReason(");
   assert.ok(first > 0);
-  // the secret-field and sign-in refusals, the purchase gate and the reload are all decided before it is read
+  // The secret-field, sign-in, purchase and reload checks precede the general confirmation rule.
   for (const before of ['if (cmd === "click" && !element.isToggle && (signInPage || element.signIn)) {',
     "const secret = element.secret || sensitiveField(element.field);", "const g = await purchaseGate(", "if (cmd === RELOAD_COMMAND) {"]) {
     const at = handle.indexOf(before);
     assert.ok(at > 0 && at < first, before);
   }
   // the sign-in press and the purchase are asked in their own branches, which never read it
-  const press = handle.slice(handle.indexOf("if (press) {"), handle.indexOf("} else if (buy && !delegated) {"));
-  const buy = handle.slice(handle.indexOf("} else if (buy && !delegated) {"), handle.indexOf("} else if (confirmReason("));
+  const press = handle.slice(handle.indexOf("if (press) {"), handle.indexOf("} else if (buy && !delegatedPurchase) {"));
+  const buy = handle.slice(handle.indexOf("} else if (buy && !delegatedPurchase) {"), handle.indexOf("} else if (confirmReason("));
   for (const block of [press, buy]) {
     assert.ok(block.length > 100);
     assert.equal(/noAsk/.test(block), false);

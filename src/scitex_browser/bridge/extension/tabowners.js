@@ -28,8 +28,3 @@ export function forgetTabOwner(tabId, groupId) {
     }
   });
 }
-
-export async function isBridgeCreatedTab(tab) {
-  const { tabOwners } = await chrome.storage.session.get({ tabOwners: {} });
-  return tabOwners[tab.id]?.groupId === tab.groupId;
-}

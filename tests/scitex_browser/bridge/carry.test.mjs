@@ -49,7 +49,7 @@ globalThis.chrome = {
   tabs: {
     query: async (q) => world.tabs.filter((t) => q.groupId == null || t.groupId === q.groupId),
     get: async (id) => { const t = world.tabs.find((x) => x.id === id); if (!t) throw new Error("no tab"); return t; },
-    onCreated: ev("tabs.onCreated"), onActivated: ev("tabs.onActivated"), onAttached: ev("tabs.onAttached"), onRemoved: ev("tabs.onRemoved"), onUpdated: ev("tabs.onUpdated"),
+    onCreated: ev("tabs.onCreated"), onActivated: ev("tabs.onActivated"), onAttached: ev("tabs.onAttached"), onDetached: ev("tabs.onDetached"), onRemoved: ev("tabs.onRemoved"), onUpdated: ev("tabs.onUpdated"),
   },
   tabGroups: { query: async () => world.groups, get: async (id) => world.groups.find((g) => g.id === id), update: none,
     onCreated: ev("tabGroups.onCreated"), onUpdated: ev("tabGroups.onUpdated"), onRemoved: ev("tabGroups.onRemoved") },

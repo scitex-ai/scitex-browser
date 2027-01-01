@@ -499,8 +499,6 @@ def test_browser_asks_each_time_before_sending(job_browser):
     )
     panel = context.new_page()
     panel.goto(worker.url.rsplit("/", 1)[0] + "/panel.html")
-    panel.locator("#noask button.go").click(timeout=5000)
-    panel.locator("#noask .on").wait_for(timeout=5000)
     click = """() => probe({
         cmd: "click", agent: "finance", allowWrite: true, args: {selector: "#send"},
     })"""

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { authorize, GROUP_TITLE, UNLOCK_MS } from "../../../src/scitex_browser/bridge/extension/guard.js";
-import { keepNewTabPrivate } from "../../../src/scitex_browser/bridge/extension/group.js";
+import { recordSharedSite, wasSharedOnSite } from "../../../src/scitex_browser/bridge/extension/group.js";
 import { ownsTab } from "../../../src/scitex_browser/bridge/extension/tabowners.js";
 import { confirmReason } from "../../../src/scitex_browser/bridge/extension/confirm.js";
 import {
@@ -86,18 +86,21 @@ test("order details are readable without approving a purchase", () => {
   assert.deepEqual(urls.map((targetUrl) => Boolean(confirmReason({ cmd: "open", targetUrl }))), [false, false, true]);
 });
 
-test("personal New Tab inherited from a grouped tab is removed from the group", async () => {
+test("only the protected host present at grouping can be read without selection", async () => {
   // Arrange
-  const child = { id: 8, groupId: group.id, openerTabId: selected.id, pendingUrl: "chrome://newtab/" };
-  const removed = [];
-  globalThis.chrome = {
-    tabGroups: { query: async () => [group] },
-    tabs: { get: async () => child, ungroup: async (id) => removed.push(id) },
-  };
+  const mail = { ...page(8, "mail.example.test"), status: "complete" };
+  const other = { ...mail, url: "https://console.example.test/" };
+  const data = {};
+  globalThis.chrome = { storage: { session: {
+    get: async (defaults) => ({ ...defaults, ...data }),
+    set: async (values) => Object.assign(data, values),
+  } } };
 
   // Act
-  await keepNewTabPrivate(child);
+  await recordSharedSite(mail.id, group.id, mail);
+  const during = [await wasSharedOnSite(mail, mail.url), await wasSharedOnSite(other, other.url)];
+  await recordSharedSite(mail.id, -1);
 
   // Assert
-  assert.deepEqual(removed, [child.id]);
+  assert.deepEqual([during, await wasSharedOnSite(mail, mail.url)], [[true, false], false]);
 });
