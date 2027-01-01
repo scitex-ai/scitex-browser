@@ -37,7 +37,7 @@ async def paired(tmp_path):
     async with serve(relay, "127.0.0.1", port, max_size=bridge.MAX_SIZE):  # as main() does
         ext = await connect("ws://127.0.0.1:%d/" % port, origin=EXT_ORIGIN, proxy=None)
         await ext.send(json.dumps(HELLO))
-        assert json.loads(await ext.recv()) == {"type": "welcome"}
+        assert json.loads(await ext.recv()) == {"type": "welcome", "savePdf": True}
         yield tmp_path, port, ext
         await ext.close()
 
@@ -216,7 +216,7 @@ def test_setup_records_only_a_plain_default_agent_name(name, line):
 
 def test_setup_script_writes_the_default_agent_before_the_relay_starts():
     # Arrange
-    script = host.SETUP % {"dir": "~/d", "port": 9344, "stage": "False", "default": host.default_agent_line("affairs")}
+    script = host.SETUP % {"dir": "~/d", "port": 9344, "stage": "False", "default": host.default_agent_line("affairs"), "agents": ""}
     # Act
     at = script.index("echo affairs > $D/default-agent")
     # Assert

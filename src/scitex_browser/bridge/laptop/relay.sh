@@ -3,6 +3,7 @@
 # stop.sh, so there is one way to do it.
 #   relay.sh start           (re)start it; exit 3 if the owner has stopped it
 #   relay.sh start --owner   the same, from his own launcher: ends his stop
+#   relay.sh restart         restart it without changing the owner's stop
 #   relay.sh stop            stop it and keep it stopped, also after a reboot
 #   relay.sh status          running | stopped by the owner | not running
 #   relay.sh unit            print the systemd unit
@@ -71,7 +72,7 @@ start() {
     else
         end_ours || { echo "relay: the old one does not end" >&2; return 1; }
         cd "$D" || return 1
-        setsid nohup "$PY" "$D/src/_server.py" --dir "$D" --port "$PORT" >>"$D/bridge.log" 2>&1 </dev/null &
+        setsid nohup "$PY" "$D/src/_server.py" --dir "$D" --port "$PORT" >>"$D/bridge.log" 2>&1 </dev/null 9>&- &
         echo "relay: no systemd user manager here; it will not come back after a reboot" >&2
     fi
     for _ in $(seq 1 50); do ours && { echo "relay: running"; return 0; }; sleep 0.2; done
@@ -87,8 +88,20 @@ status() {
     if ours; then echo "running"; elif [[ -e $D/stopped ]]; then echo "stopped by the owner"; else echo "not running"; return 1; fi
 }
 
+# Serialize start and stop. The detached relay must not inherit this lock.
+lifecycle() {
+    exec 9>"$D/relay.lock" || return 1
+    flock -x 9 || return 1
+    "$@"
+}
+
 case "${1:-}" in
-    start) start "${2:-}" ;;
-    stop | status | unit) "$1" ;;
-    *) sed -n '4,8s/^# *//p' "$0" >&2; exit 2 ;;
+    start) lifecycle start "${2:-}" ;;
+    restart)
+        [[ $# -eq 1 ]] || { echo "usage: relay.sh restart" >&2; exit 2; }
+        lifecycle start
+        ;;
+    stop) lifecycle stop ;;
+    status | unit) "$1" ;;
+    *) sed -n '4,9s/^# *//p' "$0" >&2; exit 2 ;;
 esac

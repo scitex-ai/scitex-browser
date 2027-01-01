@@ -27,7 +27,9 @@ SRC = pathlib.Path(cli.__file__).resolve().parents[2]
 needs_ssh = pytest.mark.skipif(shutil.which("ssh") is None, reason="no ssh client")
 
 
-def _run(home, args, agent="tester", agents="tester", host="bridge-host.invalid"):
+def _run(
+    home, args, agent="tester", agents="tester", host="bridge-host.invalid", **extra_env
+):
     """Run the CLI with HOME pointed at a scratch directory."""
     env = {
         "PATH": os.environ.get("PATH", ""),
@@ -36,6 +38,7 @@ def _run(home, args, agent="tester", agents="tester", host="bridge-host.invalid"
         "SCITEX_CARDS_AGENT_ID": agent,
         "SCITEX_BROWSER_BRIDGE_AGENTS": agents,
         "SCITEX_BROWSER_BRIDGE_SSH_HOST": host,
+        **extra_env,
     }
     proc = subprocess.run(
         [sys.executable, "-m", "scitex_browser.bridge._cli", *args],
@@ -65,6 +68,43 @@ def test_main_refuses_when_no_agent_is_configured(tmp_path):
     proc, audit = _run(tmp_path, args, agent="tester", agents="")
     # Assert
     assert proc.returncode == 1 and "denied: agent" in proc.stderr
+
+
+def test_main_has_no_fallback_agent_name(tmp_path):
+    # Arrange
+    older_variables = {
+        "SCITEX_AGENT_CONTAINER_AGENT": "tester",
+        "SCITEX_BROWSER_BRIDGE_AGENT_ID": "tester",
+        "SCITEX_BROWSER_BRIDGE_DEFAULT_AGENT": "tester",
+    }
+    # Act
+    proc, audit = _run(tmp_path, ["list"], agent="", **older_variables)
+    # Assert
+    assert (
+        proc.returncode,
+        "SCITEX_CARDS_AGENT_ID" in proc.stderr,
+        audit[-1]["agent"],
+    ) == (1, True, None)
+
+
+def test_main_uses_sac_label_for_configured_finance(tmp_path):
+    # Arrange
+    cfg = tmp_path / ".scitex" / "browser" / "bridge" / "config.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(json.dumps({"agents": ["finance"]}))
+    # Act
+    proc, audit = _run(
+        tmp_path,
+        ["click", "#go"],
+        agent="finance",
+        agents="",
+        SCITEX_AGENT_CONTAINER_AGENT="someone-else",
+    )
+    # Assert
+    assert ("needs --allow-write" in proc.stderr, audit[-1]["agent"]) == (
+        True,
+        "finance",
+    )
 
 
 def test_main_requires_a_configured_host(tmp_path):
@@ -549,7 +589,17 @@ def test_setup_ships_the_relay_with_its_pin_module_and_pin_file():
     # Act
     shipped = source[start : source.index("capture_output=True", start)]
     # Assert: test__pin.py keeps that pin file equal to the extension sources
-    assert all(name in shipped for name in ('"_server.py"', '"_pin.py"', '"_files.py"', '"_inbox.py"', '"extension.sha256"', '"extension"'))
+    assert all(
+        name in shipped
+        for name in (
+            '"_server.py"',
+            '"_pin.py"',
+            '"_files.py"',
+            '"_inbox.py"',
+            '"extension.sha256"',
+            '"extension"',
+        )
+    )
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

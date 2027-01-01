@@ -17,7 +17,7 @@ BRIDGE = pathlib.Path(__file__).resolve().parents[3] / "src/scitex_browser/bridg
 def home(tmp_path):
     d = tmp_path / "bridge"
     (d / "src").mkdir(parents=True)
-    for name in ("_server.py", "_pin.py", "_files.py", "_inbox.py", "extension.sha256"):
+    for name in ("_server.py", "_access.py", "_downloads.py", "_pairing.py", "_pin.py", "_files.py", "_inbox.py", "extension.sha256"):
         shutil.copy(BRIDGE / name, d / "src" / name)
     shutil.copytree(BRIDGE / "laptop", d / "src/laptop")
     with socket.socket() as s:
@@ -104,3 +104,40 @@ def test_the_unit_restarts_the_relay_unless_the_owner_stopped_it(home):
     _, text = relay(home, "unit")
     # Assert
     assert wanted <= set(text.splitlines())
+
+
+def test_restart_replaces_the_relay_without_an_owner_stop(home):
+    # Arrange
+    relay(home, "start")
+    first = (home / "bridge.pid").read_text()
+
+    # Act
+    rc, _ = relay(home, "restart")
+
+    # Assert
+    assert (
+        rc,
+        (home / "bridge.pid").read_text() != first,
+        listening(home),
+        (home / "stopped").exists(),
+    ) == (0, True, True, False)
+
+
+def test_restart_cannot_clear_an_owner_stop(home):
+    # Arrange
+    relay(home, "stop")
+    marker = home / "stopped"
+    marker.write_text("owner stopped")
+
+    # Act
+    rc, said = relay(home, "restart")
+    misuse, _ = relay(home, "restart", "--owner")
+
+    # Assert
+    assert (
+        rc,
+        "stopped by the owner" in said,
+        misuse,
+        marker.read_text(),
+        relay(home, "status")[1].strip(),
+    ) == (3, True, 2, "owner stopped", "stopped by the owner")

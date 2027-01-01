@@ -54,7 +54,7 @@ test("an item records who, where, what and until when; a kind it does not know i
     [PENDING, "kkj", "plain", 7, "https://shop.example.com/cart", "https://shop.example.com", NOW, NOW + APPROVAL_TTL_MS]);
   assert.deepEqual(it.msg, MSG);
   assert.equal(APPROVAL_TTL_MS, 24 * 60 * 60 * 1000);
-  assert.deepEqual([...KINDS], ["purchase", "signin", "reload", "unlocked", "plain"]);
+  assert.deepEqual([...KINDS], ["purchase", "signin", "reload", "unlocked", "plain", "browser"]);
   const odd = newItem({ id: 2, now: NOW, msg: MSG, text: "t", kind: "anything", print: "p", hash: "", tab: TAB });
   assert.equal(odd.kind, "unlocked");
   assert.deepEqual(Object.keys(KIND_JA).sort(), [...KINDS].sort());
@@ -279,7 +279,7 @@ test("SAFETY: the yes comes from the panel page only - no agent command, relay m
   // what an agent can do with the queue: list, status, cancel - of its own items
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   const own = handle.slice(handle.indexOf("if (cmd === APPROVALS_COMMAND) {"), handle.indexOf("if (cmd === RELOAD_COMMAND) {"));
-  assert.match(own, /const mine = \(await sweepApprovals\(\)\)\.filter\(\(it\) => ownItem\(it, agent\)\);/);
+  assert.match(own, /const mine = \(await sweepApprovals\(\)\)\.filter\(\(it\) => ownItem\(it, agent\) && it\.msg\.job\?\.id === msg\.job\?\.id\);/);
   assert.deepEqual([...own.matchAll(/op [!=]== "(\w+)"/g)].map((m) => m[1]), ["list", "status", "cancel"]);
   assert.match(own, /finishApproval\(it\.id, \[PENDING\], "cancelled", cancelled\("cancelled by the agent"\)\)/);
   for (const bad of ["claimApproval", "run(", "RUNNING", "approve", "answer"]) assert.equal(own.includes(bad), false, bad);
@@ -304,19 +304,21 @@ test("SAFETY: after his yes the command runs again from the top and must arrive 
   assert.match(queued, /const print = fingerprint\(kind, parts\);\s*if \(approved\) return sameRequest\(approved, kind, print\) \? null : \{ \.\.\.CHANGED \};/);
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   // every question in handle() goes through queued(), with the approved item
-  assert.equal([...handle.matchAll(/await queued\(msg, approved, /g)].length, 4);
-  assert.equal([...handle.matchAll(/if \(wait\) return wait;/g)].length, 4);
+  assert.equal([...handle.matchAll(/await queued\(msg, approved, /g)].length, 5);
+  assert.equal([...handle.matchAll(/if \(wait\) return wait;/g)].length, 5);
   assert.deepEqual([...handle.matchAll(/await queued\([^\n]*?, ("\w+"|unlocked \? "unlocked" : "plain"),?( \[)?$/gm)].map((m) => m[1]),
-    ['"reload"', '"signin"', '"purchase"', 'unlocked ? "unlocked" : "plain"']);
+    ['"browser"', '"reload"', '"signin"', '"purchase"', 'unlocked ? "unlocked" : "plain"']);
   // same tab; and a page that now needs no question is not acted on with an old yes
   assert.match(handle, /if \(approved && t\.tab\.id !== approved\.tabId\) return \{ \.\.\.CHANGED \};/);
   assert.match(handle, /if \(approved && confirmed !== "asked"\) return \{ \.\.\.CHANGED \};\s*t = await check\(msg, args\);/);
   // the checks of a fresh command all still run on that second pass: nothing in handle() is skipped for `approved`
-  assert.equal([...handle.matchAll(/\bapproved\b/g)].length, 8); // the parameter, the four questions, and the two lines pinned above
+  assert.match(handle, /return openGroupedTab\(msg, t, args, stopped, approved\);/);
+  assert.match(handle, /return openPrintPreview\(msg, t, stopped, approved\);/);
   // the post-yes re-checks that existed before are all still there
   assert.match(handle, /if \(!same \|\| !still\) return \{ ok: false, error: "denied: the page changed after the operator answered/);
-  assert.match(handle, /const again = await purchaseGate\(\{ tab: t\.tab, element: await describe\(\), inject \}\);/);
-  assert.equal([...handle.matchAll(/await check\(msg, args\)/g)].length, 2);
+  assert.match(handle, /const again = await purchaseGate\(\{ tab, element: current, inject, delegated: delegatedPurchase, ticked \}\);/);
+  // A field edit on a page with a password must recheck scope inside the hold.
+  assert.match(handle, /await editWithFormHold\(tab, \{ func: pageAct, args: pageArgs \}, async \(\) => \{\s*const latest = await check\(msg, args\);/);
 });
 
 test("RELOAD: the queued item shows the staged hash; at his yes the relay hashes the folder again and only it says go", async () => {

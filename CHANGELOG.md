@@ -5,6 +5,33 @@ All notable changes to `scitex-browser` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2027-01-01
+
+### Added
+
+- Bridge can open tabs in **SciTeX Agents** and save supported PDFs to Downloads.
+  The agent gets the saved filename. The print command opens print preview.
+- `status` lists shared sites with a temporary permission and its expiry.
+  `watch` reports when a matching permission appears.
+- The side panel shows the agent name and task. The operator can choose to
+  receive requests from agents outside the allowlist. This option starts off.
+  The launcher supplies the agent name as a label. The operator can delegate
+  selected sites for 30 minutes. During that time, sending and publishing on
+  those sites can proceed without another prompt. Purchases require a supported
+  store and both per-order and 24-hour limits in the side panel.
+  Purchases are blocked by default and when any setting is missing or invalid.
+- Relay `restart` respects the operator's stop.
+- Bridge 0.4.29 can place a one-time order at a store selected from the shared
+  tabs when it can verify the total in yen and the same-site checkout. The
+  24-hour limit covers all stores. A repeated order stops until the operator
+  checks the outcome of the first attempt.
+
+### Fixed
+
+- Ordinary fields work on pages that also contain a password box. Bridge
+  checks that the change took effect and reports when it stops form submission.
+- Row menus that open on pointer down work. Pages with SVG links can be read.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

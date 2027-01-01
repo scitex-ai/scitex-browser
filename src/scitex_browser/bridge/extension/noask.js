@@ -13,11 +13,10 @@
 //     group, pause, a new pairing, and Chrome restarting (noAskEnded), exactly
 //     as an unlock (unlock.js) ends.
 // What it changes: confirmReason(..., noAsk: true) in guard.js. Form
-// submissions, dialog buttons and action words (submit, generate, confirm,
-// 送信, 確定 ...) that are not money run without his yes.
+// submissions and controls such as Generate or Continue can run without asking.
 // What it does not change: money is asked as everywhere (MONEY words, money
 // addresses for a navigation, a link or a form's action, and the purchase
-// flow in purchase.js); an element that cannot be read is asked; the sign-in
+// flow in purchase.js); sending and publishing are asked; an element that cannot be read is asked; the sign-in
 // button press is asked; reloading the extension is asked. The denylist
 // (floor A) holds - tier 2 never, tier 1 only with his unlock; secret fields
 // are never read or filled (floor B); sign-in pages stay untouched; and every

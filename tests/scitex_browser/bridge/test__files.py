@@ -14,6 +14,7 @@ import zipfile
 
 import pytest
 
+from scitex_browser.bridge import _downloads
 from scitex_browser.bridge import _files as files
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -390,3 +391,30 @@ def test_decode_document_accepts_shift_jis_text():
     got = files.decode_document("a.csv", B64(data))
     # Assert
     assert got == (".csv", data)
+
+
+def test_pdf_download_keeps_existing_file_and_returns_saved_name(tmp_path):
+    # Arrange
+    (tmp_path / "receipt.pdf").write_bytes(b"existing")
+    body = b"%PDF-1.4\n%%EOF\n"
+
+    # Act
+    name = _downloads.save_pdf_download(
+        {"name": "../receipt.pdf", "data": B64(body)}, lambda: True, tmp_path
+    )
+
+    # Assert
+    assert (name, (tmp_path / name).read_bytes(), (tmp_path / "receipt.pdf").read_bytes()) == (
+        "receipt-1.pdf", body, b"existing"
+    )
+
+
+def test_pdf_download_rechecks_permission_before_writing(tmp_path):
+    # Arrange
+    pdf = {"name": "receipt.pdf", "data": B64(b"%PDF-1.4\n%%EOF\n")}
+
+    # Act
+    name = _downloads.save_pdf_download(pdf, lambda: False, tmp_path)
+
+    # Assert
+    assert (name, list(tmp_path.glob("*.pdf"))) == ("", [])

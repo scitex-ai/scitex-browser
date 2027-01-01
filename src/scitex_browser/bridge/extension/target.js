@@ -24,14 +24,14 @@ export async function resolveTarget(args) {
   return { pinnedGroupId, tab, group };
 }
 
-export async function waitComplete(tabId, timeoutMs, stopped) {
+export async function waitComplete(tabId, timeoutMs, stopped, expectedUrl) {
   const end = Date.now() + timeoutMs;
   await sleep(150);
   for (;;) {
     if (stopped()) throw new Stopped();
     const t = await chrome.tabs.get(tabId).catch(() => null);
     if (!t) throw new Error("tab closed");
-    if (t.status === "complete" || Date.now() >= end) return t;
+    if ((t.status === "complete" && (!expectedUrl || t.url === expectedUrl)) || Date.now() >= end) return t;
     await sleep(200);
   }
 }

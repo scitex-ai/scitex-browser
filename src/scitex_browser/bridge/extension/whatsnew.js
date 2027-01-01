@@ -4,4 +4,4 @@
 // hash covers. Data only: nothing imports this file, and the text is shown as
 // text. Keep the exact form of the line below; `version` must be the
 // manifest's (a test holds both).
-export const WHATS_NEW = { version: "0.4.18", text: "「SciTeX Agents」のタブのグループが閉じていたら、Chrome の側で自分で作ります。" };
+export const WHATS_NEW = { version: "0.4.29", text: "共有した店から購入先を選べます。24時間の上限は全店の合計です。結果を確認するまで、同じ注文は繰り返しません。" };
