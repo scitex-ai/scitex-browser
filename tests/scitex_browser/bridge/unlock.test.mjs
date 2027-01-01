@@ -433,8 +433,8 @@ test("B: audit line on unlock and on relock; list and status report it", async (
   assert.match(bg, /for \(const rec of await auditTake\(\)\) sock\.send\(JSON\.stringify\(\{ type: "audit", audit: rec \}\)\);/);
   // list
   assert.match(bg, /unlocked: t\.unlocks\.map\(\(r\) => \(\{ host: r\.host, tabId: r\.tabId, until: r\.until \}\)\),/);
-  // status: the relay is told host and end only
-  assert.match(bg, /ws\.send\(JSON\.stringify\(\{ type: "unlocks", unlocks: unlocks\.map\(\(r\) => \(\{ host: r\.host, until: r\.until \}\)\) \}\)\);/);
+  // status: the relay receives the tab, host and end
+  assert.match(bg, /ws\.send\(JSON\.stringify\(\{ type: "unlocks", unlocks: unlocks\.map\(\(r\) => \(\{ host: r\.host, until: r\.until, tabId: r\.tabId \}\)\) \}\)\);/);
 });
 
 // ============================================================ C: secret fields

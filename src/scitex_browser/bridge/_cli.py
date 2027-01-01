@@ -18,6 +18,10 @@ everything from the side panel.
   scitex-browser-bridge --allow-write fill SELECTOR VALUE
   scitex-browser-bridge --allow-write reload-extension
                                             ask the owner to load the staged extension again
+  scitex-browser-bridge --allow-write new-tab URL
+  scitex-browser-bridge --allow-write save-pdf [SELECTOR]
+  scitex-browser-bridge --allow-write print-page
+  scitex-browser-bridge ask-browser         ask for 30 minutes for this job
   scitex-browser-bridge approvals list      this agent's actions waiting for the owner's yes
   scitex-browser-bridge approvals wait ID   the outcome, once he has answered (--timeout seconds)
   scitex-browser-bridge approvals cancel ID withdraw one
@@ -75,8 +79,8 @@ Configuration (never committed): ~/.scitex/browser/bridge/config.json
    "default_agent": "<agent id>"}
 or the environment: SCITEX_BROWSER_BRIDGE_SSH_HOST, _AGENTS (comma list),
 _DEFAULT_AGENT, _DIR (state directory on the browser host), _PORT, _AUDIT.
-Only agents named there may run this tool. Audit log, one line per action,
-values never logged: ~/.scitex/browser/bridge/audit.jsonl
+The caller name must come from SCITEX_CARDS_AGENT_ID. For regular access it
+must also be in the configured list. Audit log, one line per action: ~/.scitex/browser/bridge/audit.jsonl
 
 Transport: one SSH command per action. The bridge listens on the browser
 host's 127.0.0.1 only and is never forwarded or exposed on a network interface.
@@ -87,7 +91,6 @@ import datetime
 import json
 import os
 import pathlib
-import socket
 import subprocess
 import sys
 import threading
@@ -97,6 +100,7 @@ import scitex_logging as slogging
 
 # Reaching the browser host (one SSH round trip per request) and installing the
 # relay there (setup) live in _host.py; these names stay importable from here.
+from ._access import valid_agent_name
 from ._host import (  # noqa: F401
     CLIENT,
     COLLECT,
@@ -110,70 +114,17 @@ from ._host import (  # noqa: F401
     setup,
     ssh_argv,
 )
+from ._settings import ENV, LOCAL, agent_id, audit, load_config
 
 _out = slogging.getPlainConsole(__name__).emit
 
 HERE = pathlib.Path(__file__).resolve().parent
-LOCAL = pathlib.Path("~/.scitex/browser/bridge").expanduser()
 RELOAD = "reload-extension"
 # Actions that need --allow-write; each can raise the owner's yes/no question.
-WRITE_ACTIONS = {"click", "fill", RELOAD}
+WRITE_ACTIONS = {"click", "fill", "save-pdf", "new-tab", "print-page", RELOAD}
 RELOAD_TRIES = 12
 RELOAD_WAIT = 3.0
 APPROVAL_POLL = 5.0  # seconds between two looks at a queued item
-ENV = "SCITEX_BROWSER_BRIDGE_"
-
-
-# Collects a parked answer. Read-only apart from removing the collected file.
-
-
-def load_config():
-    """Local, uncommitted settings: file first, environment on top."""
-    cfg = {}
-    try:
-        cfg = json.loads((LOCAL / "config.json").read_text())
-    except (OSError, ValueError):
-        pass
-    env = os.environ
-    agents = env.get(ENV + "AGENTS")
-    return {
-        "ssh_host": env.get(ENV + "SSH_HOST") or cfg.get("ssh_host") or "",
-        "agents": [a.strip() for a in agents.split(",") if a.strip()]
-        if agents
-        else list(cfg.get("agents") or []),
-        "default_agent": env.get(ENV + "DEFAULT_AGENT")
-        or cfg.get("default_agent")
-        or "",
-        "dir": env.get(ENV + "DIR") or cfg.get("dir") or "~/.scitex/browser/bridge",
-        "port": int(env.get(ENV + "PORT") or cfg.get("port") or 9344),
-        "audit": pathlib.Path(
-            env.get(ENV + "AUDIT") or cfg.get("audit") or str(LOCAL / "audit.jsonl")
-        ).expanduser(),
-    }
-
-
-def agent_id():
-    return (
-        os.environ.get("SCITEX_CARDS_AGENT_ID")
-        or os.environ.get(ENV + "AGENT_ID")
-        or ""
-    )
-
-
-def audit(path, entry):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
-    entry = {
-        "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(
-            timespec="seconds"
-        ),
-        "agent": agent_id() or "unknown",
-        "from": socket.gethostname(),
-        **entry,
-    }
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def strip_query(url):
@@ -215,7 +166,9 @@ def waiting_notice(action, emit, after=NOTICE_AFTER):
     return timer
 
 
-def approval_wait(cfg, agent, ident, timeout, ask=None, sleep=time.sleep):
+def approval_wait(
+    cfg, agent, ident, timeout, ask=None, sleep=time.sleep, job_proof=None
+):
     """Ask for a queued item until the owner has answered it, or `timeout` s.
 
     Returns the action's own result once it ran or was refused (with
@@ -229,6 +182,8 @@ def approval_wait(cfg, agent, ident, timeout, ask=None, sleep=time.sleep):
         "agent": agent,
         "timeout": 30,
     }
+    if job_proof is not None:
+        req["jobProof"] = job_proof
     end = time.monotonic() + timeout
     while True:
         res = ask(req)
@@ -259,7 +214,11 @@ def version_after_reload(cfg, timeout, ask=None, sleep=time.sleep):
     for _ in range(RELOAD_TRIES):
         sleep(RELOAD_WAIT)
         st = ask(cfg, "status", {"cmd": "bridge-status"}, timeout)
-        if st.get("ok") and st.get("extension_connected") and st.get("extension_version"):
+        if (
+            st.get("ok")
+            and st.get("extension_connected")
+            and st.get("extension_version")
+        ):
             return st["extension_version"]
     return ""
 
@@ -286,7 +245,9 @@ def main(argv=None):
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument(
-        "--allow-write", action="store_true", help="permit click/fill for this run only"
+        "--allow-write",
+        action="store_true",
+        help="permit write actions for this run only",
     )
     p.add_argument(
         "--tab", type=int, help="tabId from `list` (default: the group's only tab)"
@@ -298,6 +259,7 @@ def main(argv=None):
     )
     p.add_argument("--json", action="store_true", help="print the raw JSON reply")
     p.add_argument("--timeout", type=int, default=60, help="seconds")
+    p.add_argument("--task", help="short description shown in the side panel")
     p.add_argument(
         "action",
         choices=[
@@ -309,6 +271,10 @@ def main(argv=None):
             "wait",
             "click",
             "fill",
+            "save-pdf",
+            "new-tab",
+            "print-page",
+            "ask-browser",
             "inbox",
             "reply",
             "approvals",
@@ -318,27 +284,52 @@ def main(argv=None):
     p.add_argument("args", nargs="*")
     a = p.parse_args(argv)
 
-    need = {"open": 1, "click": 1, "fill": 2, "reply": 1}.get(a.action, 0)
+    need = {"open": 1, "new-tab": 1, "click": 1, "fill": 2, "reply": 1}.get(a.action, 0)
     if a.action == "approvals":
         ops = {"list": 1, "wait": 2, "cancel": 2}
         if not a.args or ops.get(a.args[0]) != len(a.args):
             p.error("approvals takes: list | wait ID | cancel ID")
         if len(a.args) == 2 and not a.args[1].isdigit():
             p.error("approvals: ID is the number a command returned as `pending`")
-    elif len(a.args) < need or (len(a.args) > need and a.action != "wait"):
+    elif a.action == "save-pdf" and len(a.args) > 1:
+        p.error("save-pdf takes at most one selector")
+    elif a.action != "save-pdf" and (
+        len(a.args) < need or (len(a.args) > need and a.action != "wait")
+    ):
         p.error("%s takes %d argument(s)" % (a.action, need))
 
     cfg = load_config()
     agent = agent_id()
+    if not valid_agent_name(agent):
+        error = (
+            "denied: SCITEX_CARDS_AGENT_ID must contain the agent name supplied by sac"
+        )
+        audit(
+            cfg["audit"],
+            {"action": a.action, "ok": False, "error": error, "agent": None},
+        )
+        if a.json:
+            _out(json.dumps({"ok": False, "error": error}))
+        else:
+            _out("ERROR: " + error, stream=sys.stderr)
+        return 1
+    job_proof = None
+    credential = os.environ.get(ENV + "JOB_PROOF")
+    if credential and a.action not in {"status", "setup"}:
+        try:
+            record = json.loads(pathlib.Path(credential).read_text())
+            job_proof = {key: record[key] for key in ("id", "token")}
+        except (OSError, ValueError, TypeError, KeyError):
+            p.error("could not read browser job credentials")
     log = {"action": a.action, "mode": "write" if a.allow_write else "read-only"}
     args = {"timeoutMs": a.timeout * 1000}
     if a.tab is not None:
         args["tabId"] = a.tab
         log["tab"] = a.tab
-    if a.action == "open":
+    if a.action in {"open", "new-tab"}:
         args["url"] = a.args[0]
         log["target"] = strip_query(a.args[0])
-    elif a.action in ("click", "fill") or (a.action == "wait" and a.args):
+    elif a.action in ("click", "fill") or (a.action in {"wait", "save-pdf"} and a.args):
         args["selector"] = a.args[0]
         log["selector"] = a.args[0]
         if a.action == "fill":
@@ -359,7 +350,7 @@ def main(argv=None):
             "ok": False,
             "error": "not configured: set ssh_host in %s" % (LOCAL / "config.json"),
         }
-    elif not agent or agent not in cfg["agents"]:
+    elif job_proof is None and agent not in cfg["agents"]:
         res = {
             "ok": False,
             "error": "denied: agent %r is not named in the configured agents" % agent,
@@ -391,10 +382,16 @@ def main(argv=None):
                 "agent": agent,
                 "timeout": a.timeout,
             }
+        if a.task:
+            req["task"] = a.task
+        if job_proof is not None:
+            req["jobProof"] = job_proof
         notice = waiting_notice(a.action, lambda text: _out(text, stream=sys.stderr))
         try:
             if a.action == "approvals" and a.args[0] == "wait":
-                res = approval_wait(cfg, agent, args["id"], a.timeout)
+                res = approval_wait(
+                    cfg, agent, args["id"], a.timeout, job_proof=job_proof
+                )
             else:
                 res = call(cfg, a.action, req, a.timeout)
         except subprocess.TimeoutExpired:
@@ -415,6 +412,8 @@ def main(argv=None):
             log["messages"] = len(res["messages"])
 
     log.update({"ok": res.get("ok"), "url": strip_query(res.get("url"))})
+    if res.get("file"):
+        log["file"] = res["file"]
     if res.get("pending"):
         log["pending"] = res["pending"]  # queued for the owner's yes
     if res.get("confirmed"):

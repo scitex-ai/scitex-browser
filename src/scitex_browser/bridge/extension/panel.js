@@ -240,7 +240,7 @@ function renderNoAsk(st) {
   const rows = [];
   for (const u of on) {
     const row = el("div", "row on");
-    row.append(el("span", "", "確認なしで任せ中（残り " + left(u) + " 分）: " + u.host + "　お金に関わる操作だけは確認します"));
+    row.append(el("span", "", "確認なしで任せ中（残り " + left(u) + " 分）: " + u.host + "　お金に関わる操作と送信・公開は毎回確認します"));
     const b = el("button", "", "やめる");
     b.addEventListener("click", () => send({ type: "noask-stop", tabId: u.tabId }).then(fail));
     row.append(b);
@@ -288,6 +288,10 @@ async function render() {
   $("toggle").dataset.paused = st.paused ? "1" : "";
 
   $("timerOff").textContent = (st.actUntil ? "" : "✓ ") + "タイマーなし（グループ内は常に）";
+  $("work").hidden = !st.bridgeWork;
+  $("work").textContent = st.bridgeWork ? st.bridgeWork.agent + " · " + st.bridgeWork.task : "";
+  $("jobRequests").setAttribute("aria-pressed", st.jobRequests ? "true" : "false");
+  $("jobRequests").textContent = "他の担当からの利用申請（" + (st.jobRequests ? "受付中" : "停止中") + "）";
   renderUnlock(st);
   renderPending(st);
   renderNoAsk(st);
@@ -334,11 +338,12 @@ $("stepAlt").addEventListener("click", () => {
   render();
 });
 
-$("more").addEventListener("click", (e) => {
-  e.stopPropagation();
-  $("menu").hidden = !$("menu").hidden;
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#menuToggle summary")) $("menuToggle").open = false;
 });
-document.addEventListener("click", () => { $("menu").hidden = true; });
+$("jobRequests").addEventListener("click", (event) => {
+  if (event.isTrusted && lastState) send({ type: "job-requests", enabled: !lastState.jobRequests }).then(render);
+});
 $("newChat").addEventListener("click", () => send({ type: "new-conversation" }).then(render));
 for (const b of document.querySelectorAll("[data-timer]")) {
   b.addEventListener("click", () => send({ type: "timer", choice: b.dataset.timer }).then(render));

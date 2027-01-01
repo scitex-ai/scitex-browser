@@ -21,11 +21,12 @@
   header .title { font-weight: 600; white-space: nowrap; flex: none; margin-right: auto; }
   /* The status has a row of its own under the title, so it is shown in full. */
   #status { order: 9; flex: 1 0 100%; color: var(--fg); font-size: 13px; overflow-wrap: anywhere; }
+  #work { order: 10; flex: 1 0 100%; overflow-wrap: anywhere; font-size: 13px; }
   #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mute); margin-right: 4px; }
   #dot.on { background: var(--ok); }
   #dot.hold { background: var(--warn); }
   header button { padding: 4px 8px; font-size: 12px; border: 1px solid var(--line); }
-  #more { border: 0; font-size: 16px; line-height: 1; padding: 4px 6px; }
+  #more { list-style: none; cursor: pointer; font-size: 16px; line-height: 1; padding: 4px 6px; }
   #menu { position: absolute; right: 8px; top: 40px; z-index: 2; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 4px; min-width: 190px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
   #menu button { display: block; width: 100%; text-align: left; padding: 7px 10px; font-size: 13px; }
   #menu button:hover { background: var(--bubble); }
@@ -99,9 +100,11 @@
     <img src="icons/icon-32.png" alt="">
     <span class="title" id="title">SciTeX Agents</span>
     <span id="status"><span id="dot"></span><span id="statusText"></span></span>
+    <div id="work" hidden></div>
     <button id="toggle"></button>
-    <button id="more" title="メニュー" aria-label="メニュー">…</button>
-    <div id="menu" hidden>
+    <details id="menuToggle">
+      <summary id="more" title="メニュー" aria-label="メニュー">…</summary>
+      <div id="menu">
       <button id="newChat">新しい会話</button>
       <div class="sep"></div>
       <button data-timer="15m">15分だけ動かす</button>
@@ -109,7 +112,9 @@
       <button data-timer="off" id="timerOff">タイマーなし（グループ内は常に）</button>
       <div class="sep"></div>
       <button id="capsOpen">購入の上限を設定</button>
-    </div>
+      <button id="jobRequests" aria-pressed="false">他の担当からの利用申請</button>
+      </div>
+    </details>
   </header>
   <div id="setup" hidden>
     <div id="stepTitle"></div>

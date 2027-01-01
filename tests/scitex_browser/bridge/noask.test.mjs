@@ -6,8 +6,7 @@
 //   A  only the owner's side panel can turn it on, for a tab in the group, not while paused
 //   B  30 minutes (= UNLOCK_MS); ends on やめる, tab close, leaving the group,
 //      pause, new pairing, Chrome restart (session storage)
-//   C  while it holds only money is asked: POST submits, dialog buttons and
-//      action words (Generate token, 送信, 確定 ...) that are not money are not
+//   C  while it holds money and sending are asked: routine submits and dialog buttons are not
 //   D  floors A and B, the sign-in press, the purchase and the reload are unchanged
 //   E  audit and the panel
 import test from "node:test";
@@ -245,7 +244,7 @@ test("C: under no-ask a POST submit, a dialog button and action words that are n
   for (const element of [
     btn("Generate token", { submits: true, formMethod: "post" }), btn("次へ", { submits: true, formMethod: "POST" }),
     btn("", { submits: true, formMethod: "post" }), btn("続ける", { inDialog: true }), btn("OK", { inDialog: true }),
-    btn("送信"), btn("Submit"), btn("Confirm"), btn("Apply"), btn("保存"), btn("登録"), btn("同意して進む"),
+    btn("Submit"), btn("Confirm"), btn("Apply"), btn("保存"), btn("登録"), btn("同意して進む"),
   ]) {
     assert.notEqual(confirmReason({ cmd: "click", element }), "", "asked without no-ask: " + element.label);
     assert.equal(quiet({ cmd: "click", element }), "", "not asked under no-ask: " + element.label);
@@ -256,6 +255,21 @@ test("C: under no-ask a POST submit, a dialog button and action words that are n
   assert.equal(quiet({ cmd: "click", element: btn("検索", { submits: true, formMethod: "get", formAction: "https://example.com/search" }) }), "");
   assert.equal(quiet({ cmd: "fill", element: { isField: true, label: "Note" } }), "");
   assert.equal(quiet({ cmd: "open", targetUrl: "https://example.com/settings/tokens/new" }), "");
+});
+
+test("C: sending still requires confirmation under no-ask", () => {
+  // Arrange
+  const cases = [
+    { cmd: "click", element: btn("送信") },
+    { cmd: "click", element: btn("Publish") },
+    { cmd: "click", element: { label: "Go", isLink: true, href: "https://example.com/messages/send" } },
+    { cmd: "click", element: btn("次へ", { submits: true, formMethod: "post", formAction: "https://example.com/send" }) },
+    { cmd: "new-tab", targetUrl: "https://example.com/send" },
+  ];
+  // Act
+  const reasons = cases.map(quiet);
+  // Assert
+  assert.deepEqual(reasons, cases.map(() => "sending or publishing"));
 });
 
 test("C: under no-ask money is asked exactly as without it - words, addresses, form actions, unreadable elements", () => {

@@ -156,7 +156,12 @@ test("groupDecision: only open, only a plain page, only when no group has the ti
 
 test("AGENTS CANNOT TOUCH HIS TABS: no other source creates, moves or groups a tab, a group or a window", async () => {
   for (const name of JS) {
-    const text = await code(name);
+    let text = await code(name);
+    if (name === "background.js") {
+      const start = text.indexOf("async function openGroupedTab(");
+      const end = text.indexOf("async function openPrintPreview(");
+      text = text.slice(0, start) + text.slice(end);
+    }
     for (const api of ["chrome.tabs.create", "chrome.tabs.group", "chrome.tabs.ungroup", "chrome.tabs.move",
       "chrome.tabs.remove", "chrome.tabs.duplicate", "chrome.tabGroups.move", "chrome.windows", "window.open",
       "chrome.debugger", "chrome.cookies", "chrome.history", "chrome.downloads", "chrome.webRequest",
@@ -291,7 +296,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.18");
+  assert.equal(m.version, "0.4.19");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -674,8 +679,8 @@ test("RULING 4: there is NO lasting 'never ask' - not in storage", async () => {
     // every write to storage is one of the literal forms counted above
     assert.equal([...text.matchAll(/storage\.\w+\.set\(/g)].length, [...text.matchAll(/chrome\.storage\.(local|session)\.set\(\{[^}]*\}\)/g)].length, name);
   }
-  assert.deepEqual([...kept.local].sort(), ["actUntil", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger", "reloadCarry"]); // reloadCarry: carry.test.mjs
-  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "chat", "conversationId", "noAsks", "noticed", "pairSteps", "unlocks"]);
+  assert.deepEqual([...kept.local].sort(), ["actUntil", "jobRequests", "jobRequestsSince", "pairSecret", "pairedAt", "paused", "purchaseCaps", "purchaseLedger", "reloadCarry"]); // reloadCarry: carry.test.mjs
+  assert.deepEqual([...kept.session].sort(), ["approvals", "auditPending", "bridgeWork", "chat", "conversationId", "noAsks", "noticed", "pairSteps", "unlocks"]);
 });
 
 test("RULING 4: there is NO 'do not ask' an agent can reach, and none that lasts - no memory, no flag, no message", async () => {
@@ -698,7 +703,7 @@ test("RULING 4: there is NO 'do not ask' an agent can reach, and none that lasts
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   assert.deepEqual([...bg.matchAll(/\bconfirmed = ([^;]+);/g)].map((m) => m[1]), ['""', '"asked"', '"asked"', '"asked"']);
   assert.equal([...handle.matchAll(/if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*confirmed = "asked";/g)].length, 3);
-  assert.deepEqual([...bg.matchAll(/confirmed: ([^,} ]+)/g)].map((m) => m[1]), ['"asked"']); // the reload's reply
+  assert.deepEqual([...bg.matchAll(/confirmed: ([^,} ]+)/g)].map((m) => m[1]), Array(4).fill('"asked"'));
 });
 
 test("RULING 4: no path leads to a money or irreversible click that he was not asked about", async () => {
@@ -737,7 +742,7 @@ test("RULING 4: no path leads to a money or irreversible click that he was not a
 test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, the CLI or the config", async () => {
   const panel = await code("panel.js");
   const types = [...panel.matchAll(/type: "([a-z-]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual([...new Set(types)], ["chat-send", "confirm-answer", "new-conversation", "noask-start", "noask-stop", "pair", "pause", "purchase-caps", "relock-host", "state", "timer", "unlock-host"]);
+  assert.deepEqual([...new Set(types)], ["chat-send", "confirm-answer", "job-requests", "new-conversation", "noask-start", "noask-stop", "pair", "pause", "purchase-caps", "relock-host", "state", "timer", "unlock-host"]);
   const html = await src("panel.html");
   for (const bad of ["今後", "二度と", "常に許可", "ずっと", "never", "always allow"]) {
     assert.equal(html.includes(bad) || panel.includes(bad), false, bad);
@@ -794,8 +799,8 @@ test("panel: operator controls are accepted only from the extension's own panel 
 test("RULING 5 + panel: chat only - no log, no approval queue, no site list, no grant buttons", async () => {
   const html = await src("panel.html");
   const ids = [...html.matchAll(/\sid="([A-Za-z]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(ids, ["attachBtn", "attachFile", "attached", "capClear", "capInfo", "capOrder", "capSave", "capWindow", "caps", "capsOpen", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable",
-    "menu", "micSetup", "more", "newChat", "noask", "pair", "pending", "setup", "setupText", "status", "statusText", "stepAlt", "stepDetail", "stepTitle", "timerOff", "title", "toggle", "unlock", "voice"]);
+  assert.deepEqual(ids, ["attachBtn", "attachFile", "attached", "capClear", "capInfo", "capOrder", "capSave", "capWindow", "caps", "capsOpen", "chat", "chatMsg", "chatSend", "chatText", "composer", "dot", "empty", "enable", "jobRequests",
+    "menu", "menuToggle", "micSetup", "more", "newChat", "noask", "pair", "pending", "setup", "setupText", "status", "statusText", "stepAlt", "stepDetail", "stepTitle", "timerOff", "title", "toggle", "unlock", "voice", "work"]);
   for (const gone of ["最近の操作", "承認待ち", "許可サイト", "自動許可", "log", "confirms", "hosts", "grant"]) {
     assert.equal(html.includes(gone), false, gone);
   }
@@ -960,4 +965,19 @@ test("A username field is protected when the page does not qualify as frame-free
 
   // Assert
   assert.deepEqual(results, [true, true, true]);
+});
+
+test("saving a PDF needs permission for this tab and site at this time", () => {
+  // Arrange
+  const host = "console.receipts.example";
+  const tab = { ...agentTab, url: "https://" + host + "/receipt.pdf" };
+  const now = 20000;
+  const valid = { host, tabId: tab.id, tier: 1, until: now + 1000 };
+  const cases = [[valid], [], [{ ...valid, until: now }], [{ ...valid, tabId: tab.id + 1 }]];
+
+  // Act
+  const results = cases.map((unlocks) => run("save-pdf", { tab, unlocks, now, allowWrite: true }).ok);
+
+  // Assert
+  assert.deepEqual(results, [true, false, false, false]);
 });

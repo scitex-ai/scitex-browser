@@ -155,13 +155,15 @@ async function panelState() {
   const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
   const tabCount = await scanGroup().catch(() => 0);
   const timer = await timerState();
-  const { chat } = await chrome.storage.session.get({ chat: [] });
+  const { chat, bridgeWork } = await chrome.storage.session.get({ chat: [], bridgeWork: null });
+  const { jobRequests } = await chrome.storage.local.get({ jobRequests: false });
   const unlocks = await unlocksNow();
   const inGroup = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
   const unlockableTabs = (await isPaused()) ? [] : unlockable(inGroup, unlocks, Date.now())
     .map((u) => ({ tabId: u.tabId, host: u.host, category: CATEGORY_JA[u.category] || u.category }));
   const noAsk = noAskRows(inGroup, await noAsksNow(), Date.now());
   return {
+    bridgeWork, jobRequests,
     noAsk: noAsk.on, noAskable: (await isPaused()) ? [] : noAsk.off,
     unlocked: unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })), unlockable: unlockableTabs,
     connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,

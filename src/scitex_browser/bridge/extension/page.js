@@ -147,6 +147,12 @@ export function pageAct(action, selector, value, rules) {
     };
   }
 
+  if (action === "print") {
+    if (location.href !== selector || signIn()) return { ok: false, error: "cannot print this page" };
+    setTimeout(() => { if (location.href === selector) window.print(); }, 0);
+    return { ok: true };
+  }
+
   let matches;
   if (selector.startsWith("text=")) {
     const want = selector.slice(5).replace(/\s+/g, " ").trim();
@@ -250,6 +256,15 @@ export function pageAct(action, selector, value, rules) {
   if (signIn()) return { ok: false, error: "sign-in page: the operator signs in himself" };
   if (action === "click") {
     el.scrollIntoView({ block: "center" });
+    // Some menu buttons open on pointerdown and never handle a click.
+    const menu = el.getAttribute("aria-haspopup");
+    if ((menu === "menu" || menu === "true") && el.getAttribute("aria-expanded") === "false" && !el.closest("a[href]")) {
+      const click = el.dispatchEvent(new PointerEvent("pointerdown", {
+        bubbles: true, cancelable: true, composed: true,
+        pointerType: "mouse", isPrimary: true, button: 0, buttons: 1,
+      }));
+      if (!click || el.getAttribute("aria-expanded") === "true") return { ok: true };
+    }
     el.click();
     return { ok: true };
   }

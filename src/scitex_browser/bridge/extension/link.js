@@ -75,7 +75,7 @@ function linkOpen() {
 
 // The relay shows the current unlocks in `status`. It decides nothing with them.
 function pushUnlocks(unlocks) {
-  if (linkOpen()) ws.send(JSON.stringify({ type: "unlocks", unlocks: unlocks.map((r) => ({ host: r.host, until: r.until })) }));
+  if (linkOpen()) ws.send(JSON.stringify({ type: "unlocks", unlocks: unlocks.map((r) => ({ host: r.host, until: r.until, tabId: r.tabId })) }));
 }
 
 async function ownerAudit(rec) {
@@ -85,6 +85,8 @@ async function ownerAudit(rec) {
 
 // --------------------------------------------------------------- connection
 // secret: a new pairing secret to try (startPairing); otherwise the stored one is used.
+let pdfRelay = false;
+
 async function connect(pairing, secret) {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const cfg = secret ? { token: secret, port: BRIDGE_PORT } : await loadConfig();
@@ -113,6 +115,7 @@ async function connect(pairing, secret) {
     }
     if (msg.type === "welcome") {
       if (secret) await chrome.storage.local.set({ pairSecret: secret, pairedAt: Date.now() });
+      pdfRelay = msg.savePdf === true;
       connected = true;
       lastLink = "paired and connected";
       paint().catch(() => {});
@@ -171,6 +174,7 @@ async function connect(pairing, secret) {
     if (ws === sock) {
       ws = null;
       connected = false;
+      pdfRelay = false;
       clearInterval(keepalive);
       paint().catch(() => {});
     }
@@ -208,4 +212,4 @@ function armReload(value) {
   reloadArmed = value;
 }
 
-export { ws, connected, lastLink, loadConfig, startPairing, chatSend, linkOpen, pushUnlocks, ownerAudit, connect, armReload };
+export { pdfRelay, ws, connected, lastLink, loadConfig, startPairing, chatSend, linkOpen, pushUnlocks, ownerAudit, connect, armReload };

@@ -44,13 +44,14 @@ import {
 import { claimApproval, finishApproval } from "./approvalstore.js";
 import { watchPanels, syncPanels, scopeNow } from "./panelscope.js";
 import { pageAct } from "./page.js";
+import { pdfSource, readPdf } from "./savepdf.js";
 import {
   pageOf, loginNotice, scanGroup, resetConversation,
 } from "./chat.js";
 import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js";
 // The connection to the relay, the owner's panel controls and the approvals
 // queue live in their own modules (link.js, owner.js, queue.js).
-import { ws, startPairing, chatSend, linkOpen, ownerAudit, connect, armReload } from "./link.js";
+import { pdfRelay, ws, startPairing, chatSend, linkOpen, ownerAudit, connect, armReload } from "./link.js";
 import { unlocksNow, relock, unlockHost, relockHost, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps } from "./owner.js";
 import { paint, CHANGED, queued, settled, sweepApprovals, denyAllConfirms, question } from "./queue.js";
 
@@ -59,6 +60,13 @@ const PANEL_URL = chrome.runtime.getURL("panel.html");
 
 let busy = 0;
 let killGen = 0; // bumped when the operator pauses: in-flight actions stop
+const jobGrants = new Map();
+const JOB_MS = 30 * 60 * 1000;
+const taskNames = {
+  list: "共有タブを確認", open: "ページを開く", snapshot: "ページを読む", wait: "ページを待つ",
+  fill: "フォームに入力", click: "ページを操作", "save-pdf": "PDFを保存",
+  "new-tab": "新しいタブを開く", "print-page": "印刷画面を開く",
+};
 const panels = new Set(); // open side panel ports
 
 // The toolbar icon is handled here, not by Chrome: on a group tab it opens the
@@ -84,6 +92,8 @@ async function hasAccess() {
 
 
 async function newConversation() {
+  jobGrants.clear();
+  await chrome.storage.session.remove("bridgeWork");
   denyAllConfirms("new conversation");
   await resetConversation();
   await scanGroup().catch(() => {});
@@ -105,8 +115,20 @@ async function check(msg, args) {
     unlocks, now: Date.now(),
   });
   // His no-ask for this tab (noask.js): read fresh, like the unlocks.
+  let grant;
+  if (msg.job && msg.cmd !== "ask-browser" && decision.ok) {
+    const { jobRequests } = await chrome.storage.local.get({ jobRequests: false });
+    grant = jobGrants.get(msg.job.id);
+    const origin = t.tab && new URL(t.tab.url).origin;
+    if (!jobRequests || !grant || grant.agent !== msg.job.agent || grant.task !== msg.job.task ||
+        grant.jobUntil !== msg.job.until || Date.now() >= Math.min(grant.until, msg.job.until) ||
+        t.tab.id !== grant.tabId || origin !== grant.origin || t.pinnedGroupId !== grant.groupId ||
+        (msg.cmd === "open" && new URL(args.url).origin !== grant.origin)) {
+      return { ...t, decision: { ok: false, reason: "the job needs a current 30-minute browser approval for this tab" } };
+    }
+  }
   const noAsk = !!t.tab && Number.isInteger(t.tab.id) && await noAskOn(t.tab.id);
-  return { ...t, decision, unlocks, noAsk };
+  return { ...t, decision, unlocks, noAsk, grant };
 }
 
 const SIGN_IN = "denied: sign-in page; the operator signs in himself, agents never touch a sign-in form";
@@ -126,14 +148,124 @@ async function landed(tab, extra) {
   return out;
 }
 
+async function saveShownPdf(msg, t, args, stopped) {
+  if (!pdfRelay) return { ok: false, error: "update the local relay before saving PDFs" };
+  const { tab } = t;
+  const record = t.unlocks.find((r) => r.tabId === tab.id && r.host === t.decision.unlocked);
+  if (!record) return { ok: false, error: "the site permission ended" };
+  const selector = String(args.selector || "");
+  const page = tab.url.split("#")[0];
+  if (selector) {
+    const element = await inject(tab.id, pageAct, ["describe", selector, "", FIELD_RULES]);
+    if (!element?.ok || element.signIn || confirmReason({ cmd: "click", element })) {
+      return { ok: false, error: "open the PDF through the usual page controls first" };
+    }
+  }
+  const source = await inject(tab.id, pdfSource, [page, selector]);
+  if (!source || isLoginUrl(source) || urlDenial(source).tier === 2) return { ok: false, error: "open the PDF in the tab or choose a same-site PDF download link" };
+  const before = await check(msg, { tabId: tab.id });
+  const stillOnPage = (fresh) => fresh.decision.ok && fresh.tab.url.split("#")[0] === page &&
+    fresh.unlocks.some((r) => r.tabId === record.tabId && r.host === record.host && r.until === record.until);
+  if (stopped() || !stillOnPage(before) || Date.now() >= record.until) {
+    return { ok: false, error: "the page or site permission changed" };
+  }
+  const { actUntil } = await timerState();
+  const until = Math.min(record.until, actUntil || Infinity, before.grant?.until || Infinity);
+  const pdf = await readPdf(source, until);
+  const currentSource = await inject(tab.id, pdfSource, [page, selector]);
+  const after = await check(msg, { tabId: tab.id });
+  if (stopped() || currentSource !== source || !stillOnPage(after) || Date.now() >= until) {
+    return { ok: false, error: "the document or site permission changed" };
+  }
+  return { ok: true, url: pageOf(source), unlocked: record.host,
+    pdf: { ...pdf, until, unlockUntil: record.until, tabId: tab.id, host: record.host } };
+}
+
+async function openGroupedTab(msg, target, args, stopped, approved) {
+  const url = args.url;
+  const groupId = target.pinnedGroupId;
+  const group = await chrome.tabGroups.get(groupId);
+  const needsAnswer = confirmReason({ cmd: "new-tab", targetUrl: url });
+  if (needsAnswer) {
+    const wait = await queued(msg, approved, null,
+      msg.agent + ": " + pageOf(url) + " を新しいタブで開いてよいですか？",
+      "plain", [groupId, url]);
+    if (wait) return wait;
+  } else if (approved) return { ...CHANGED };
+  if (stopped()) throw new Stopped();
+  const fresh = await check(msg, args);
+  if (!fresh.decision.ok || fresh.pinnedGroupId !== groupId || stopped()) return { ...CHANGED };
+  const tab = await chrome.tabs.create({ windowId: group.windowId, url: "about:blank", active: false });
+  let navigated = false;
+  try {
+    await chrome.tabs.group({ groupId, tabIds: [tab.id] });
+    const ready = await check(msg, args);
+    if (!ready.decision.ok || ready.pinnedGroupId !== groupId || stopped()) return { ...CHANGED };
+    const grouped = await chrome.tabs.get(tab.id);
+    if (grouped.groupId !== groupId || stopped()) return { ...CHANGED };
+    await chrome.tabs.update(tab.id, { url });
+    navigated = true;
+  } finally {
+    if (!navigated) {
+      const unused = await chrome.tabs.get(tab.id).catch(() => null);
+      if (unused?.url === "about:blank" && !unused.pendingUrl) await chrome.tabs.remove(tab.id).catch(() => {});
+    }
+  }
+  return landed(await waitComplete(tab.id, Math.min(Number(args.timeoutMs) || 30000, 120000), stopped), needsAnswer ? { confirmed: "asked" } : {});
+}
+
+async function openPrintPreview(msg, target, stopped, approved) {
+  const { tab } = target;
+  if (isLoginUrl(tab.url)) return { ok: false, error: SIGN_IN };
+  const wait = await queued(msg, approved, tab,
+    msg.agent + ": " + pageOf(tab.url) + " の印刷画面を開いてよいですか？", "plain", ["print-page", tab.url]);
+  if (wait) return wait;
+  const fresh = await check(msg, { tabId: tab.id });
+  if (!fresh.decision.ok || fresh.tab.url !== tab.url || stopped()) return { ...CHANGED };
+  const opened = await inject(tab.id, pageAct, ["print", tab.url, null, FIELD_RULES]);
+  if (!opened?.ok) return opened || { ok: false, error: "print preview could not be opened" };
+  return { ok: true, printPreviewRequested: true, confirmed: "asked", url: pageOf(tab.url) };
+}
+
 async function handle(msg, stopped, approved) {
   const cmd = msg.cmd;
   const args = msg.args || {};
   const agent = String(msg.agent || "unknown").slice(0, 60);
 
+  if (cmd === "ask-browser") {
+    const { jobRequests, jobRequestsSince } = await chrome.storage.local.get({ jobRequests: false, jobRequestsSince: 0 });
+    const job = msg.job;
+    if (!jobRequests || !job || Date.now() >= job.until) {
+      return { ok: false, error: "job browser requests are unavailable" };
+    }
+    const target = await check({ cmd: "snapshot" }, args);
+    if (!target.decision.ok || isLoginUrl(target.tab.url)) {
+      return { ok: false, error: "the owner must share an allowed tab before a job asks" };
+    }
+    const origin = new URL(target.tab.url).origin;
+    const text = agent + "「" + job.task + "」に、このタブを30分貸しますか？";
+    const wait = await queued(msg, approved, target.tab, text, "browser",
+      [job.id, job.task, target.tab.id, origin, jobRequestsSince]);
+    if (wait) return wait;
+    const setting = await chrome.storage.local.get({ jobRequests: false, jobRequestsSince: 0 });
+    if (stopped() || !setting.jobRequests || setting.jobRequestsSince !== jobRequestsSince || Date.now() >= job.until) {
+      return { ...CHANGED };
+    }
+    const until = Math.min(Date.now() + JOB_MS, job.until);
+    for (const [id, grant] of jobGrants) if (grant.until <= Date.now()) jobGrants.delete(id);
+    jobGrants.set(job.id, { tabId: target.tab.id, groupId: target.pinnedGroupId, origin, until, agent: job.agent, task: job.task, jobUntil: job.until });
+    const bridgeWork = { agent, task: job.task };
+    await chrome.storage.session.set({ bridgeWork });
+    return { ok: true, confirmed: "asked", until, tabId: target.tab.id };
+  }
+
+  if (msg.job && !(await chrome.storage.local.get({ jobRequests: false })).jobRequests) {
+    return { ok: false, error: "job browser requests are unavailable" };
+  }
+
   // An agent reads and cancels its own queued items. There is no operation that approves.
   if (cmd === APPROVALS_COMMAND) {
-    const mine = (await sweepApprovals()).filter((it) => ownItem(it, agent));
+    const mine = (await sweepApprovals()).filter((it) => ownItem(it, agent) && it.msg.job?.id === msg.job?.id);
     const op = String(args.op || "list");
     if (op === "list") return { ok: true, approvals: mine.map(agentView) };
     const it = mine.find((x) => x.id === Number(args.id));
@@ -164,8 +296,18 @@ async function handle(msg, stopped, approved) {
 
   let t = await check(msg, args);
   if (!t.decision.ok) return { ok: false, error: "denied: " + t.decision.reason };
+  const task = msg.job?.task || String(msg.task || "").trim().slice(0, 100) || taskNames[cmd];
+  const bridgeWork = { agent, task };
+  if (task) await chrome.storage.session.set({ bridgeWork });
+  if (cmd === "new-tab") return openGroupedTab(msg, t, args, stopped, approved);
+  if (cmd === "print-page") {
+    if (approved && t.tab.id !== approved.tabId) return { ...CHANGED };
+    return openPrintPreview(msg, t, stopped, approved);
+  }
   // His yes was for a control in one tab: the command must resolve to that tab again.
   if (approved && t.tab.id !== approved.tabId) return { ...CHANGED };
+
+  if (cmd === "save-pdf") return saveShownPdf(msg, t, args, stopped);
 
   const describe = () => inject(t.tab.id, pageAct, ["describe", String(args.selector || ""), "", FIELD_RULES]);
   let element = null;
@@ -205,8 +347,8 @@ async function handle(msg, stopped, approved) {
 
   // Money and irreversible actions: one yes/no item each, every time. On a
   // host he unlocked, every fill and every click that is not a plain link is
-  // asked, with what is about to be sent. On a tab under his no-ask only money
-  // is asked (confirmReason); the sign-in press and the purchase above stay asked.
+  // asked, with what is about to be sent. Money and sending still require
+  // approval under no-ask, as do the sign-in press and the purchase above.
   const unlocked = t.decision.unlocked || "";
   const noAsk = t.noAsk === true;
   let confirmed = "";
@@ -330,7 +472,7 @@ async function handle(msg, stopped, approved) {
 // An `open` refused because the group is gone: the group is made again (group.js,
 // which decides). Outside handle(), so the order of its checks stays as it is.
 async function makeGroupFor(msg, stopped) {
-  if (msg.cmd !== "open") return null;
+  if (msg.cmd !== "open" || msg.job) return null;
   const args = msg.args || {};
   const tab = await openOwnGroup({
     cmd: msg.cmd, targetUrl: args.url, paused: await isPaused(), expired: (await timerState()).expired, access: await hasAccess(),
@@ -373,6 +515,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.paused) {
     if (changes.paused.newValue !== false) {
       killGen++;
+      jobGrants.clear();
       armReload(null);
       denyAllConfirms();
       relock("paused");
@@ -380,6 +523,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     paint().catch(() => {});
   }
   if (area === "local" && (changes.pairSecret || changes.pairedAt)) relock("pairing changed");
+  if (area === "local" && (changes.pairSecret || changes.pairedAt)) jobGrants.clear();
   if (area === "local" && (changes.pairSecret || changes.pairedAt)) denyAllConfirms("pairing changed");
 });
 chrome.tabs.onUpdated.addListener((id, info) => {
@@ -445,6 +589,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "pair") return send(startPairing().then(done));
   if (m.type === "pause") return send(chrome.storage.local.set({ paused: m.value !== false }).then(done));
   if (m.type === "timer") return send(setTimer(String(m.choice)));
+  if (m.type === "job-requests") {
+    jobGrants.clear();
+    return send(chrome.storage.local.set({ jobRequests: m.enabled === true, jobRequestsSince: Date.now() }).then(done));
+  }
   if (m.type === "new-conversation") return send(newConversation().then(done));
   if (m.type === "chat-send") return send(chatSend(m.text, m.images));
   if (m.type === "confirm-answer") return send(answer(m));

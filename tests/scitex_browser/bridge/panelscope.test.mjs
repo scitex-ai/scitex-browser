@@ -255,7 +255,7 @@ test("RELOAD: the worker asks every time, arms on yes, and reloads in one place 
   assert.deepEqual([...bg.matchAll(/\breloadArmed = ([^;]+);/g)].map((m) => m[1]).sort(), ["null", "null", "null", "value"]); // declaration, go, refused by the relay, the setter
   assert.deepEqual([...bg.matchAll(/\barmReload\(([^;]+)\);/g)].map((m) => m[1]).sort(),
     ["null", "{ staged: args.staged, until: Date.now() + RELOAD_GO_MS }"]); // pause, his yes
-  assert.match(bg, /killGen\+\+;\s*armReload\(null\);/);
+  assert.match(bg, /killGen\+\+;\s*jobGrants\.clear\(\);\s*armReload\(null\);/);
   // the go: used once, checked by reloadGo(), then the hand-over (carry.test.mjs), and the extension reloads
   assert.match(bg, /if \(msg\.type === "reload-go"\) \{\s*const armed = reloadArmed;\s*reloadArmed = null;\s*if \(!reloadGo\(armed, msg, Date\.now\(\), await isPaused\(\)\)\) return;\s*await handOver\(\)\.catch\(\(\) => \{\}\);[^\n]*\s*setTimeout\(\(\) => writeCarry\(\)\.catch\(\(\) => \{\}\)\.finally\(\(\) => chrome\.runtime\.reload\(\)\), RELOAD_AFTER_MS\);\s*return;\s*\}/);
   // one reload in the whole extension, and it is that one
@@ -289,7 +289,7 @@ test("RELOAD: unlocks live in session storage; when nothing can be handed over t
 test("RELOAD: the CLI needs --allow-write for it and has no way to answer or to name the hash", async () => {
   const cli = await pkg("_cli.py");
   assert.match(cli, /RELOAD = "reload-extension"/);
-  assert.match(cli, /WRITE_ACTIONS = \{"click", "fill", RELOAD\}/);
+  assert.match(cli, /WRITE_ACTIONS = \{[^}]*\bRELOAD\b[^}]*\}/);
   assert.match(cli, /elif a\.action in WRITE_ACTIONS and not a\.allow_write:/);
   for (const name of ["_cli.py", "_server.py"]) {
     const text = await pkg(name);

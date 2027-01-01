@@ -10,7 +10,7 @@
 //
 // An agent command is allowed only if
 //   1. the operator has not paused the bridge and his optional timer has not run out,
-//   2. the command is known (there is no eval, cookie, download or tab-create command),
+//   2. the command is known (there is no eval, cookie or generic download command),
 //   3. a write command carries the agent's per-run allowWrite flag,
 //   4. exactly one tab group is titled GROUP_TITLE (the pinned group) and the
 //      target tab's groupId, as reported by the browser, is that group,
@@ -39,7 +39,7 @@
 //
 // NO-ASK (noask.js): his own button in the side panel, for one tab, for 30
 // minutes (operator 2026-12-22: 「確認いらない」「generate も確認いらない」).
-// While it holds, confirmReason gets noAsk: true and asks for MONEY only:
+// While it holds, confirmReason gets noAsk: true and still asks for money and sending:
 // money words, money addresses (navigation, link, form action), an element
 // that cannot be read, and the purchase flow (purchase.js), which never
 // reaches confirmReason. It lifts nothing of (A) or (B), not the sign-in
@@ -47,6 +47,7 @@
 // and nothing an agent sends reaches it.
 
 import { urlDenial } from "./denylist.js";
+import { navigationConfirmation } from "./confirm.js";
 import { LOGIN_HOST, LOGIN_PATH } from "./fields.js";
 
 export const GROUP_TITLE = "SciTeX Agents";
@@ -148,73 +149,7 @@ export function siteHost(url) {
 }
 export const signedOutLine = (host) => "このサイト（" + host + "）のログインが切れています";
 
-// ------------------------------------------- money and irreversible actions
-// MONEY: applies to everything, including a plain link and a navigation URL.
-const MONEY = new RegExp([
-  "pay(ment|ments)?\\b|purchase|\\bbuy|checkout|\\border|billing|\\bcharge|subscribe|unsubscribe",
-  "cancel|delete|\\bdel\\b|destroy|terminate|close.?account|withdraw|transfer|renew",
-  "kaiyaku|sakujo|ikan|koushin|shiharai|kounyu|moushikomi|kakutei|taikai|meigi|chumon|chuumon|kessai|haishi",
-  "支払|購入|申込|申し込|確定|解約|削除|移管|名義変更|注文|決済|退会|廃止|更新|課金|振込|送金|出金|引き落と|キャンセル",
-].join("|"), "i");
-// ACTION: additionally applies to buttons, submit controls and script links.
-const ACTION = new RegExp([
-  "confirm|submit|apply|commit|execute|\\bsend\\b|publish|approve|accept|agree|register|sign.?up",
-  "remove|reset|revoke|release|upgrade|downgrade|finali[sz]e|complete|proceed",
-  "^\\s*(ok|yes|はい)\\s*$",
-  "送信|実行|確認|同意|登録|契約する|取消|取り消|承認|公開|適用|解除|申請|リセット|完了|進む|変更する|設定する|保存",
-].join("|"), "i");
-
-// DISMISS: a dialog button with exactly one of these labels only closes the dialog.
-// (Cancel / キャンセル are not here: MONEY names them, and they are asked everywhere.)
-const DISMISS = /^\s*(閉じる|とじる|戻る|もどる|いいえ|やめる|×|✕|close|back|no|dismiss)\s*$/i;
-
-export function isMoneyUrl(url) {
-  let u;
-  try {
-    u = new URL(url);
-  } catch {
-    return true; // cannot tell: ask
-  }
-  let rest = u.pathname + u.search + u.hash;
-  try {
-    rest = decodeURIComponent(rest);
-  } catch {
-    return true; // undecodable: ask
-  }
-  return MONEY.test(rest);
-}
-
-// element: what page.js reports for the target of a click
-//   { label, href, isLink, submits, formMethod, formAction, inDialog }
-// unlocked: the host the owner unlocked for this command ("" on ordinary sites).
-// The rules are the same there: his unlock is the grant (see OWNER UNLOCK);
-// `unlocked` only changes how a question is worded (unlockedQuestion).
-// noAsk: exactly true while his no-ask covers the tab (noask.js): then only
-// money is asked. Any other value keeps every question.
-// Returns "" when no confirmation is needed, else the reason shown to him.
-export function confirmReason({ cmd, targetUrl, element, noAsk = false }) {
-  const quiet = noAsk === true;
-  if (cmd === "open") return isMoneyUrl(targetUrl) ? "money or irreversible page" : "";
-  if (cmd === "fill") return ""; // typing changes nothing by itself; secret fields are refused elsewhere
-  if (cmd !== "click") return "";
-  if (!element || typeof element !== "object") return "unknown element"; // cannot tell: ask
-  // Ticking a box or a radio commits nothing; the form's submit is what is asked.
-  if (/^input:(checkbox|radio)$/.test(String(element.control || "")) && element.inDialog !== true) return "";
-  const label = String(element.label || "");
-  if (MONEY.test(label)) return "money or irreversible action";
-  if (element.isLink === true) {
-    return element.href && isMoneyUrl(element.href) ? "money or irreversible page" : "";
-  }
-  // The button that goes on from a dialog is where a page commits: asked, whatever
-  // it is called, unless its label is plainly the way out.
-  if (element.inDialog === true && !DISMISS.test(label) && !quiet) return "button in a dialog";
-  if (ACTION.test(label) && !quiet) return "action that changes something";
-  if (element.submits === true) {
-    if (String(element.formMethod || "").toLowerCase() === "post" && !quiet) return "form submission";
-    if (element.formAction && isMoneyUrl(element.formAction)) return "money or irreversible action";
-  }
-  return "";
-}
+export { confirmReason, isMoneyUrl } from "./confirm.js";
 
 // ---------------------------------------- fields: FIELD_RULES, sensitiveField
 // live in fields.js, re-exported here so every importer keeps one entry point.
@@ -269,14 +204,15 @@ export function groupDecision({ cmd, paused, expired, access, groups, targetUrl 
   const there = urlDenial(targetUrl);
   if (there.category) return deny(denialReason(there));
   if (!webUrl(targetUrl)) return deny("the address is not a plain https address");
-  if (isMoneyUrl(targetUrl)) return deny("money or irreversible page");
+  const confirmation = navigationConfirmation(targetUrl);
+  if (confirmation) return deny(confirmation);
   return { ok: true };
 }
 
 export function authorize({ cmd, allowWrite, paused, expired, access, tab, group, pinnedGroupId, targetUrl, unlocks, now }) {
   if (paused !== false) return deny("paused by the operator");
   if (expired !== false) return deny("the operator's timer has run out");
-  const isWrite = WRITE_COMMANDS.includes(cmd);
+  const isWrite = WRITE_COMMANDS.includes(cmd) || ["save-pdf", "new-tab", "print-page"].includes(cmd);
   if (!isWrite && !READ_COMMANDS.includes(cmd)) return deny("unknown command: " + cmd);
   if (isWrite && allowWrite !== true) {
     return deny(cmd + " needs the per-run write permission (--allow-write)");
@@ -285,6 +221,12 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
     return deny('no single tab group named "' + GROUP_TITLE + '" exists; `open` a page and it is made');
   }
   if (cmd === "list") return { ok: true };
+  if (cmd === "new-tab") {
+    if (access !== true) return deny("the owner has not enabled page access");
+    if (!webUrl(targetUrl)) return deny("the address is not a plain https address");
+    const there = urlDenial(targetUrl);
+    return there.category ? deny(denialReason(there)) : { ok: true };
+  }
   if (tab == null) return deny("no target tab: put one tab in the group, or pass --tab");
   if (!tabInAgentGroup(tab, group, pinnedGroupId)) return deny(NOT_IN_GROUP);
   if (access !== true) return deny("not enabled yet: the operator presses the enable button in the panel once");
@@ -297,6 +239,7 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
     if (!unlocked) return deny(denialReason(here));
   }
   if (!webUrl(tab.url)) return deny("the page is not a plain https page");
+  if (cmd === "save-pdf" && (!unlocked || isLoginUrl(tab.url))) return deny("saving PDFs needs a live site unlock");
   if (cmd === "open") {
     const there = urlDenial(targetUrl);
     if (there.category) {
