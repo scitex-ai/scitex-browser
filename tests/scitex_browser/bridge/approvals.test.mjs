@@ -317,7 +317,8 @@ test("SAFETY: after his yes the command runs again from the top and must arrive 
   // the post-yes re-checks that existed before are all still there
   assert.match(handle, /if \(!same \|\| !still\) return \{ ok: false, error: "denied: the page changed after the operator answered/);
   assert.match(handle, /const again = await purchaseGate\(\{ tab: t\.tab, element: await describe\(\), inject \}\);/);
-  assert.equal([...handle.matchAll(/await check\(msg, args\)/g)].length, 2);
+  // the third one: just before a field edit on a page with a password
+  assert.equal([...handle.matchAll(/await check\(msg, args\)/g)].length, 3);
 });
 
 test("RELOAD: the queued item shows the staged hash; at his yes the relay hashes the folder again and only it says go", async () => {

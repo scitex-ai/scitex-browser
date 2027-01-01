@@ -296,7 +296,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.22");
+  assert.equal(m.version, "0.4.23");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {

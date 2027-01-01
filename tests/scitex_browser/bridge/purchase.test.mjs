@@ -227,7 +227,7 @@ test("QUESTION: always asked, no skip, no timer, no site permission answers it; 
   assert.ok(handle.indexOf("purchaseGate(") < handle.indexOf("queued(", handle.indexOf("let buy = null;")));
   // the host decision (pause, timer, group, denylist, --allow-write) comes first and again after his answer
   assert.ok(handle.indexOf("let t = await check(msg, args);") < handle.indexOf("purchaseGate("));
-  assert.ok(handle.lastIndexOf("t = await check(msg, args);") > handle.indexOf("purchaseQuestion("));
+  assert.ok(handle.lastIndexOf("\n  t = await check(msg, args);") > handle.indexOf("purchaseQuestion("));
   // the question text goes to the panel's chat only: never over the socket
   const ask = bg.slice(bg.indexOf("async function queued("), bg.indexOf("async function settled("));
   assert.ok(ask.length > 200);
@@ -244,11 +244,14 @@ test("ONE YES = ONE ORDER: read again just before the press; any difference canc
   const bg = cache["background.js"];
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   const again = handle.indexOf("const again = await purchaseGate({ tab: t.tab, element: await describe(), inject });");
-  assert.ok(again > handle.lastIndexOf("t = await check(msg, args);") && again < handle.indexOf("switch (cmd)"));
+  assert.ok(again > handle.lastIndexOf("\n  t = await check(msg, args);") && again < handle.indexOf("switch (cmd)"));
   assert.match(handle, /if \(!again\.buy \|\| again\.buy\.merchant !== buy\.merchant \|\| orderKey\(again\.buy\.order\) !== orderKey\(buy\.order\)\) \{\s*return \{ ok: false, error: "denied: the order changed after the operator answered; nothing was pressed" \};/);
   // one press, of a real button, counted against the cap before it is made
-  assert.match(handle, /if \(buy\) await ledgerAdd\(\{ ts: Date\.now\(\), total: buy\.order\.total, merchant: buy\.merchant \}\);\s*const action = press \|\| buy \? "press" [^;]+;\s*const r = await inject\(tab\.id, pageAct, \[action, /);
-  assert.equal([...handle.matchAll(/inject\(tab\.id, pageAct, \[action/g)].length, 1);
+  assert.match(handle, /if \(buy\) await ledgerAdd\(\{ ts: Date\.now\(\), total: buy\.order\.total, merchant: buy\.merchant \}\);\s*const action = press \|\| buy \? "press" [^;]+;/);
+  assert.match(handle, /const pageArgs = \[action, /);
+  // a press never takes the way of a field edit
+  assert.match(handle, /if \(element\.hasPassword && \(action === "fill" \|\| action === "toggle"\)\) \{/);
+  assert.equal([...handle.matchAll(/inject\(tab\.id, pageAct, pageArgs\)/g)].length, 1);
   assert.equal(/for \(|while \(/.test(handle.slice(handle.indexOf('case "click":'), handle.indexOf('case "wait":'))), false);
   assert.match(cache["page.js"], /if \(action === "press"\) \{\s*const button = tag === "BUTTON" \|\| \(tag === "INPUT" && \["submit", "button", "image"\]\.includes\(type\)\);/);
 });

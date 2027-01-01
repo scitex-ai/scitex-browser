@@ -143,6 +143,7 @@ values. You can select an option by its value or displayed label. The Bridge
 holds form submissions on password pages during the edit and briefly afterwards, and reports
 when it stops one. Direct page requests such as `fetch` and submissions after
 that brief window are outside this protection.
+The hold cannot block a saved or iframe-native form.submit() or navigation through location.href.
 
 - **Asked every time.** `--allow-write click SELECTOR` on that button raises
   the yes/no question, naming the site: 「[www.example.com] ボタン「ログイン」を

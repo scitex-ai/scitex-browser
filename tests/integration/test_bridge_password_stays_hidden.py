@@ -188,3 +188,86 @@ def test_a_password_shown_by_a_listener_stays_masked(password_page):  # noqa: F8
 
     # Assert
     assert ("sample-private" in snapshot, written) == (False, False)
+
+
+@pytest.mark.parametrize("new", ["input", "p"])
+def test_a_password_stays_masked_when_its_box_is_taken_away(password_page, new):  # noqa: F811
+    """Typed after the last look, then shown by another element: a new box or plain text."""
+    # Arrange
+    tab, open_page, run = password_page
+    open_page(
+        """<meta charset="utf-8"><input id="old" type="password">
+        <button id="eye" type="button">o</button><script>
+        document.getElementById("eye").onclick = () => {
+          const box = document.getElementById("old"), next = document.createElement("%s");
+          next.value = next.textContent = box.value;
+          box.replaceWith(next);
+        };</script>""" % new
+    )
+    run("snapshot")
+    tab.locator("#old").fill("sample-private")
+    tab.locator("#eye").click()
+    # Act
+    snapshot = json.dumps(run("snapshot"))
+    # Assert
+    assert "sample-private" not in snapshot
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        "const v = box.value; box.outerHTML = '<input id=other>'; other.value = v;",
+        "const v = box.value; form.outerHTML = '<p id=other></p>'; other.textContent = v;",
+    ],
+)
+def test_a_password_typed_since_the_last_look_stays_masked(password_page, shown):  # noqa: F811
+    # Arrange: the operator types, and the page draws itself anew
+    tab, open_page, run = password_page
+    open_page("<form id=form><input id=box type=password></form>")
+    run("snapshot")
+    tab.locator("#box").press_sequentially("sample-private")
+    tab.evaluate("() => {" + shown + "}")
+
+    # Act
+    snapshot = json.dumps(run("snapshot"))
+
+    # Assert
+    assert "sample-private" not in snapshot
+
+
+def test_a_link_with_the_password_in_its_address_is_masked(password_page):  # noqa: F811
+    # Arrange
+    _, open_page, run = password_page
+    open_page(
+        "<input type=password value=sample-private><a href='/go?x=sample-private'>go</a>"
+    )
+
+    # Act
+    snapshot = json.dumps(run("snapshot"))
+
+    # Assert
+    assert "sample-private" not in snapshot
+
+
+
+def test_only_the_last_typed_value_survives_a_cleared_password_box(password_page):  # noqa: F811
+    # Arrange
+    tab, open_page, run = password_page
+    open_page(
+        '<input id="box" type="password"><button id="remove">Show</button>'
+        '<p>sample public words</p><p id="result"></p><script>'
+        'document.querySelector("#remove").onclick = () => {'
+        '  result.textContent = box.value; box.value = ""; box.remove();'
+        '};</script>'
+    )
+    run("snapshot")
+    tab.locator("#box").fill("sample")
+    run("snapshot")
+
+    # Act
+    tab.locator("#box").press_sequentially("-private")
+    tab.locator("#remove").click()
+    text = run("snapshot")["text"]
+
+    # Assert
+    assert ("sample public words" in text, "sample-private" in text) == (True, False)

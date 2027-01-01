@@ -27,32 +27,54 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
   // Kept only in the extension's isolated world for this document.
   const history = globalThis.bridgePasswordHistory ??= {
     nodes: new WeakSet(), ids: new Set(), names: new Set(), values: new Set(),
-    roots: new WeakSet(), observer: null,
+    roots: new WeakSet(), observer: null, typed: new Map(),
   };
   const remember = (el) => {
     history.nodes.add(el);
     if (el.id) history.ids.add(el.id);
     if (el.name) history.names.add(el.name);
-    if (el.value) history.values.add(el.value);
+    const value = el.value || history.typed.get(el);
+    if (el.isConnected) {
+      if (value) history.typed.set(el, value);
+    } else {
+      if (value) history.values.add(value);
+      history.typed.delete(el);
+    }
   };
   const observe = (records) => {
     for (const record of records) {
+      // A box taken out of the page still holds what was typed into it.
+      for (const node of record.removedNodes) {
+        const boxes = node instanceof Element ? [node, ...node.querySelectorAll("input")] : [];
+        for (const box of boxes) {
+          if (box instanceof HTMLInputElement && (box.type === "password" || history.nodes.has(box))) remember(box);
+        }
+      }
       const el = record.target;
       if (el instanceof HTMLInputElement && (el.type === "password" ||
           record.oldValue?.toLowerCase() === "password")) remember(el);
     }
   };
   history.observer ??= new MutationObserver(observe);
+  // The page may take a box away before the next look: keep what was typed last.
+  const typed = (event) => {
+    const el = event.composedPath()[0];
+    if (el instanceof HTMLInputElement && el.value && (el.type === "password" || history.nodes.has(el))) {
+      remember(el);
+    }
+  };
+  const passwordValues = () => new Set([...history.values, ...history.typed.values()]);
   const seenPassword = (el) => history.nodes.has(el) ||
     (el instanceof HTMLInputElement && (
       (el.id && history.ids.has(el.id)) || (el.name && history.names.has(el.name)) ||
-      (el.value && history.values.has(el.value))
+      (el.value && passwordValues().has(el.value))
     ));
   function loginContext() {
     const passwords = [];
     let embedded = 0;
     const inputs = [];
     observe(history.observer.takeRecords());
+    for (const el of history.typed.keys()) if (!el.isConnected) remember(el);
     const dom = globalThis.chrome?.dom;
     const canInspectClosedRoots = typeof dom?.openOrClosedShadowRoot === "function";
     let complete = canInspectClosedRoots;
@@ -71,7 +93,8 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
       while (roots.length) {
         const root = roots.pop();
         if (!history.roots.has(root)) {
-          history.observer.observe(root, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["type"] });
+          history.observer.observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["type"] });
+          root.addEventListener("input", typed, true);
           history.roots.add(root);
         }
         for (const el of root.querySelectorAll("*")) {
@@ -117,7 +140,7 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
   };
   const maskText = (text) => {
     let masked = String(text ?? "");
-    const values = [...history.values].sort((a, b) => b.length - a.length);
+    const values = [...passwordValues()].sort((a, b) => b.length - a.length);
     for (const secret of values) {
       if ([...secret].length >= 4) {
         masked = masked.split(secret).join("[HIDDEN]");
@@ -183,7 +206,7 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
         maskText(el.innerText || el.getAttribute("aria-label") || el.getAttribute("title") ||
           el.getAttribute("alt") || el.getAttribute("placeholder")), 80);
       if (text) o.text = text;
-      if (tag === "a") o.href = el.href.split("#")[0];
+      if (tag === "a") o.href = maskText(el.href.split("#")[0]);
       if (tag === "input" || tag === "textarea" || tag === "select") {
         if (passwordForm) o.value = "[HIDDEN]";
         else if (secretWhy(el)) o.value = "[HIDDEN]";
