@@ -74,6 +74,6 @@ jobs:
       - name: Run Bridge browser and Python tests
         run: |
           export SCITEX_BROWSER_TEST_REACT_MODULES="$RUNNER_TEMP/bridge-react/node_modules"
-          python -m pytest tests/integration/test_bridge_*.py tests/scitex_browser/bridge
+          python -m pytest tests/integration/test_bridge_*.py tests/integration/test_q_link*.py tests/scitex_browser/bridge
       - name: Run Bridge extension unit tests
         run: node --test tests/scitex_browser/bridge/*.test.mjs

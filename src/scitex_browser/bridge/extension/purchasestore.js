@@ -76,7 +76,7 @@ export async function purchaseGate({ tab, element, inject, delegated = false }) 
   }
   if (!merchant) {
     // A button with a neutral name (次へ, 確定, OK) can still place the order: the page tells.
-    if (!element || element.isLink === true || element.isToggle) return {};
+    if (!element || (element.isLink === true && !lastStep(element)) || element.isToggle) return {};
     const last = lastStep(element);
     const reads = Object.values(MERCHANTS)[0].page;
     const page = await inject(tab.id, pageOrder, [last ? { ...reads, totalLabels: ANY_TOTAL } : reads]).catch(() => null);

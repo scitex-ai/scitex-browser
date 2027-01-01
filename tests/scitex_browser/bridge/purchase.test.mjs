@@ -439,3 +439,21 @@ for (const label of ["確定する", "上記内容で確定", "Confirm", "次へ
     assert.deepEqual(result, { refuse: PURCHASE_CAPS_REQUIRED });
   });
 }
+
+for (const [label, refused] of [
+  ["注文内容を確定する", true], ["確定する", true], ["購入を完了する", true], ["Confirm and pay", true],
+  ["お支払いについて", false], ["ご注文の流れ", false], ["注文履歴", false], ["Order history", false],
+]) {
+  test(`GATE: the link "${label}" on an unlisted checkout is ${refused ? "refused" : "followed"}`, async () => {
+    // Arrange
+    globalThis.chrome = fakeChrome({});
+    const tab = { id: 1, url: "https://shop.example/checkout/review" };
+    const element = button({ label, isLink: true, kind: "link", control: "a", href: "https://shop.example/checkout/review#", formAction: "", submits: false });
+
+    // Act
+    const result = await purchaseGate({ tab, element, inject: async () => page({ totals: [980] }), delegated: true });
+
+    // Assert
+    assert.deepEqual(result, refused ? { refuse: PURCHASE_CAPS_REQUIRED } : {});
+  });
+}
