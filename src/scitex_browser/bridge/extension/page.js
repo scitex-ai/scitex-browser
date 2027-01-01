@@ -514,7 +514,7 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey, ap
   }
   if (action === "describe") {
     const near = () => labelOf(el) || (el.previousElementSibling ? clip(el.previousElementSibling.innerText) : "");
-    const human = clip(el.innerText) || clip(el.getAttribute("aria-label")) || near() ||
+    const human = clip(el.innerText) || clip(el.getAttribute("aria-label")) || clip(el.querySelector("img[alt]")?.getAttribute("alt")) || near() ||
       clip(el.getAttribute("placeholder")) || clip(el.getAttribute("title")) || (inputControl ? "" : clip(el.value));
     const link = el.closest("a[href]");
     const href = link ? link.href : "";

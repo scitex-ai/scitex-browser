@@ -425,7 +425,7 @@ test("unreadable purchase storage refuses even a delegated payment", async () =>
   assert.deepEqual(result, { refuse: PURCHASE_CAPS_REQUIRED });
 });
 
-for (const label of ["確定する", "上記内容で確定", "Confirm", "次へ"]) {
+for (const label of ["確定する", "上記内容で確定", "Confirm", "次へ", "Continue"]) {
   test(`GATE: "${label}" on an unlisted checkout is refused, also when its total is not read`, async () => {
     // Arrange
     globalThis.chrome = fakeChrome({});
@@ -471,6 +471,25 @@ for (const [label, kind, refused] of [
     const unread = page({ totals: [], orderButtons: 0, cardEntry: false });
 
     // Act: as background.js calls it, a control without a form is not a delegated purchase
+    const result = await purchaseGate({ tab, element, inject: async () => unread, delegated: false, ticked: true });
+
+    // Assert
+    assert.deepEqual(result, refused ? { refuse: PURCHASE_CAPS_REQUIRED } : {});
+  });
+}
+
+for (const [label, href, refused] of [
+  ["", "", true], ["確 定 す る", "", true], ["参加する", "", true], ["", "https://shop.example/pay#", true],
+  ["検索", "", false], ["カートに入れる", "", false], ["会社概要", "https://shop.example/about", false],
+]) {
+  test(`GATE: "${label}" ${href} on a payment page of a ticked site is ${refused ? "refused" : "pressed"}`, async () => {
+    // Arrange
+    globalThis.chrome = fakeChrome({});
+    const tab = { id: 1, url: "https://shop.example/pay" };
+    const element = button({ label, isLink: !!href, control: href ? "a" : "button", href, formAction: "", submits: false });
+    const unread = page({ totals: [], orderButtons: 0, cardEntry: false });
+
+    // Act
     const result = await purchaseGate({ tab, element, inject: async () => unread, delegated: false, ticked: true });
 
     // Assert

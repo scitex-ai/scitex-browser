@@ -35,6 +35,11 @@ export function pageOrder(cfg) {
     if (m) totals.add(Number((m[1] || m[2]).replace(/,/g, "")));
   }
 
+  // For the limits only: does the page show any sum to pay, in any currency?
+  const sumRe = cfg.anySum && new RegExp("(?:^|\\s)(?:" + cfg.anySum + ")\\s*:?\\s*(?:\\([^)]{1,10}\\))?\\s*:?\\s*(?:(?:US)?[¥$€£₩]\\s*[0-9]|(?:JPY|USD|EUR|GBP)\\s*[0-9]|[0-9][0-9.,]*\\s*(?:円|ドル|ユーロ|JPY|USD|EUR|GBP))", "i");
+  const sumShown = !!sumRe && [...document.querySelectorAll("tr, li, div, p, span, td, dl, section, strong, b, h1, h2, h3, h4")]
+    .some((el) => (el.textContent || "").length <= 300 && shown(el) && sumRe.test(clip(el.innerText, 300).normalize("NFKC")));
+
   const items = [];
   for (const node of first(cfg.items, document).slice(0, 30)) {
     let box = null;
@@ -74,5 +79,5 @@ export function pageOrder(cfg) {
   const orderButtons = [...document.querySelectorAll("button, input[type=submit], input[type=button], input[type=image]")]
     .filter((b) => shown(b) && names(b).some((n) => orderRe.test(n))).length;
 
-  return { ok: true, url: location.href, totals: [...totals], items, address, cardEntry, orderButtons };
+  return { ok: true, sumShown, url: location.href, totals: [...totals], items, address, cardEntry, orderButtons };
 }
