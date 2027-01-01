@@ -45,3 +45,29 @@ To mark a PNG captured by the Bridge, use ``mark_screenshot`` with pixel
 coordinates from that PNG. It draws the same boxes on a separate file.
 PNG coordinates depend on the capture size and zoom. PDF coordinates come
 from the printed text layer.
+
+Trace a capture with Clew
+-------------------------
+
+If you use Clew, record both files in the same run that saves the page.
+SciTeX Browser checks the original PDF against the SHA-256 in the manifest
+before registering either file with that run.
+
+.. code-block:: python
+
+   import scitex_clew as clew
+   from scitex_browser.pdf import save_web_evidence, track_web_evidence
+
+   with clew.session(script_path=__file__) as run:
+       capture = save_web_evidence(
+           "https://example.org/article",
+           "A sentence quoted in your work.",
+           "local-evidence/article",
+       )
+       track_web_evidence(capture, run)
+
+   chain = clew.chain(str(capture / "capture.json"))
+
+Clew uses its configured provenance store. The capture's UTC time and final
+address remain in the capture manifest. Keep it beside the original PDF so
+that the record can be verified later.
