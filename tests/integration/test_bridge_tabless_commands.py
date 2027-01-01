@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import Future
 
+import pytest
 from websockets.asyncio.server import serve
 
 from scitex_browser.bridge._pairing import read_or_create_token
@@ -136,10 +137,11 @@ def test_cli_commands_work_without_a_target_tab(tmp_path, browser_engine):
 
 def test_enter_and_cross_site_back_on_ordinary_pages(shared_page):  # noqa: F811
     # Arrange
-    context, _, tab, _, _, run = shared_page
+    context, _, tab, _, state, run = shared_page
     context.set_default_timeout(8000)
     home = tab.url
     other = "https://forms.example/"
+    state(["forms.example"])
     checkout = other + "checkout"
     context.route(
         other + "**",
@@ -187,3 +189,52 @@ def test_file_refusals_name_the_delegation_button(shared_page):  # noqa: F811
     assert [
         (reply["ok"], "全部任せる" in reply.get("error", "")) for reply in failures
     ] == [(False, True), (False, True)]
+
+
+@pytest.mark.parametrize(
+    ("selected", "body"),
+    [
+        (True, "<p>980円</p><div id=t role=button tabindex=0>今すぐ買う</div>"),
+        (True, "<div id=t role=button tabindex=0>今すぐ買う</div>"),
+        (True, "<p>980円</p><input id=t>"),
+        (False, "<textarea id=t>こんにちは</textarea>"),
+    ],
+    ids=["buy-button", "button-without-price", "field-beside-a-price", "site-not-selected"],
+)
+def test_enter_never_replaces_a_guarded_click(shared_page, selected, body):  # noqa: F811
+    # Arrange
+    context, _, tab, _, state, run = shared_page
+    site = "https://shop.example/"
+    script = "<script>window.entered=0;onkeydown=e=>{if(e.key==='Enter')window.entered++}</script>"
+    context.route(
+        site + "**",
+        lambda route: route.fulfill(
+            content_type="text/html; charset=utf-8", body=body + script
+        ),
+    )
+    state([site.split("/")[2]] if selected else [])
+    tab.goto(site + "item")
+    tab.evaluate("document.querySelector('#t').focus()")
+
+    # Act
+    reply = run("key", value="Enter")
+
+    # Assert
+    assert (reply["ok"], tab.evaluate("window.entered")) == (False, 0), reply
+
+
+@pytest.mark.parametrize(("path", "allowed"), [("send", False), ("plain", True)])
+def test_back_asks_no_less_than_open(shared_page, path, allowed):  # noqa: F811
+    # Arrange
+    context, _, tab, _, state, run = shared_page
+    site = "https://forms.example/"
+    context.route(site + "**", lambda route: route.fulfill(body="Synthetic"))
+    state([])
+    tab.goto(site + path)
+    tab.goto(site + "next")
+
+    # Act
+    reply = run("back", timeoutMs=3000)
+
+    # Assert
+    assert (reply["ok"], tab.url) == (allowed, site + (path if allowed else "next")), reply

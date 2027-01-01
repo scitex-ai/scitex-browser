@@ -10,11 +10,12 @@ import {
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
 
-export async function isPaymentPage(tab, inject) {
+// priced: any amount of money counts, too. A page script can turn Enter into an order, and no button name tells.
+export async function isPaymentPage(tab, inject, priced = false) {
   if (payingRoute(tab.url) || purchaseUrl(tab.url)) return true;
   const reads = MERCHANTS[merchantOf(tab.url)]?.page || Object.values(MERCHANTS)[0].page;
   const page = await inject(tab.id, pageOrder, [{ ...reads, sumWord: SUM_WORD }]).catch(() => null);
-  return page?.ok ? !!(page.cardEntry || page.payFrame || page.sumShown || page.orderButtons) : null;
+  return page?.ok ? !!(page.cardEntry || page.payFrame || page.sumShown || page.orderButtons || (priced && page.priceShown)) : null;
 }
 
 export async function readCaps() {

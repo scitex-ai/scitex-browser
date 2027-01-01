@@ -39,6 +39,7 @@ import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js
 import { pdfRelay, ws, startPairing, chatSend, linkOpen, ownerAudit, connect, armReload } from "./link.js";
 import { unlocksNow, relock, reportNoAsks, delegateStart, delegateUpdate, delegateStop, panelState, setTimer, setCaps } from "./owner.js";
 import { delegatesAction, delegatesUrl } from "./delegation.js";
+import { navigationConfirmation } from "./confirm.js";
 import { clickWithPopupCheck } from "./popup.js";
 import { capturePage } from "./capture.js";
 import { forgetTabOwner, ownsTab, rememberTabOwner } from "./tabowners.js";
@@ -386,7 +387,9 @@ async function handle(msg, stopped, approved) {
       return result(true);
     }
     if (cmd === "back" || (cmd === "key" && args.value === "Enter")) {
-      const payment = await isPaymentPage(tab, inject);
+      // Enter can send what was typed: on a site he did not select, the click on the button asks him.
+      if (cmd === "key" && !fresh.delegation) return result(false, { error: "Enter needs the site selected in the side panel; use click for the button" });
+      const payment = await isPaymentPage(tab, inject, cmd === "key");
       if (payment !== false) return result(false, { error: payment
         ? "Enter and Back are left to the operator on payment pages"
         : "the page could not be checked for payment controls" });
@@ -404,6 +407,8 @@ async function handle(msg, stopped, approved) {
       const latest = await check(msg, args);
       if (!latest.decision.ok || latest.tab.id !== tab.id || latest.tab.url !== tab.url || stopped()) return { ...CHANGED };
       if (urlDenial(previous).tier === 2 || purchaseUrl(previous) ||
+          // An address that open would ask him about is not reached by Back without asking.
+          (!delegatesUrl(latest.selection, previous) && navigationConfirmation(previous)) ||
           await protectedSiteDenied(tab, latest.selection, previous) ||
           (latest.grant && new URL(previous).origin !== latest.grant.origin)) {
         return result(false, { error: "the previous page is outside the allowed browsing scope" });

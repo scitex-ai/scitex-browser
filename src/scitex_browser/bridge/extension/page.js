@@ -314,6 +314,12 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey, ap
     if (value === "Enter" && (target !== document.body && secretWhy(target) || pageContext().passwords.length)) {
       return { ok: false, error: "the operator handles Enter on pages with sign-in or secret fields" };
     }
+    // A button or link goes through click, which knows what it does and what it may cost.
+    const typing = target.isContentEditable || target.matches("textarea, select") ||
+      (target.matches("input") && !["button", "submit", "image", "reset", "checkbox", "radio", "file", "color", "range"].includes(target.type));
+    if (value === "Enter" && target !== document.body && !typing) {
+      return { ok: false, error: "use click for this control; Enter is for a text field" };
+    }
     if (!Object.hasOwn(deltas, value) && !["Enter", "Escape", "Tab", "ArrowLeft", "ArrowRight", "Home", "End"].includes(value)) {
       return { ok: false, error: "use a supported page navigation key, or fill for text" };
     }
