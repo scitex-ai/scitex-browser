@@ -6,7 +6,7 @@
 
 import { serial } from "./chat.js";
 import {
-  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED,
+  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, payingRoute,
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
 
@@ -77,9 +77,11 @@ export async function purchaseGate({ tab, element, inject, delegated = false }) 
   if (!merchant) {
     // A button with a neutral name (次へ, 確定, OK) can still place the order: the page tells.
     if (!element || element.isLink === true || element.isToggle) return {};
-    const page = await inject(tab.id, pageOrder, [Object.values(MERCHANTS)[0].page]).catch(() => null);
+    const last = lastStep(element);
+    const reads = Object.values(MERCHANTS)[0].page;
+    const page = await inject(tab.id, pageOrder, [last ? { ...reads, totalLabels: ANY_TOTAL } : reads]).catch(() => null);
     if (!page || page.ok !== true) return { refuse: "the page could not be read" };
-    if (!page.cardEntry && !page.totals.length && !page.orderButtons) return {};
+    if (!page.cardEntry && !page.totals.length && !page.orderButtons && !(last && payingRoute(tab.url))) return {};
     return { refuse: await readCaps() ? "the store or payment destination is outside the purchase settings" : PURCHASE_CAPS_REQUIRED };
   }
   if (!oc.order && element && element.isLink === true) return {};

@@ -66,12 +66,20 @@ export function purchaseUrl(url) {
   }
 }
 
-function payingRoute(url) {
+export function payingRoute(url) {
   try {
     return PAYING_ROUTE.test(decodeURIComponent(new URL(url).pathname));
   } catch {
     return false;
   }
+}
+
+// A store nobody reviewed: a last word (確定, Confirm, 次へ) orders when its page is a
+// checkout or shows any total. Used for the limits only, never to read an order.
+export const ANY_TOTAL = "(?:ご?注文|お?支払い?|ご?請求|購入|総)?(?:合計|総額|金額)(?:金額|額)?|ご?請求額|(?:grand |order |sub)?total|(?:total |amount )(?:due|to pay)";
+const LAST_WORD = /確定|完了|実行|^(?:次へ|進む|送信|はい|ok|yes|next|continue|confirm|submit|complete|finish|done)(?:$|[^a-z])/i;
+export function lastStep(element) {
+  return [element?.label, element?.named].map(norm).some((n) => LAST_WORD.test(n));
 }
 
 const norm = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();

@@ -424,3 +424,18 @@ test("unreadable purchase storage refuses even a delegated payment", async () =>
   // Assert
   assert.deepEqual(result, { refuse: PURCHASE_CAPS_REQUIRED });
 });
+
+for (const label of ["確定する", "上記内容で確定", "Confirm", "次へ"]) {
+  test(`GATE: "${label}" on an unlisted checkout is refused, also when its total is not read`, async () => {
+    // Arrange
+    globalThis.chrome = fakeChrome({});
+    const tab = { id: 1, url: "https://shop.example/checkout/review" };
+    const unread = page({ totals: [], orderButtons: 0, cardEntry: false });
+
+    // Act
+    const result = await purchaseGate({ tab, element: button({ label }), inject: async () => unread, delegated: true });
+
+    // Assert
+    assert.deepEqual(result, { refuse: PURCHASE_CAPS_REQUIRED });
+  });
+}
