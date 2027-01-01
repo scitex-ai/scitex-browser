@@ -21,7 +21,7 @@ const PURCHASE_ROUTE = /(?:^|[/#?&=])(?:(?:place|confirm|submit|complete|finaliz
 // A button that speaks of paying is an order, also when its name is not a known one.
 // Not meant: looking at past orders, the way of paying, and (on a listed store, where
 // the next page is read) going on to the checkout.
-const PAYING = /購入|注文|決済|支払|課金|申し?込|振込|送金|寄付|入札|有料|レジ|\b(?:pay|payment|purchase|buy|order|checkout|check out|subscribe|subscription|donate|bid|upgrade|renew)\b/i;
+const PAYING = /購入|注文|決済|支払|課金|振込|送金|寄付|入札|有料|レジ|\b(?:pay|payment|purchase|buy|order|checkout|check out|subscribe|subscription|donate|bid|upgrade|renew)\b/i;
 const VIEWING = /履歴|詳細|一覧|検索|方法|history|details?|search|track|sort/i;
 const PROCEED = /^(?:ご?購入手続きに進む|レジ[にへ]進む|(?:proceed|go|continue) to checkout|check ?out)$/i;
 const PAYING_ROUTE = /(?:^|[/_?&=.-])(?:checkout|pay|payments?|purchase|orders?|subscribe|kounyu|kessai|shiharai|chu?umon|moushikomi)(?:$|[/_?&=.-])/i;
@@ -77,7 +77,7 @@ export function payingRoute(url) {
 // A store nobody reviewed: a last word (確定, Confirm, 次へ) orders when its page is a
 // checkout or shows any total. Used for the limits only, never to read an order.
 export const ANY_TOTAL = "(?:ご?注文|お?支払い?|ご?請求|購入|総)?(?:合計|総額|金額)(?:金額|額)?|ご?請求額|(?:grand |order |sub)?total|(?:total |amount )(?:due|to pay)";
-const LAST_WORD = /確定|完了|実行|^(?:次へ|進む|送信|はい|ok|yes|next|continue|confirm|submit|complete|finish|done)(?:$|[^a-z])/i;
+const LAST_WORD = /確定|完了|実行|申し?込|^(?:次へ|進む|送信|はい|ok|yes|next|continue|confirm|submit|complete|finish|done)(?:$|[^a-z])/i;
 // A link can carry the order, too: a store's script hangs on it. Most links that
 // speak of paying only lead to a page about it, so here the last step must be named.
 const ORDERING_LINK = /確定|完了|実行|する$|(?:confirm|complete|submit|place|finish).*(?:pay|purchase|order|checkout|subscription)|(?:order|buy|pay|subscribe|book|upgrade|renew) now|confirm and/i;
@@ -93,7 +93,7 @@ const refuse = (reason, extra) => ({ order: true, ok: false, reason, ...extra })
 //   { order: true, ok: false, reason }    yes, or it reads like one: refused
 //   { order: true, ok: true, merchant }   the final order button of a merchant
 // element: what describe() in page.js reports.
-export function orderControl({ cmd, url, element, delegated = false }) {
+export function orderControl({ cmd, url, element, delegated = false, ticked = delegated }) {
   if (cmd !== "click" || !element || typeof element !== "object") return { order: false };
   const names = [element.label, element.named].map(norm).filter(Boolean);
   const exact = names.some((n) => ORDER_EXACT.test(n));
@@ -101,7 +101,7 @@ export function orderControl({ cmd, url, element, delegated = false }) {
   const destination = element.formAction || element.href;
   const merchant = merchantOf(url);
   const link = element.isLink === true;
-  const paying = (merchant || delegated) && !(link && merchant) &&
+  const paying = (merchant || ticked) && !(link && merchant) &&
     (names.some((n) => PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n)) && (!link || (n.length <= 40 && ORDERING_LINK.test(n)))) ||
       (!merchant && String(element.formMethod || "").toLowerCase() === "post" && payingRoute(destination)));
   if (!exact && !paying && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };

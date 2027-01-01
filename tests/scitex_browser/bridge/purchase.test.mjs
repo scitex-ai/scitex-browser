@@ -224,7 +224,7 @@ test("QUESTION: outside site delegation, each order has its own approval", () =>
   for (const bad of ["skipNow", "skipApplies", "unlocked", "actUntil", "timerState", "confirmReason", "args."]) assert.equal(block.includes(bad), false, bad);
   // `buy` comes from one place, the gate, which reads the page itself
   assert.equal([...handle.matchAll(/buy = /g)].length, 2); // `let buy = null` and the gate's result
-  assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject, delegated: delegatedPurchase \}\);\s*if \(g\.refuse\) return \{ ok: false, error: g\.refuse === PURCHASE_CAPS_REQUIRED \? g\.refuse : "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
+  assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject, delegated: delegatedPurchase, ticked \}\);\s*if \(g\.refuse\) return \{ ok: false, error: g\.refuse === PURCHASE_CAPS_REQUIRED \? g\.refuse : "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
   // the gate runs before any question, so a refusal is never a question
   assert.ok(handle.indexOf("purchaseGate(") < handle.indexOf("queued(", handle.indexOf("let buy = null;")));
   // the host decision (pause, timer, group, denylist, --allow-write) comes first and again after his answer
@@ -245,7 +245,7 @@ test("ONE YES = ONE ORDER: read again just before the press; any difference canc
   }
   const bg = cache["background.js"];
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  const again = handle.indexOf("const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase });");
+  const again = handle.indexOf("const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase, ticked });");
   const reserve = handle.indexOf("const recorded = await ledgerAdd(");
   const latest = handle.indexOf("const latest = await check(msg, args);", reserve);
   const press = handle.indexOf("return inject(tab.id, pageAct, pageArgs);", latest);
@@ -452,6 +452,26 @@ for (const [label, refused] of [
 
     // Act
     const result = await purchaseGate({ tab, element, inject: async () => page({ totals: [980] }), delegated: true });
+
+    // Assert
+    assert.deepEqual(result, refused ? { refuse: PURCHASE_CAPS_REQUIRED } : {});
+  });
+}
+
+for (const [label, kind, refused] of [
+  ["Order now", "a", true], ["購入を完了する", "a", true], ["決済を実行", "button", true],
+  ["ご注文の流れ", "a", false], ["申し込む", "button", false],
+]) {
+  test(`GATE: "${label}" (${kind}) on a ticked site without a form is ${refused ? "refused" : "no order"}`, async () => {
+    // Arrange
+    globalThis.chrome = fakeChrome({});
+    const tab = { id: 1, url: "https://shop.example/plan" };
+    const isLink = kind === "a";
+    const element = button({ label, isLink, control: kind, href: isLink ? "https://shop.example/plan#" : "", formAction: "", submits: false });
+    const unread = page({ totals: [], orderButtons: 0, cardEntry: false });
+
+    // Act: as background.js calls it, a control without a form is not a delegated purchase
+    const result = await purchaseGate({ tab, element, inject: async () => unread, delegated: false, ticked: true });
 
     // Assert
     assert.deepEqual(result, refused ? { refuse: PURCHASE_CAPS_REQUIRED } : {});

@@ -63,9 +63,9 @@ export async function capsState(now) {
 //   { refuse, ownersHands? }        refused outright
 //   { buy: { merchant, order, caps, spent } }   the final order button, within the caps
 // inject: target.js inject(tabId, fn, args). element: describe() of the target.
-export async function purchaseGate({ tab, element, inject, delegated = false }) {
+export async function purchaseGate({ tab, element, inject, delegated = false, ticked = delegated }) {
   const merchant = merchantOf(tab.url);
-  const oc = orderControl({ cmd: "click", url: tab.url, element, delegated });
+  const oc = orderControl({ cmd: "click", url: tab.url, element, delegated, ticked });
   const caps = oc.order ? await readCaps() : null;
   if (oc.order) {
     if (!caps) return { refuse: PURCHASE_CAPS_REQUIRED };

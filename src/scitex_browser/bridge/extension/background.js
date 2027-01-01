@@ -438,9 +438,11 @@ async function handle(msg, stopped, approved) {
   const navigation = cmd === "open" ? args.url : "";
   const delegated = delegatesAction(t.selection, t.tab.url, navigation, element);
   const delegatedPurchase = delegated && !!element?.formAction;
+  // The limits hold on every ticked site, for links and script buttons too.
+  const ticked = delegatesUrl(t.selection, t.tab.url);
   let buy = null;
   if (cmd === "click" && !press) {
-    const g = await purchaseGate({ tab: t.tab, element, inject, delegated: delegatedPurchase });
+    const g = await purchaseGate({ tab: t.tab, element, inject, delegated: delegatedPurchase, ticked });
     if (g.refuse) return { ok: false, error: g.refuse === PURCHASE_CAPS_REQUIRED ? g.refuse : "denied: " + g.refuse, ...(g.ownersHands ? { ownersHands: true } : {}) };
     buy = g.buy || null;
   }
@@ -565,7 +567,7 @@ async function handle(msg, stopped, approved) {
         const act = async () => {
           if (buy) {
             const current = await describe();
-            const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase });
+            const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase, ticked });
             if (again.refuse === PURCHASE_CAPS_REQUIRED) return { ok: false, error: again.refuse };
             if (!again.buy || again.buy.merchant !== buy.merchant ||
                 orderKey(again.buy.order) !== orderKey(buy.order) ||
