@@ -109,14 +109,31 @@ const LAST_WORD = /確定|完了|実行|^(?:次へ|進む|送信|はい|ok|yes|n
 // A link can carry the order, too: a store's script hangs on it. Most links that
 // speak of paying only lead to a page about it, so here the last step must be named.
 const ORDERING_LINK = /確定|完了|実行|する$|(?:confirm|complete|submit|place|finish).*(?:pay|purchase|order|checkout|subscription)|(?:order|buy|pay|subscribe|book|upgrade|renew) now|confirm and/i;
+// Names as they read: "確 定" is 確定.
+const CJK = "[\\u3040-\\u30ff\\u4e00-\\u9fff]";
+const SPACED = new RegExp("(?<=" + CJK + ")\\s+(?=" + CJK + ")", "g");
+const wordsOf = (element) => [element?.label, element?.named].map((n) => norm(n).normalize("NFKC").replace(SPACED, "")).filter(Boolean);
+// On a payment page whose store nobody reviewed, only what is known to order nothing
+// is pressed: a control by one of these names, or a link that leads to another page.
+const HARMLESS = /^(?:検索|絞り込み|並べ替え|保存|下書き保存|追加|編集|変更|削除|戻る|前へ|閉じる|キャンセル|取り消し|詳細|一覧|再計算|印刷|コピー|ヘルプ|メニュー|ログアウト|カートに入れる|カートに追加|買い物を続ける|[+＋−-]|search|filter|sort|save|save draft|add|edit|change|delete|remove|back|previous|close|cancel|details|refresh|recalculate|print|copy|help|menu|log ?out|sign ?out|add to cart|continue shopping)(?:する)?$/i;
+const ABOUT = /(?:について|流れ|履歴|ご?案内|規約|ポリシー|history|terms(?: of (?:use|service))?|policy|guide|faq)$/i;
+export function harmlessOnPayment(element, url) {
+  const names = wordsOf(element);
+  if (!names.length) return false;
+  if (names.every((n) => HARMLESS.test(n))) return true;
+  if (element.isLink !== true || lastStep(element)) return false;
+  if (names.every((n) => ABOUT.test(n))) return true;
+  const bare = (u) => String(u || "").split("#")[0];
+  return bare(element.href) !== bare(url);
+}
 const APPLICATION = /^申し?込(?:む|み|する)?[。！!]?$/;
 
 export function applicationControl(element) {
-  return [element?.label, element?.named].map(norm).some((name) => APPLICATION.test(name));
+  return wordsOf(element).some((name) => APPLICATION.test(name));
 }
 
 export function lastStep(element) {
-  return [element?.label, element?.named].map(norm).some((n) => LAST_WORD.test(n));
+  return wordsOf(element).some((n) => LAST_WORD.test(n));
 }
 
 const norm = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
@@ -129,7 +146,7 @@ const refuse = (reason, extra) => ({ order: true, ok: false, reason, ...extra })
 // element: what describe() in page.js reports.
 export function orderControl({ cmd, url, element, delegated = false, generic = false }) {
   if (cmd !== "click" || !element || typeof element !== "object") return { order: false };
-  const names = [element.label, element.named].map(norm).filter(Boolean);
+  const names = wordsOf(element);
   const exact = names.some((n) => ORDER_EXACT.test(n));
   if (element.isToggle) return { order: false };
   const destination = element.formAction || element.href;

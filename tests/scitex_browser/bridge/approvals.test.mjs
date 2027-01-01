@@ -316,7 +316,7 @@ test("SAFETY: after his yes the command runs again from the top and must arrive 
   assert.match(handle, /return openPrintPreview\(msg, t, stopped, approved\);/);
   // the post-yes re-checks that existed before are all still there
   assert.match(handle, /if \(!same \|\| !still\) return \{ ok: false, error: "denied: the page changed after the operator answered/);
-  assert.match(handle, /const again = await purchaseGate\(\{ tab, element: current, inject, delegated: delegatedPurchase \}\);/);
+  assert.match(handle, /const again = await purchaseGate\(\{ tab, element: current, inject, delegated: delegatedPurchase, ticked \}\);/);
   // A field edit on a page with a password must recheck scope inside the hold.
   assert.match(handle, /await editWithFormHold\(tab, \{ func: pageAct, args: pageArgs \}, async \(\) => \{\s*const latest = await check\(msg, args\);/);
 });
