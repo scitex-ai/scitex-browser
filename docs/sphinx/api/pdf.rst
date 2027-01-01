@@ -24,11 +24,18 @@ Install Chromium with ``python -m playwright install chromium``.
 
 Use a new local folder outside your publication or source repository. The
 folder holds Chromium's printout in ``source.pdf``, a copy with boxes in
-``marked.pdf``, and ``capture.json`` with the requested and final URLs, capture
-time in UTC, and the SHA-256 of both PDFs. The JSON can accompany a local
-verification record.
+``marked.pdf``, and a boxed PNG preview of each page carrying the quote.
+The preview shows the address and capture time. ``capture.json`` records the
+requested and final URLs, capture time in UTC, quotation, page numbers, box
+coordinates in PDF points, and SHA-256 of the PDF and PNG files. The JSON can
+accompany a local verification record.
 
 Copy the quote as printed. Matching uses selectable PDF text with the same
 case and punctuation. Whitespace and line wraps are handled, but scanned
 images and some complex layouts need manual review. If the quote is missing
 or repeated, the function raises an error and leaves no evidence folder.
+
+To mark a PNG captured by the Bridge, use ``mark_screenshot`` with pixel
+coordinates from that PNG. It draws the same boxes on a separate file.
+PNG coordinates depend on the capture size and zoom. PDF coordinates come
+from the printed text layer.

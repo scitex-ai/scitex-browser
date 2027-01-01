@@ -51,7 +51,7 @@ async def save_web_evidence_async(
     *,
     executable_path: str | Path | None = None,
 ) -> Path:
-    """Save source.pdf, marked.pdf and capture.json in a new local directory.
+    """Save the original PDF, boxed copies and capture.json in a new folder.
 
     Chromium prints the article. An optional PDF backend checks the printed
     text and draws one rectangle per matching line. The capture is discarded
@@ -67,8 +67,8 @@ async def save_web_evidence_async(
         raise ValueError(
             "Supply a public HTTP or HTTPS article URL without credentials."
         )
-    quote = normalize_quote(quote)
-    if not quote:
+    normalized = normalize_quote(quote)
+    if not normalized:
         raise ValueError("Supply the text of the quotation.")
     output_dir = Path(output_dir).expanduser()
     output = output_dir.parent.resolve() / output_dir.name
@@ -86,14 +86,26 @@ async def save_web_evidence_async(
         source = staged / "source.pdf"
         marked = staged / "marked.pdf"
         final_url, captured_at = await _capture(url, source, executable_path)
-        box_quote(pymupdf, source, marked, quote)
+        locations = box_quote(
+            pymupdf,
+            source,
+            marked,
+            normalized,
+            preview_dir=staged,
+            footer=(final_url, captured_at),
+        )
+        files = (
+            source,
+            marked,
+            *(staged / location["preview"] for location in locations),
+        )
         manifest = {
             "url": final_url,
             "requested_url": url,
             "captured_at": captured_at,
-            "files": {
-                file.name: {"sha256": _sha256(file)} for file in (source, marked)
-            },
+            "quote": quote,
+            "locations": locations,
+            "files": {file.name: {"sha256": _sha256(file)} for file in files},
         }
         (staged / "capture.json").write_text(
             json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

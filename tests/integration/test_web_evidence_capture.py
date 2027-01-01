@@ -61,7 +61,7 @@ def test_capture_records_redirect_time_and_both_pdf_hashes(article, tmp_path):
     record = json.loads((bundle / "capture.json").read_text())
     actual = {
         name: {"sha256": hashlib.sha256((bundle / name).read_bytes()).hexdigest()}
-        for name in ("source.pdf", "marked.pdf")
+        for name in ("source.pdf", "marked.pdf", "marked.png")
     }
 
     # Assert
@@ -71,7 +71,20 @@ def test_capture_records_redirect_time_and_both_pdf_hashes(article, tmp_path):
         record["url"],
         datetime.fromisoformat(record["captured_at"]).utcoffset(),
         record["files"],
-    ) == (output, base + "/start", base + "/article", timedelta(0), actual)
+        record["quote"],
+        [
+            (match["page"], bool(match["boxes"]), match["preview"])
+            for match in record["locations"]
+        ],
+    ) == (
+        output,
+        base + "/start",
+        base + "/article",
+        timedelta(0),
+        actual,
+        "A single quotation.",
+        [(1, True, "marked.png")],
+    )
 
 
 @pytest.mark.parametrize(
@@ -83,7 +96,7 @@ def test_capture_leaves_no_bundle_when_quote_is_not_unique(
 ):
     # Arrange
     base, browser = article
-    output = tmp_path / "evidence"
+    output = tmp_path / "captures" / "evidence"
 
     # Act
     error = ""
@@ -93,4 +106,4 @@ def test_capture_leaves_no_bundle_when_quote_is_not_unique(
         error = str(exc)
 
     # Assert
-    assert (message in error, list(tmp_path.iterdir())) == (True, [])
+    assert (message in error, list(output.parent.iterdir())) == (True, [])

@@ -24,6 +24,7 @@ dependencies = [
     "scitex-logging>=0.3.0",
     "scitex-config>=0.3.0",
     "matplotlib",
+    "pillow",
     "pytest",
     # scitex_browser.bridge: the loopback relay and its tests.
     "websockets>=13",

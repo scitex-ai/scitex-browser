@@ -2,6 +2,8 @@
 
 from unicodedata import east_asian_width
 
+from ._marked_png import _draw_boxes
+
 
 def normalize_quote(text: str) -> str:
     """Collapse whitespace while preserving case and punctuation."""
@@ -42,7 +44,7 @@ def _printed_text(document, flags):
     return "".join(text), positions
 
 
-def box_quote(pdf_module, source, marked, quote):
+def box_quote(pdf_module, source, marked, quote, *, preview_dir=None, footer=()):
     """Save a marked copy after finding exactly one match in the printed text."""
     flags = pdf_module.TEXTFLAGS_RAWDICT & ~(
         pdf_module.TEXT_PRESERVE_IMAGES | pdf_module.TEXT_PRESERVE_LIGATURES
@@ -62,10 +64,47 @@ def box_quote(pdf_module, source, marked, quote):
                 key = (page, line)
                 rect = pdf_module.Rect(bounds)
                 rectangles[key] = rectangles[key] | rect if key in rectangles else rect
+        by_page = {}
         for (page_number, _), rect in rectangles.items():
+            by_page.setdefault(page_number, []).append(rect)
+        locations = []
+        for page_number, boxes in by_page.items():
             page = document[page_number]
-            annotation = page.add_rect_annot(rect)
-            annotation.set_colors(stroke=(0.8, 0.15, 0.1))
-            annotation.set_border(width=1)
-            annotation.update()
+            location = {"page": page_number + 1, "boxes": [list(box) for box in boxes]}
+            if preview_dir is not None:
+                preview = (
+                    "marked.png"
+                    if len(by_page) == 1
+                    else f"marked-{page_number + 1}.png"
+                )
+                _preview(pdf_module, page, boxes, preview_dir / preview, footer)
+                location["preview"] = preview
+            for rect in boxes:
+                annotation = page.add_rect_annot(rect)
+                annotation.set_colors(stroke=(0.8, 0.15, 0.1))
+                annotation.set_border(width=1)
+                annotation.update()
+            locations.append(location)
         document.save(marked)
+    return locations
+
+
+def _preview(pdf_module, page, boxes, output, footer):
+    from PIL import Image
+
+    scale = 110 / 72
+    matrix = pdf_module.Matrix(scale, scale)
+    raster = page.get_pixmap(matrix=matrix, alpha=False, annots=False)
+    image = Image.frombytes("RGB", (raster.width, raster.height), raster.samples)
+    coords = []
+    for box in boxes:
+        rect = box * page.rotation_matrix * matrix
+        coords.append(
+            (
+                rect.x0 - raster.x,
+                rect.y0 - raster.y,
+                rect.x1 - raster.x,
+                rect.y1 - raster.y,
+            )
+        )
+    _draw_boxes(image, coords, footer).save(output, format="PNG")

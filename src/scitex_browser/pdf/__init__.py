@@ -2,6 +2,7 @@
 # SciTeX Browser PDF Utilities
 # ----------------------------------------
 
+from ._marked_png import mark_screenshot
 from ._save_as_pdf import save_as_pdf, save_as_pdf_async
 from ._web_evidence import save_web_evidence, save_web_evidence_async
 from .click_download_for_chrome_pdf_viewer import (
@@ -14,6 +15,7 @@ __all__ = [
     "save_as_pdf_async",
     "save_web_evidence",
     "save_web_evidence_async",
+    "mark_screenshot",
     "detect_chrome_pdf_viewer_async",
     "click_download_for_chrome_pdf_viewer_async",
 ]
