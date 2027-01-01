@@ -289,8 +289,14 @@ test("GATE: what a click on a merchant page becomes", async () => {
   // another site: an order button is refused, anything else is not our business
   const other = { id: 2, url: "https://shop.example.jp/cart" };
   assert.match((await purchaseGate({ tab: other, element: button(), inject: inject(page()) })).refuse, /reviewed list/);
-  assert.deepEqual(await purchaseGate({ tab: other, element: button({ label: "検索" }), inject: inject(page()) }), {});
   assert.equal(seen.length, 0); // the page is read only for controls that can proceed
+  const plain = page({ totals: [], orderButtons: 0, cardEntry: false });
+  assert.deepEqual(await purchaseGate({ tab: other, element: button({ label: "検索" }), inject: inject(plain) }), {});
+  // a neutral name on a page that shows a total, and paying words on a delegated store, are orders
+  assert.match((await purchaseGate({ tab: other, element: button({ label: "次へ" }), inject: inject(page()) })).refuse, /outside the purchase settings/);
+  for (const label of ["購入を完了する", "決済を実行", "送金する", "定期購入を始める", "Order now", "Confirm and pay", "Subscribe"]) {
+    assert.match((await purchaseGate({ tab: other, element: button({ label }), inject: inject(plain), delegated: true })).refuse, /outside the purchase settings/, label);
+  }
   // no caps stored: refused
   globalThis.chrome = fakeChrome({});
   assert.equal((await purchaseGate({ tab, element: button(), inject: inject(page()) })).refuse, PURCHASE_CAPS_REQUIRED);

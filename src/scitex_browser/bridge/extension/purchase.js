@@ -18,6 +18,13 @@ const ORDER_LIKE = new RegExp([
   "\\bpay (?:now|[¥￥$€£]|[0-9])|^(buy|purchase|pay|order|支払う|お支払い|購入|注文|決済)(?:[!.。]|$)|(?:お?支払(?:い)?|決済)(?:を)?(?:する|確定|完了)",
 ].join("|"), "i");
 const PURCHASE_ROUTE = /(?:^|[/#?&=])(?:(?:place|confirm|submit|complete|finalize)[_/-]?(?:order|purchase|payment)|(?:purchase|payment|order)[_/-]?(?:confirm|submit|complete|finalize)|buy[_/-]?now|pay[_/-]?now)(?:$|[/#?&=])/i;
+// A button that speaks of paying is an order, also when its name is not a known one.
+// Not meant: looking at past orders, the way of paying, and (on a listed store, where
+// the next page is read) going on to the checkout.
+const PAYING = /購入|注文|決済|支払|課金|申し?込|振込|送金|寄付|入札|有料|レジ|\b(?:pay|payment|purchase|buy|order|checkout|check out|subscribe|subscription|donate|bid|upgrade|renew)\b/i;
+const VIEWING = /履歴|詳細|一覧|検索|方法|history|details?|search|track|sort/i;
+const PROCEED = /^(?:ご?購入手続きに進む|レジ[にへ]進む|(?:proceed|go|continue) to checkout|check ?out)$/i;
+const PAYING_ROUTE = /(?:^|[/_?&=.-])(?:checkout|pay|payments?|purchase|orders?|subscribe|kounyu|kessai|shiharai|chu?umon|moushikomi)(?:$|[/_?&=.-])/i;
 const ORDER_EXACT = new RegExp(ORDER_EXACT_SRC, "i");
 const BUTTON_CONTROLS = ["button", "input:submit", "input:button", "input:image"];
 
@@ -59,6 +66,14 @@ export function purchaseUrl(url) {
   }
 }
 
+function payingRoute(url) {
+  try {
+    return PAYING_ROUTE.test(decodeURIComponent(new URL(url).pathname));
+  } catch {
+    return false;
+  }
+}
+
 const norm = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
 const refuse = (reason, extra) => ({ order: true, ok: false, reason, ...extra });
 
@@ -73,8 +88,11 @@ export function orderControl({ cmd, url, element, delegated = false }) {
   const exact = names.some((n) => ORDER_EXACT.test(n));
   if (element.isToggle) return { order: false };
   const destination = element.formAction || element.href;
-  if (!exact && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };
   const merchant = merchantOf(url);
+  const paying = (merchant || delegated) && element.isLink !== true &&
+    (names.some((n) => PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n))) ||
+      (!merchant && String(element.formMethod || "").toLowerCase() === "post" && payingRoute(destination)));
+  if (!exact && !paying && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };
   if (!merchant && !delegated) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
   if (!exact && !delegated) return refuse("only the final order button of the order confirmation page is pressed; one-step buying is the owner's");
   if (element.isLink !== false || element.isField !== false || !BUTTON_CONTROLS.includes(element.control)) {
