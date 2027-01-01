@@ -7,7 +7,7 @@ scitex_browser.pdf
    :show-inheritance:
 
 Save a web article as local evidence
------------------------------------
+------------------------------------
 
 Install the optional PyMuPDF backend separately with ``pip install 'PyMuPDF>=1.24.3'``.
 Install Chromium with ``python -m playwright install chromium``.
