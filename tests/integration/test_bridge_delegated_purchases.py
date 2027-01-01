@@ -53,6 +53,7 @@ CAPS_REQUIRED = "購入の上限が未設定です。拡張機能の画面で決
         (None, "Place your order", 3980, False, CAPS_REQUIRED),
         (None, "Pay now", 3980, False, CAPS_REQUIRED),
         (None, "購入する", 3980, False, CAPS_REQUIRED),
+        (None, "お申し込み", 3980, False, CAPS_REQUIRED),
         (["5000", 10000, MERCHANT], "Place your order", 3980, False, CAPS_REQUIRED),
         ([5000, 10000], "Place your order", 3980, False, CAPS_REQUIRED),
         ([None, None, MERCHANT], "Place your order", 3980, False, CAPS_REQUIRED),
@@ -63,6 +64,7 @@ CAPS_REQUIRED = "購入の上限が未設定です。拡張機能の画面で決
         "unset-order",
         "unset-payment",
         "unset-purchase",
+        "unset-application",
         "corrupt",
         "amount-only",
         "store-only",
@@ -418,6 +420,20 @@ def test_generic_order_checks(shared_page, label, amount, terms, destination, ex
     [
         ('<button id="apply">申し込む</button>', "", True, ""),
         ('<a id="apply" href="#apply">申し込む</a>', "", True, ""),
+        ('<button id="apply">参加を申し込む</button>', "", True, ""),
+        ('<button id="apply">お申し込み</button>', "", True, ""),
+        (
+            '<button id="apply">申し込む</button>',
+            "<p>980円</p>",
+            False,
+            CAPS_REQUIRED,
+        ),
+        (
+            '<button id="apply">有料プランを申し込む</button>',
+            "",
+            False,
+            CAPS_REQUIRED,
+        ),
         (
             '<button id="apply">申し込む</button>',
             "<p>合計 ￥3,980</p>",
@@ -437,7 +453,17 @@ def test_generic_order_checks(shared_page, label, amount, terms, destination, ex
             CAPS_REQUIRED,
         ),
     ],
-    ids=["free-button", "free-link", "yen-total", "foreign-total", "card-field"],
+    ids=[
+        "free-button",
+        "free-link",
+        "free-contest",
+        "free-noun",
+        "price-only",
+        "paid-plan",
+        "yen-total",
+        "foreign-total",
+        "card-field",
+    ],
 )
 def test_application_control_requires_payment_context(
     shared_page, control, payment, allowed, message

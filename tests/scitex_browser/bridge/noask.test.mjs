@@ -344,7 +344,8 @@ test("E: commands run under it carry noAsk: true in their audit line; start and 
   const bg = await code("background.js");
   assert.match(bg, /await ownerAudit\(noAskAudit\(event, rec, reason, Date\.now\(\), host\)\);/);
   // the open/click/fill replies say so, and run() keeps it only when exactly true
-  assert.match(bg, /landed\(await waitComplete\(tab\.id, timeout, stopped\), \{ confirmed, unlocked, noAsk \}\)/);
+  assert.match(bg, /const after = await waitComplete\(tab\.id, timeout, stopped\);/);
+  assert.match(bg, /return landed\(after, \{ confirmed, unlocked, noAsk \}\);/);
   assert.match(bg, /\{ confirmed, unlocked, \.\.\.\(press \?[^\n]*: \{\}\), noAsk \}\);/);
   assert.match(bg, /if \(result\.noAsk !== true\) delete result\.noAsk;/);
 });

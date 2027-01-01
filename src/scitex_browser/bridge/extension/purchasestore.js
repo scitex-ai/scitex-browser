@@ -6,7 +6,7 @@
 
 import { serial } from "./chat.js";
 import {
-  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, applicationControl, payingRoute, harmlessOnPayment, closingStep, receiptControl, SUM_WORD, purchaseUrl, genericOrderPage, samePurchaseSite, orderAttemptKey,
+  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, applicationControl, payingRoute, payingRouteFor, harmlessOnPayment, closingStep, receiptControl, SUM_WORD, purchaseUrl, genericOrderPage, samePurchaseSite, orderAttemptKey,
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
 
@@ -100,8 +100,7 @@ export async function purchaseGate({ tab, element, inject, delegated = false, ti
   const merchant = new URL(tab.url).hostname;
   const oc = orderControl({ cmd: "click", url: tab.url, element, delegated, generic: true });
   if (!element || element.isToggle) return {};
-  const application = !oc.order && applicationControl(element);
-  if (!oc.order && !application) {
+  if (!oc.order) {
     if (!reviewed && ticked) {
       if (harmlessOnPayment(element, tab.url)) return {};
     } else if ((element.isLink === true && (reviewed || !lastStep(element))) ||
@@ -109,18 +108,14 @@ export async function purchaseGate({ tab, element, inject, delegated = false, ti
   }
 
   const inspect = (cfg) => inject(tab.id, pageOrder, [cfg]).catch(() => null);
-  if (application) {
-    const strict = Object.values(MERCHANTS)[0].page;
-    const page = await inspect({ ...strict, totalLabels: ANY_TOTAL, sumWord: SUM_WORD });
-    if (!page?.ok) return { refuse: "the page could not be read" };
-    if (!page.cardEntry && !page.totals.length && !page.sumShown && !page.payFrame) return {};
-  } else if (!oc.order && !reviewed) {
+  if (!oc.order && !reviewed) {
     const last = lastStep(element);
+    const watched = ticked || applicationControl(element);
     const strict = Object.values(MERCHANTS)[0].page;
     const page = await inspect({ ...strict, sumWord: SUM_WORD, ...(last ? { totalLabels: ANY_TOTAL } : {}) });
     if (!page?.ok) return { refuse: "the page could not be read" };
     if (!page.cardEntry && !page.totals.length && !page.orderButtons &&
-        !(ticked && (page.sumShown || page.payFrame || (page.priceShown && closingStep(element)))) && !((last || ticked) && payingRoute(tab.url))) return {};
+        !(watched && (page.sumShown || page.payFrame || (page.priceShown && closingStep(element)))) && !((last || ticked) && payingRouteFor(element, tab.url))) return {};
   } else if (!oc.order && reviewed) {
     const page = await inspect({ ...MERCHANTS[reviewed].page, sumWord: SUM_WORD });
     if (!page?.ok) return { refuse: "the page could not be read" };

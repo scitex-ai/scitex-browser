@@ -23,7 +23,7 @@ const PURCHASE_ROUTE = /(?:^|[/#?&=])(?:(?:place|confirm|submit|complete|finaliz
 // A button that speaks of paying is an order, also when its name is not a known one.
 // Not meant: looking at past orders, the way of paying, and (on a listed store, where
 // the next page is read) going on to the checkout.
-const PAYING = /購入|注文|決済|支払|課金|申し?込|振込|送金|寄付|入札|有料|レジ|\b(?:pay|payment|purchase|buy|order|checkout|check out|subscribe|subscription|donate|bid|upgrade|renew)\b/i;
+const PAYING = /購入|注文|決済|支払|課金|振込|送金|寄付|入札|有料|レジ|\b(?:pay|payment|purchase|buy|order|checkout|check out|subscribe|subscription|donate|bid|upgrade|renew)\b/i;
 const VIEWING = /履歴|詳細|一覧|検索|方法|history|details?|search|track|sort/i;
 const PROCEED = /^(?:ご?購入手続きに進む|レジ[にへ]進む|(?:proceed|go|continue) to checkout|check ?out)$/i;
 const PAYING_ROUTE = /(?:^|[/_?&=.-])(?:checkout|pay|payments?|purchase|orders?|subscribe|kounyu|kessai|shiharai|chu?umon|moushikomi)(?:$|[/_?&=.-])/i;
@@ -108,7 +108,7 @@ export function payingRoute(url) {
 // A store nobody reviewed: a last word (確定, Confirm, 次へ) orders when its page is a
 // checkout or shows any total. Used for the limits only, never to read an order.
 export const ANY_TOTAL = "(?:ご?注文|お?支払い?|ご?請求|購入|総)?(?:合計|総額|金額)(?:金額|額)?|ご?請求額|(?:grand |order |sub)?total|(?:total |amount )(?:due|to pay)";
-const LAST_WORD = /確定|完了|実行|^(?:次へ|進む|送信|はい|ok|yes|next|continue|confirm|submit|complete|finish|done)(?:$|[^a-z])/i;
+const LAST_WORD = /確定|完了|実行|申し?込|^(?:次へ|進む|送信|はい|ok|yes|next|continue|confirm|submit|complete|finish|done)(?:$|[^a-z])/i;
 // A link can carry the order, too: a store's script hangs on it. Most links that
 // speak of paying only lead to a page about it, so here the last step must be named.
 const ORDERING_LINK = /確定|完了|実行|する$|(?:confirm|complete|submit|place|finish).*(?:pay|purchase|order|checkout|subscription)|(?:order|buy|pay|subscribe|book|upgrade|renew) now|confirm and/i;
@@ -151,10 +151,14 @@ export function harmlessOnPayment(element, url) {
   const bare = (u) => String(u || "").split("#")[0];
   return bare(element.href) !== bare(url) && !(payingRoute(element.href) && COMPLETING.test(element.href));
 }
-const APPLICATION = /^申し?込(?:む|み|する)?[。！!]?$/;
-
+// An application can be free or paid: its name does not tell, the page does. Only the
+// address of an application form says nothing about paying.
 export function applicationControl(element) {
-  return wordsOf(element).some((name) => APPLICATION.test(name));
+  return wordsOf(element).some((name) => /申し?込/.test(name));
+}
+
+export function payingRouteFor(element, url) {
+  return payingRoute(applicationControl(element) ? String(url || "").replace(/moushikomi/gi, "") : url);
 }
 
 export function lastStep(element) {
@@ -178,8 +182,9 @@ export function orderControl({ cmd, url, element, delegated = false, generic = f
   const merchant = merchantOf(url);
   const link = element.isLink === true;
   const paying = (merchant || delegated || generic) && !(link && merchant) && !receiptControl(element) &&
-    (names.some((n) => !APPLICATION.test(n) && PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n)) && (!link || (n.length <= 40 && ORDERING_LINK.test(n)))) ||
-      (!merchant && !applicationControl(element) && String(element.formMethod || "").toLowerCase() === "post" && payingRoute(destination)));
+    // On the listed store an application is a paid plan: an order, as its page may show only a price.
+    (names.some((n) => (PAYING.test(n) || (merchant && applicationControl(element))) && !VIEWING.test(n) && !(merchant && PROCEED.test(n)) && (!link || (n.length <= 40 && ORDERING_LINK.test(n)))) ||
+      (!merchant && String(element.formMethod || "").toLowerCase() === "post" && payingRouteFor(element, destination)));
   if (!exact && !paying && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };
   if (!merchant && !delegated && !generic) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
   if (merchant && !exact && !delegated) return refuse("only the final order button of the order confirmation page is pressed; one-step buying is the owner's");
