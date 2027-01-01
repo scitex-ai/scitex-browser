@@ -46,8 +46,10 @@ SELECTOR is CSS (use the `sel` printed by snapshot) or text=Visible label.
 Agents can read and navigate ordinary tabs in SciTeX Agents. Click and fill
 need --allow-write. The operator selects sites in the side panel to skip
 eligible confirmations for 30 minutes. Purchases also require a supported
-store and both spending limits in the panel. Missing, invalid or exceeded
-limits are refused. An action that needs confirmation returns `pending: ID`.
+store selected from the shared tabs and both spending limits in the panel.
+The 24-hour limit covers all stores. If the purchase total or destination
+cannot be verified, ask the operator. An action that needs confirmation
+returns `pending: ID`.
 `approvals wait ID` gives the outcome after the operator answers.
 Password, one-time-code and card fields are never read or written. An answer
 with signInRequired identifies a page where the operator may need to sign in.

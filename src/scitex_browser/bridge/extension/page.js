@@ -503,7 +503,7 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey, ap
     return {
       href: typeof link?.href === "string" ? link.href : "",
       formAction: submits ? (el.hasAttribute("formaction") ? el.formAction : form.action || location.href) : "",
-      frameDestination, unknownFrameTarget,
+      frameDestination, unknownFrameTarget, formTarget: submits ? chosen : "",
     };
   };
   if (approvalScope) {

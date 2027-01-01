@@ -38,12 +38,15 @@ Full description, permissions and known limits:
   the browser submits what it has saved. If the answer still carries
   `signInRequired`, Chrome held the saved password back from the scripted
   click: ask him to click once on that page, or to sign in himself.
-- Get the operator's instruction before buying. The operator selects the store
-  (`www.amazon.co.jp`) and sets both spending limits in the side panel.
+- Get the operator's instruction before buying. The operator selects a store
+  from the shared tabs and sets both spending limits in the side panel.
   Purchases are blocked if any setting is missing, unreadable or exceeded.
   Use `--allow-write click` on the final order button once the order details
   are visible. Delegation skips the prompt for orders within both limits.
-  Stop if the order is unreadable or the answer has `ownersHands: true`.
+  The 24-hour limit covers all stores. Stop if the total in yen or the
+  destination cannot be verified, the order recurs, or the answer has
+  `ownersHands: true`. Ask the operator to check an uncertain order before
+  trying the same order again.
   Leave payment card fields to the operator.
 - He can attach images and documents in the panel chat. `inbox` then prints
   `image (on the browser host): <path>` or `file (on the browser host): <path>`:

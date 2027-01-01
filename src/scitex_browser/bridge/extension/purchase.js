@@ -1,7 +1,7 @@
-// Purchase controls, spending limits and receipts. The side panel can
-// delegate a site. Outside delegation, only reviewed checkouts can be approved.
+// Purchase controls, spending limits and receipts. Delegation can skip the
+// confirmation for an order whose store, destination and total are verified.
 
-import { hostDenial } from "./denylist.js";
+import { hostDenial, urlDenial } from "./denylist.js";
 import { webUrl } from "./guard.js";
 
 export const PURCHASE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -13,10 +13,12 @@ export const PURCHASE_CAPS_REQUIRED = "購入の上限が未設定です。拡�
 const ORDER_EXACT_SRC = "^(注文を確定する|ご注文を確定する|注文を確定|place your order)$";
 // Outside delegation, only the exact reviewed final-order controls can be pressed.
 const ORDER_LIKE = new RegExp([
+  "契約する|予約を確定|\\bbook now\\b",
   "注文(を|の)?確定|購入(を|の)?確定|注文する|購入する|今すぐ(買う|購入)|1-?click|ワンクリック",
   "place (your |the |an )?order|buy (it )?now|(complete|confirm|submit) (your |the )?(purchase|order|payment)",
   "\\bpay (?:now|[¥￥$€£]|[0-9])|^(buy|purchase|pay|order|支払う|お支払い|購入|注文|決済)(?:[!.。]|$)|(?:お?支払(?:い)?|決済)(?:を)?(?:する|確定|完了)",
 ].join("|"), "i");
+const FINAL_GENERIC = /^(?:確定する|上記内容で確定|(?:ご?注文|ご?購入|お?支払い|決済|予約)(?:を)?(?:確定する?|する|実行)|place (?:your |the )?order|confirm (?:and pay|(?:your |the )?(?:order|purchase|payment))|complete (?:your |the )?(?:order|purchase)|(?:order|buy|pay|book) now)$/i;
 const PURCHASE_ROUTE = /(?:^|[/#?&=])(?:(?:place|confirm|submit|complete|finalize)[_/-]?(?:order|purchase|payment)|(?:purchase|payment|order)[_/-]?(?:confirm|submit|complete|finalize)|buy[_/-]?now|pay[_/-]?now)(?:$|[/#?&=])/i;
 // A button that speaks of paying is an order, also when its name is not a known one.
 // Not meant: looking at past orders, the way of paying, and (on a listed store, where
@@ -56,6 +58,32 @@ export function merchantOf(url) {
   return Object.prototype.hasOwnProperty.call(MERCHANTS, host) ? host : "";
 }
 
+export function purchaseHost(host) {
+  if (typeof host !== "string") return false;
+  const url = "https://" + host;
+  return webUrl(url) && new URL(url).hostname === host && urlDenial(url).tier !== 2;
+}
+
+export function samePurchaseSite(url, destination) {
+  return webUrl(url) && webUrl(destination) &&
+    new URL(url).origin === new URL(destination).origin;
+}
+
+export function genericOrderPage(element) {
+  const name = [element.label, element.named].map(norm).find((label) => FINAL_GENERIC.test(label));
+  if (!name) return null;
+  return {
+    orderLabel: name,
+    totalLabels: "注文合計|ご?請求額|お支払い合計|お支払い総額|お支払い金額|総合計|合計|総額|(?:grand |order )?total|total due|amount due",
+    items: ["[itemprop='orderedItem'] [itemprop='name']", "[data-testid='item-title']", ".order-item .item-title"],
+    itemBox: ["[itemprop='orderedItem']", "[data-testid='line-item']", ".order-item"],
+    quantity: ["[itemprop='orderQuantity']", "[data-testid='quantity']", ".quantity-display", ".item-quantity"],
+    address: ["[itemprop='deliveryAddress']", "[data-testid='address-text']"],
+    cardIdent: MERCHANTS["www.amazon.co.jp"].page.cardIdent,
+    generic: true,
+  };
+}
+
 export function purchaseUrl(url) {
   if (!webUrl(url)) return false;
   const u = new URL(url);
@@ -90,19 +118,19 @@ const refuse = (reason, extra) => ({ order: true, ok: false, reason, ...extra })
 //   { order: true, ok: false, reason }    yes, or it reads like one: refused
 //   { order: true, ok: true, merchant }   the final order button of a merchant
 // element: what describe() in page.js reports.
-export function orderControl({ cmd, url, element, delegated = false }) {
+export function orderControl({ cmd, url, element, delegated = false, generic = false }) {
   if (cmd !== "click" || !element || typeof element !== "object") return { order: false };
   const names = [element.label, element.named].map(norm).filter(Boolean);
   const exact = names.some((n) => ORDER_EXACT.test(n));
   if (element.isToggle) return { order: false };
   const destination = element.formAction || element.href;
   const merchant = merchantOf(url);
-  const paying = (merchant || delegated) && element.isLink !== true &&
+  const paying = (merchant || delegated || generic) && element.isLink !== true &&
     (names.some((n) => PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n))) ||
       (!merchant && String(element.formMethod || "").toLowerCase() === "post" && payingRoute(destination)));
   if (!exact && !paying && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };
-  if (!merchant && !delegated) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
-  if (!exact && !delegated) return refuse("only the final order button of the order confirmation page is pressed; one-step buying is the owner's");
+  if (!merchant && !delegated && !generic) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
+  if (merchant && !exact && !delegated) return refuse("only the final order button of the order confirmation page is pressed; one-step buying is the owner's");
   if (element.isLink !== false || element.isField !== false || !BUTTON_CONTROLS.includes(element.control)) {
     return refuse("the order control is not a plain button");
   }
@@ -117,7 +145,7 @@ export function cleanCaps(input) {
   const perWindow = o.perWindow;
   const whole = (n) => Number.isInteger(n) && n >= 1 && n <= CAP_MAX;
   if (!whole(perOrder) || !whole(perWindow) || perOrder > perWindow) return null;
-  if (typeof o.merchant !== "string" || !Object.hasOwn(MERCHANTS, o.merchant)) return null;
+  if (!purchaseHost(o.merchant)) return null;
   return { perOrder, perWindow, merchant: o.merchant };
 }
 
@@ -135,8 +163,10 @@ export function spentInWindow(ledger, now) {
 }
 
 export function withPurchase(ledger, entry, now) {
-  const kept = (Array.isArray(ledger) ? ledger : []).filter((e) => e && Number.isFinite(e.ts) && e.ts > now - PURCHASE_WINDOW_MS);
-  return kept.concat([{ ts: entry.ts, total: entry.total, merchant: entry.merchant }]);
+  const kept = (Array.isArray(ledger) ? ledger : []).filter((e) => e && Number.isFinite(e.ts) && (e.pending === true || e.ts > now - PURCHASE_WINDOW_MS));
+  const record = { ts: entry.ts, total: entry.total, merchant: entry.merchant };
+  if (entry.key) Object.assign(record, { key: entry.key, pending: true });
+  return kept.concat([record]);
 }
 
 // --------------------------------------------------------------- the order
@@ -151,7 +181,7 @@ export function readOrder(page) {
   }
   if (!Number.isInteger(page.orderButtons) || page.orderButtons < 1 || page.orderButtons > 2) return bad("the order button could not be told apart");
   const totals = Array.isArray(page.totals) ? page.totals : [];
-  if (totals.length !== 1 || !Number.isInteger(totals[0]) || totals[0] < 1) return bad("the order total could not be read as one amount");
+  if (totals.length !== 1 || !Number.isInteger(totals[0]) || totals[0] < 1) return bad("the order total could not be read as one amount; ask the operator", { ownersHands: true });
   const raw = Array.isArray(page.items) ? page.items : [];
   if (raw.length < 1 || raw.length > ITEMS_MAX) return bad("the items could not be read");
   const items = [];
@@ -162,18 +192,20 @@ export function readOrder(page) {
     items.push({ title, qty: it.qty });
   }
   const address = norm(page.address).slice(0, 200);
-  if (!address) return bad("the delivery address could not be read");
+  if (page.addressAmbiguous || (!page.generic && !address)) return bad("the delivery address could not be read");
   return { ok: true, order: { items, total: totals[0], address } };
 }
 
 // The decision on pressing the order button. Refuses; never "ask".
 export function purchaseDecision({ merchant, page, caps, ledger, now }) {
   const no = (reason, extra) => ({ ok: false, reason, ...extra });
-  if (!merchant || !Object.prototype.hasOwnProperty.call(MERCHANTS, merchant)) return no("not a merchant on the reviewed list");
+  if (!purchaseHost(merchant)) return no("the store is not eligible for purchases");
   const limit = cleanCaps(caps);
   if (!limit) return no(PURCHASE_CAPS_REQUIRED);
   if (limit.merchant !== merchant) return no("the store is outside the purchase settings");
-  if (!page || merchantOf(page.url) !== merchant) return no("the order page is not on the merchant");
+  if (!page || !samePurchaseSite("https://" + merchant, page.url)) return no("the order page is not on the merchant");
+  if (page.recurring) return no("recurring payments and free trials need the operator", { ownersHands: true });
+  if (page.ambiguous) return no("the complete total in yen could not be verified; ask the operator", { ownersHands: true });
   const r = readOrder(page);
   if (!r.ok) return no(r.reason, r.ownersHands ? { ownersHands: true } : {});
   const total = r.order.total;
@@ -182,7 +214,7 @@ export function purchaseDecision({ merchant, page, caps, ledger, now }) {
   if (!(spent + total <= limit.perWindow)) {
     return no("over the owner's 24-hour cap (" + yen(total) + " now, " + (Number.isFinite(spent) ? yen(spent) : "unreadable") + " already, cap " + yen(limit.perWindow) + ")");
   }
-  return { ok: true, order: { ...r.order, currency: MERCHANTS[merchant].currency }, caps: limit, spent };
+  return { ok: true, order: { ...r.order, currency: MERCHANTS[merchant]?.currency || "JPY" }, caps: limit, spent };
 }
 
 export function yen(n) {
@@ -190,6 +222,11 @@ export function yen(n) {
 }
 
 // Two readings of the page are the same order.
+export function orderAttemptKey(merchant, order) {
+  const items = order.items.map(({ title, qty }) => JSON.stringify([title.normalize("NFKC").toLowerCase(), qty])).sort();
+  return sha256Hex(JSON.stringify([merchant, items, order.address.normalize("NFKC").toLowerCase()]));
+}
+
 export function orderKey(order) {
   const o = order || {};
   return JSON.stringify([(o.items || []).map((i) => [i.title, i.qty]), o.total, o.currency, o.address]);
@@ -217,7 +254,7 @@ export function purchaseQuestion(agent, merchant, order, caps, spent) {
   const lines = [String(agent || "agent").slice(0, 60) + ": [" + merchant + "] 注文を確定してよいですか？ 合計 " + yen(order.total)];
   lines.push("商品:");
   for (const i of order.items) lines.push("・" + i.title + " × " + i.qty);
-  lines.push("お届け先: " + order.address);
+  if (order.address) lines.push("お届け先: " + order.address);
   lines.push("上限: 1回 " + yen(caps.perOrder) + " ／ 24時間 " + yen(caps.perWindow) + "（使用済み " + yen(spent) + "）");
   lines.push("「はい」1回で、この注文1件だけを確定します。支払いはサイトに保存済みの方法で、エージェントはカード情報を読みも入力もしません。");
   return lines.join("\n");

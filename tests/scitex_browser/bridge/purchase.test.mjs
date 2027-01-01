@@ -7,7 +7,7 @@ import {
   MERCHANTS, merchantOf, orderControl, cleanCaps, spentInWindow, withPurchase, readOrder, purchaseDecision,
   orderKey, itemSummary, sha256Hex, orderReceipt, purchaseQuestion, yen, PURCHASE_WINDOW_MS, CAP_MAX, PURCHASE_CAPS_REQUIRED,
 } from "../../../src/scitex_browser/bridge/extension/purchase.js";
-import { purchaseGate, readCaps, writeCaps, ledgerAdd, readLedger, capsState } from "../../../src/scitex_browser/bridge/extension/purchasestore.js";
+import { purchaseGate, readCaps, writeCaps, ledgerAdd, readLedger, capsState, acknowledgeOrder, PENDING_ORDER } from "../../../src/scitex_browser/bridge/extension/purchasestore.js";
 import { hostDenial, urlDenial, TIER1_CATEGORIES } from "../../../src/scitex_browser/bridge/extension/denylist.js";
 import { authorize, auditRecord, sensitiveField, isPanelSender, FIELD_RULES } from "../../../src/scitex_browser/bridge/extension/guard.js";
 import { unlockDecision } from "../../../src/scitex_browser/bridge/extension/unlock.js";
@@ -288,7 +288,7 @@ test("GATE: what a click on a merchant page becomes", async () => {
   assert.match((await purchaseGate({ tab, element: button({ label: "今すぐ買う" }), inject: inject(page()) })).refuse, /one-step buying/);
   // another site: an order button is refused, anything else is not our business
   const other = { id: 2, url: "https://shop.example.jp/cart" };
-  assert.match((await purchaseGate({ tab: other, element: button(), inject: inject(page()) })).refuse, /reviewed list/);
+  assert.match((await purchaseGate({ tab: other, element: button(), inject: inject(page()) })).refuse, /outside the purchase settings/);
   assert.equal(seen.length, 0); // the page is read only for controls that can proceed
   const plain = page({ totals: [], orderButtons: 0, cardEntry: false });
   assert.deepEqual(await purchaseGate({ tab: other, element: button({ label: "検索" }), inject: inject(plain) }), {});
@@ -439,3 +439,20 @@ for (const label of ["確定する", "上記内容で確定", "Confirm", "次へ
     assert.deepEqual(result, { refuse: PURCHASE_CAPS_REQUIRED });
   });
 }
+
+
+test("a pending attempt still prevents a duplicate after the spending window", async () => {
+  // Arrange
+  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 10000, M] });
+  const first = { ts: NOW, total: 3980, merchant: M, key: "same-order" };
+  const later = { ...first, ts: NOW + PURCHASE_WINDOW_MS + 1 };
+  await ledgerAdd(first, CAPS);
+
+  // Act
+  const blocked = await ledgerAdd(later, CAPS);
+  const checked = await acknowledgeOrder(first.key, first.ts);
+  const retried = await ledgerAdd(later, CAPS);
+
+  // Assert
+  assert.deepEqual([blocked, checked, retried], [PENDING_ORDER, { ok: true }, true]);
+});

@@ -133,12 +133,14 @@
   <div id="pending" hidden></div>
   <div id="caps" hidden>
     <div>購入するには、店と1回・24時間の上限（円）を設定してください。1つでも未設定なら購入できません。</div>
+    <p>24時間の上限は全店の合計です。別のサイトで支払う注文と定期購入は、ご自身で操作してください。</p>
     <label>店 <select id="capMerchant"><option value="">選んでください</option></select></label>
     <label>1回 <input id="capOrder" type="number" min="1" step="1" inputmode="numeric"></label>
     <label>24時間 <input id="capWindow" type="number" min="1" step="1" inputmode="numeric"></label>
     <button id="capSave">設定</button>
     <button id="capClear">消す</button>
     <div id="capInfo"></div>
+    <ul id="capPending" aria-label="結果の確認が必要な注文"></ul>
   </div>
   <div id="chat"><div id="empty">「SciTeX Agents」グループに入れたタブを、AI が操作します。</div></div>
   <footer>

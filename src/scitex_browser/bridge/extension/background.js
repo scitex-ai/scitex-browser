@@ -18,7 +18,7 @@ import {
 import { urlDenial } from "./denylist.js";
 import { unlockedQuestion } from "./unlock.js";
 import { purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE, purchaseUrl, PURCHASE_CAPS_REQUIRED } from "./purchase.js";
-import { purchaseGate, ledgerAdd, readCaps } from "./purchasestore.js";
+import { purchaseGate, ledgerAdd, readCaps, acknowledgeOrder } from "./purchasestore.js";
 import { listen } from "./attention.js";
 import { forgetPopup, isPendingPopup, keepPagePopupPrivate, openOwnGroup, recordSharedSite, wasSharedOnSite } from "./group.js";
 import {
@@ -484,7 +484,7 @@ async function handle(msg, stopped, approved) {
     // He said yes to what the page showed then: it must still be that,
     // and on an unlocked host the fields he was shown must be unchanged.
     const now = await describe();
-    const same = now && now.ok && ["label", "kind", "control", "href", "formAction", "formMethod", "submits", "frameDestination", "unknownFrameTarget"].every((k) => now[k] === element[k]) &&
+    const same = now && now.ok && ["label", "kind", "control", "href", "formAction", "formMethod", "submits", "frameDestination", "unknownFrameTarget", "formTarget"].every((k) => now[k] === element[k]) &&
       (!unlocked || JSON.stringify(now.formFields) === JSON.stringify(element.formFields));
     // A sign-in page must still be one, with the same sign-in button; any other page must not have become one.
     const still = !!now && (press
@@ -493,7 +493,7 @@ async function handle(msg, stopped, approved) {
     if (!same || !still) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
   }
   if (delegated) {
-    const sameDestination = (before, after) => ["href", "formAction", "frameDestination", "unknownFrameTarget"]
+    const sameDestination = (before, after) => ["href", "formAction", "frameDestination", "unknownFrameTarget", "formTarget"]
       .every((key) => before?.[key] === after?.[key]);
     const liveElement = cmd === "click" ? await describe() : element;
     const ready = await check(msg, args);
@@ -547,6 +547,7 @@ async function handle(msg, stopped, approved) {
         pageArgs.push(null, {
           href: element.href, formAction: element.formAction,
           frameDestination: element.frameDestination, unknownFrameTarget: element.unknownFrameTarget,
+          formTarget: element.formTarget,
         });
       }
       let r;
@@ -567,7 +568,8 @@ async function handle(msg, stopped, approved) {
             const current = await describe();
             const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase });
             if (again.refuse === PURCHASE_CAPS_REQUIRED) return { ok: false, error: again.refuse };
-            if (!again.buy || again.buy.merchant !== buy.merchant ||
+            if (!again.buy || JSON.stringify(controlPrint(current)) !== JSON.stringify(controlPrint(element)) ||
+                again.buy.merchant !== buy.merchant ||
                 orderKey(again.buy.order) !== orderKey(buy.order) ||
                 JSON.stringify(again.buy.caps) !== JSON.stringify(buy.caps)) {
               return { ok: false, error: "denied: the order or spending cap changed; nothing was pressed" };
@@ -578,7 +580,8 @@ async function handle(msg, stopped, approved) {
               (delegated && !delegatesAction(ready.selection, tab.url, "", element))) return { ...CHANGED };
           if (buy) {
             // Reserve the spend and log the attempt before the press.
-            const recorded = await ledgerAdd({ ts: Date.now(), total: buy.order.total, merchant: buy.merchant }, buy.caps);
+            const recorded = await ledgerAdd({ ts: Date.now(), total: buy.order.total, merchant: buy.merchant, key: buy.key }, buy.caps);
+            if (typeof recorded === "string") return { ok: false, error: recorded, ownersHands: true };
             if (!recorded) return {
               ok: false,
               error: await readCaps() ? "denied: the spending cap no longer allows this order" : PURCHASE_CAPS_REQUIRED,
@@ -770,6 +773,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "delegate-update") return send(delegateUpdate(m));
   if (m.type === "delegate-stop") return send(delegateStop());
   if (m.type === "purchase-caps") return send(setCaps(m));
+  if (m.type === "purchase-checked") return send(acknowledgeOrder(m.key, m.ts));
   return false;
 });
 watchPanels();

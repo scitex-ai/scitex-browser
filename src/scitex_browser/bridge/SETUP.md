@@ -380,6 +380,18 @@ is missing or unreadable, including amount-only settings from older
 versions. It must verify that the order is at the selected store and within
 both limits.
 
+In Bridge 0.4.29, choose one store at a time from the shared tabs. Changing
+stores keeps the 24-hour spending total across all of them. The extension
+requires a verifiable final total in yen, including tax and delivery, and
+the order form must send to the same HTTPS site. Some checkouts need the
+operator, including subscriptions, free trials, unclear totals, and payments
+on another site. The extension uses the total shown by the store. It cannot
+verify that the store will charge that amount.
+
+If a purchase was attempted, check the order history before retrying. In
+the side panel, mark that order as checked only after confirming its outcome.
+Marking it as checked keeps the amount in the 24-hour total.
+
 The panel switch **他の担当からの利用申請** starts off. The relay administrator
 can issue a job credential in its private `job-credentials.json` registry,
 keyed by job ID, with `sha256` of a random credential, `agent`, `task`, and

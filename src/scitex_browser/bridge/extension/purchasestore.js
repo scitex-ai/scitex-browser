@@ -6,7 +6,7 @@
 
 import { serial } from "./chat.js";
 import {
-  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, payingRoute,
+  MERCHANTS, merchantOf, orderControl, purchaseDecision, cleanCaps, withPurchase, spentInWindow, ON_REVIEW_PAGE, PURCHASE_CAPS_REQUIRED, ANY_TOTAL, lastStep, payingRoute, genericOrderPage, samePurchaseSite, orderAttemptKey,
 } from "./purchase.js";
 import { pageOrder } from "./orderpage.js";
 
@@ -35,6 +35,24 @@ export async function readLedger() {
   return s.purchaseLedger;
 }
 
+export const PENDING_ORDER = "the outcome of this order still needs the operator to verify it in the panel";
+
+function pendingAttempt(ledger, key) {
+  return Array.isArray(ledger) && ledger.some((record) => record?.pending === true && record.key === key);
+}
+
+export function acknowledgeOrder(id, ts) {
+  return serial(async () => {
+    const ledger = await readLedger();
+    if (!Array.isArray(ledger)) return { ok: false };
+    const match = (entry) => entry?.pending === true && entry.key === id && entry.ts === ts;
+    if (!ledger.some(match)) return { ok: false };
+    const purchaseLedger = ledger.map((entry) => match(entry) ? { ...entry, pending: false } : entry);
+    await chrome.storage.local.set({ purchaseLedger });
+    return { ok: true };
+  });
+}
+
 export function ledgerAdd(entry, expectedCaps) {
   return serial(async () => {
     const s = await chrome.storage.local.get({ purchaseLedger: [] });
@@ -45,6 +63,7 @@ export function ledgerAdd(entry, expectedCaps) {
           entry.total > latest.perOrder ||
           !(spentInWindow(s.purchaseLedger, entry.ts) + entry.total <= latest.perWindow)) return false;
     }
+    if (entry.key && pendingAttempt(s.purchaseLedger, entry.key)) return PENDING_ORDER;
     const purchaseLedger = withPurchase(s.purchaseLedger, entry, entry.ts);
     await chrome.storage.local.set({ purchaseLedger });
     return true;
@@ -54,8 +73,13 @@ export function ledgerAdd(entry, expectedCaps) {
 // For the panel: the caps and what the last 24 hours used.
 export async function capsState(now) {
   const caps = await readCaps();
-  const spent = spentInWindow(await readLedger(), now);
-  return { caps, spent: Number.isFinite(spent) ? spent : null };
+  const ledger = await readLedger();
+  const spent = spentInWindow(ledger, now);
+  const state = { caps, spent: Number.isFinite(spent) ? spent : null };
+  if (!Array.isArray(ledger)) return state;
+  const pending = ledger.filter((entry) => entry?.pending === true)
+    .map(({ key, ts, merchant, total }) => ({ key, ts, merchant, total }));
+  return pending.length ? { ...state, pending } : state;
 }
 
 // The gate every click passes (background.js handle()).
@@ -64,37 +88,48 @@ export async function capsState(now) {
 //   { buy: { merchant, order, caps, spent } }   the final order button, within the caps
 // inject: target.js inject(tabId, fn, args). element: describe() of the target.
 export async function purchaseGate({ tab, element, inject, delegated = false }) {
-  const merchant = merchantOf(tab.url);
-  const oc = orderControl({ cmd: "click", url: tab.url, element, delegated });
-  const caps = oc.order ? await readCaps() : null;
-  if (oc.order) {
-    if (!caps) return { refuse: PURCHASE_CAPS_REQUIRED };
-    if (!oc.ok) return { refuse: oc.reason };
-    if (merchant !== caps.merchant || (element.formAction && merchantOf(element.formAction) !== merchant)) {
-      return { refuse: "the store or payment destination is outside the purchase settings" };
-    }
-  }
-  if (!merchant) {
-    // A button with a neutral name (次へ, 確定, OK) can still place the order: the page tells.
-    if (!element || element.isLink === true || element.isToggle) return {};
+  const reviewed = merchantOf(tab.url);
+  const merchant = new URL(tab.url).hostname;
+  const oc = orderControl({ cmd: "click", url: tab.url, element, delegated, generic: true });
+  if (!oc.order && (!element || element.isLink === true || element.isToggle)) return {};
+
+  const inspect = (cfg) => inject(tab.id, pageOrder, [cfg]).catch(() => null);
+  if (!oc.order && !reviewed) {
     const last = lastStep(element);
-    const reads = Object.values(MERCHANTS)[0].page;
-    const page = await inject(tab.id, pageOrder, [last ? { ...reads, totalLabels: ANY_TOTAL } : reads]).catch(() => null);
-    if (!page || page.ok !== true) return { refuse: "the page could not be read" };
+    const strict = Object.values(MERCHANTS)[0].page;
+    const page = await inspect(last ? { ...strict, totalLabels: ANY_TOTAL } : strict);
+    if (!page?.ok) return { refuse: "the page could not be read" };
     if (!page.cardEntry && !page.totals.length && !page.orderButtons && !(last && payingRoute(tab.url))) return {};
-    return { refuse: await readCaps() ? "the store or payment destination is outside the purchase settings" : PURCHASE_CAPS_REQUIRED };
   }
-  if (!oc.order && element && element.isLink === true) return {};
-  const page = await inject(tab.id, pageOrder, [MERCHANTS[merchant].page]);
-  if (!oc.order) {
-    if (!page || page.ok !== true) return { refuse: "the page could not be read" };
-    const review = (Array.isArray(page.totals) && page.totals.length > 0) || page.orderButtons !== 0;
-    return review ? { refuse: ON_REVIEW_PAGE } : {};
+  if (!oc.order && reviewed) {
+    const page = await inspect(MERCHANTS[reviewed].page);
+    if (!page?.ok) return { refuse: "the page could not be read" };
+    return page.totals.length || page.orderButtons !== 0 ? { refuse: ON_REVIEW_PAGE } : {};
   }
+
+  const caps = await readCaps();
+  if (!caps) return { refuse: PURCHASE_CAPS_REQUIRED };
+  if (merchant !== caps.merchant || (element.formAction && !samePurchaseSite(tab.url, element.formAction)) ||
+      element.frameDestination || element.unknownFrameTarget) {
+    return { refuse: "the store or payment destination is outside the purchase settings" };
+  }
+  if (oc.order && !oc.ok) return { refuse: oc.reason };
+  const cfg = reviewed ? MERCHANTS[reviewed].page : genericOrderPage(element);
+  if (!cfg || (!reviewed && (!element.submits || !element.formAction || element.formMethod !== "post" ||
+      element.formTarget && !["_self", "_top"].includes(element.formTarget.toLowerCase())))) {
+    return { refuse: "the final order and its destination could not be verified; ask the operator", ownersHands: true };
+  }
+  const page = await inspect(cfg);
   if (delegated && page?.cardEntry === true) {
     return { refuse: "card or bank details require the operator", ownersHands: true };
   }
-  const d = purchaseDecision({ merchant, page, caps, ledger: await readLedger(), now: Date.now() });
+  if (!reviewed && page?.orderButtons !== 1) {
+    return { refuse: "the final order button could not be verified; ask the operator", ownersHands: true };
+  }
+  const ledger = await readLedger();
+  const d = purchaseDecision({ merchant, page, caps, ledger, now: Date.now() });
   if (!d.ok) return d.ownersHands ? { refuse: d.reason, ownersHands: true } : { refuse: d.reason };
-  return { buy: { merchant, order: d.order, caps: d.caps, spent: d.spent } };
+  const key = await orderAttemptKey(merchant, d.order);
+  if (pendingAttempt(ledger, key)) return { refuse: PENDING_ORDER, ownersHands: true };
+  return { buy: { merchant, order: d.order, caps: d.caps, spent: d.spent, key } };
 }

@@ -52,7 +52,7 @@ export function fingerprint(kind, parts) {
 // element: describe() from page.js. What identifies the control he was asked about.
 export function controlPrint(element) {
   const e = element && typeof element === "object" ? element : {};
-  return ["label", "named", "kind", "control", "href", "formAction", "formMethod", "submits", "inDialog"].map((k) => (e[k] == null ? null : e[k]));
+  return ["label", "named", "kind", "control", "href", "formAction", "formMethod", "submits", "inDialog", "formTarget"].map((k) => (e[k] == null ? null : e[k]));
 }
 
 // id: made by the worker. msg: the agent's command as the relay sent it.

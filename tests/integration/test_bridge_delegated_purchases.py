@@ -315,3 +315,136 @@ def test_operator_can_add_a_blank_tab_to_the_group(shared_page):
 
     # Assert
     assert (read["ok"], read.get("url")) == (True, destination)
+
+
+def prepare_generic_checkout(
+    shared_page,
+    label="Order now",
+    amount="合計 ￥3,980",
+    terms="",
+    destination="/submit-order",
+    host="shop.example.test",
+):
+    context, worker, tab, _, state, run = shared_page
+    address = f"https://{host}/review"
+    delivery = (
+        ""
+        if label == "Book now"
+        else '<p data-testid="address-text">Synthetic address</p>'
+    )
+    context.route(
+        f"https://{host}/**",
+        lambda route: route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f"""
+            <p>{amount}</p><p>{terms}</p>
+            <div data-testid="line-item">
+              <span data-testid="item-title">Synthetic item</span>
+              <span data-testid="quantity">1</span>
+            </div>
+            {delivery}
+            <form method="post" action="{destination}"
+                  onsubmit="event.preventDefault(); window.ordered++">
+              <button id="order">{label}</button>
+            </form>
+            <script>window.ordered = 0</script>
+        """,
+        ),
+    )
+    tab.goto(address)
+    state([host])
+    panel = context.new_page()
+    panel.goto(worker.url.rsplit("/", 1)[0] + "/panel.html")
+    return worker, tab, run, panel
+
+
+def set_purchase_limits(panel, host="shop.example.test", window=10000):
+    return panel.evaluate(
+        """({host, window}) => chrome.runtime.sendMessage({
+            type: "purchase-caps", merchant: host, perOrder: 5000, perWindow: window
+        })""",
+        {"host": host, "window": window},
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "amount", "terms", "destination", "expected"),
+    [
+        ("Order now", "合計 ￥3,980", "", "/submit-order", "ok"),
+        ("確定する", "合計 ￥3,980", "", "/submit-order", "ok"),
+        ("Book now", "", "", "/continue", "total"),
+        ("Book now", "合計 ￥3,980", "", "/submit-order", "ok"),
+        ("契約する", "", "", "/continue", "verified"),
+        ("Order now", "合計 ￥3,980", "毎月自動更新", "/submit-order", "recurring"),
+        ("Order now", "合計 ￥3,980", "Free trial", "/submit-order", "recurring"),
+        ("Order now", "合計 ￥3,980", "送料は後で決まります", "/submit-order", "total"),
+        ("Order now", "合計 ￥3,980", "3,980円から", "/submit-order", "total"),
+        ("Order now", "合計 ￥3,980", "税別", "/submit-order", "total"),
+        ("Order now", "合計 ￥3,980", "USD 26.23", "/submit-order", "total"),
+        ("Order now", "合計 ￥3,980", "合計 ￥3,980", "/submit-order", "total"),
+        (
+            "Order now",
+            "合計 ￥3,980",
+            "",
+            "https://payment.example.test/pay",
+            "destination",
+        ),
+        ("Order now", "合計 ￥5,001", "", "/submit-order", "per-order"),
+    ],
+)
+def test_generic_order_checks(shared_page, label, amount, terms, destination, expected):
+    # Arrange
+    _, tab, run, panel = prepare_generic_checkout(
+        shared_page, label, amount, terms, destination
+    )
+    settings = set_purchase_limits(panel)
+
+    # Act
+    result = run("click", selector="#order")
+
+    # Assert
+    allowed = expected == "ok"
+    assert (
+        settings["ok"],
+        result["ok"],
+        result.get("pending"),
+        tab.evaluate("window.ordered"),
+        expected in result.get("error", expected if allowed else ""),
+    ) == (True, allowed, None, int(allowed), True)
+
+
+def test_pending_order_requires_operator_check_and_uses_global_limit(shared_page):
+    # Arrange
+    worker, _, run, panel = prepare_generic_checkout(shared_page)
+    configured = set_purchase_limits(panel)
+
+    # Act
+    first = run("click", selector="#order")
+    repeated = run("click", selector="#order")
+    order = worker.evaluate(
+        "async () => (await chrome.storage.local.get('purchaseLedger')).purchaseLedger[0]"
+    )
+    operator_checked = panel.evaluate(
+        "({key, ts}) => chrome.runtime.sendMessage({type: 'purchase-checked', key, ts})",
+        order,
+    )
+    _, new_tab, new_run, new_panel = prepare_generic_checkout(
+        shared_page, host="second.example.test"
+    )
+    new_settings = set_purchase_limits(
+        new_panel, host="second.example.test", window=6000
+    )
+    second = new_run("click", selector="#order")
+
+    # Assert
+    assert (
+        configured["ok"],
+        first["ok"],
+        repeated["ok"],
+        "outcome" in repeated["error"],
+        operator_checked["ok"],
+        new_settings["ok"],
+        second["ok"],
+        "24-hour" in second["error"],
+        new_tab.evaluate("window.ordered"),
+    ) == (True, True, False, True, True, True, False, True, 0)

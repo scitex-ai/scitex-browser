@@ -1,4 +1,3 @@
-import { MERCHANTS } from "./purchase.js";
 // Side panel: a chat, a pause button and one status line. Everything shown
 // here is written with textContent; nothing from a web page is ever inserted
 // as HTML. The input box is the only source of operator -> agent messages.
@@ -198,13 +197,44 @@ const renderDelegation = delegationPanel({
 
 // Spending caps for purchases: set here, by him, and nowhere else.
 const capMerchant = $("capMerchant");
-for (const host of Object.keys(MERCHANTS)) capMerchant.add(new Option(host, host));
+let purchaseSitesKey = "";
+let pendingOrdersKey = "";
 const yen = (n) => "￥" + Number(n).toLocaleString("ja-JP");
 function renderCaps(st) {
   const p = st.purchase || {};
+  const sites = st.purchaseSites || [];
+  const sitesKey = JSON.stringify(sites);
+  if (sitesKey !== purchaseSitesKey) {
+    const choice = capMerchant.value || p.caps?.merchant;
+    capMerchant.replaceChildren(new Option("選んでください", ""), ...sites.map((host) => new Option(host, host)));
+    capMerchant.value = sites.includes(choice) ? choice : "";
+    purchaseSitesKey = sitesKey;
+  }
   $("capInfo").textContent = p.caps
     ? "現在: " + p.caps.merchant + " ／ 1回 " + yen(p.caps.perOrder) + " ／ 24時間 " + yen(p.caps.perWindow) + (p.spent == null ? "" : "（使用済み " + yen(p.spent) + "）")
     : "購入の上限が未設定です。拡張機能の画面で決めてください";
+  const pending = p.pending || [];
+  const key = JSON.stringify(pending);
+  if (key === pendingOrdersKey) return;
+  pendingOrdersKey = key;
+  const list = $("capPending");
+  list.replaceChildren();
+  for (const order of pending) {
+    const row = el("li", "", order.merchant + " ／ " + yen(order.total) + " ／ " + new Date(order.ts).toLocaleString("ja-JP") + " ");
+    const checked = el("button", "", "注文結果を確認した");
+    checked.addEventListener("click", async () => {
+      checked.disabled = true;
+      const result = await send({ type: "purchase-checked", key: order.key, ts: order.ts });
+      if (!result?.ok) {
+        checked.disabled = false;
+        $("capInfo").textContent = "確認済みにできませんでした";
+        return;
+      }
+      await render();
+    });
+    row.append(checked);
+    list.append(row);
+  }
 }
 const capsDone = (r) => {
   if (r && r.ok) return render();

@@ -9,7 +9,7 @@ import { unlockAudit, RELOCK_JA } from "./unlock.js";
 import { context, liveUnlocks } from "./unlockstore.js";
 import { NOASK_MS, noAskRows, noAskAudit } from "./noask.js";
 import { liveNoAsks } from "./noaskstore.js";
-import { cleanCaps, yen } from "./purchase.js";
+import { cleanCaps, purchaseHost, yen } from "./purchase.js";
 import { writeCaps, capsState } from "./purchasestore.js";
 import { pendingOf, panelView } from "./approvals.js";
 import { chatAppend, scanGroup } from "./chat.js";
@@ -158,10 +158,12 @@ async function panelState() {
   const inGroup = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
   const noAsk = noAskRows(inGroup, await noAsksNow(), Date.now());
   const record = await currentDelegation();
+  const sites = delegationSites(await context());
   return {
+    purchaseSites: sites.filter(purchaseHost),
     bridgeWork, jobRequests,
     noAsk: noAsk.on, unlocked: unlocks.map(({ host, tabId, until }) => ({ host, tabId, until })),
-    delegationSites: delegationSites(await context()),
+    delegationSites: sites,
     delegation: record && { until: record.until, sites: [...new Set(record.hosts)].sort() },
     connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
     paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
@@ -184,6 +186,9 @@ async function setTimer(choice) {
 async function setCaps(m) {
   const caps = m.clear === true ? null : cleanCaps(m);
   if (!caps && m.clear !== true) return { ok: false, error: "choose a supported store and both spending limits in whole yen" };
+  if (caps && !delegationSites(await context()).includes(caps.merchant)) {
+    return { ok: false, error: "choose a store from the shared tab group" };
+  }
   await writeCaps(caps);
   await chatAppend({
     kind: "sys", text: caps ? "購入の上限を設定しました: " + caps.merchant + " ／ 1回 " + yen(caps.perOrder) + " ／ 24時間 " + yen(caps.perWindow) : "購入の上限を消しました。購入するには、店と金額の上限を設定してください",

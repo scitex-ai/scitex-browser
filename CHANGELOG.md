@@ -21,6 +21,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   store and both per-order and 24-hour limits in the side panel.
   Purchases are blocked by default and when any setting is missing or invalid.
 - Relay `restart` respects the operator's stop.
+- Bridge 0.4.29 can place a one-time order at a store selected from the shared
+  tabs when it can verify the total in yen and the same-site checkout. The
+  24-hour limit covers all stores. A repeated order stops until the operator
+  checks the outcome of the first attempt.
 
 ### Fixed
 
