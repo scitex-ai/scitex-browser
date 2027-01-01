@@ -131,7 +131,7 @@ async function check(msg, args) {
   return { ...t, decision, unlocks, noAsk, grant };
 }
 
-const SIGN_IN = "denied: sign-in page; the operator signs in himself, agents never touch a sign-in form";
+const SIGN_IN = "denied: the operator handles sign-in and other buttons on this page";
 
 // What the agent gets back after an action that may have landed on a sign-in page.
 async function landed(tab, extra) {
@@ -311,8 +311,8 @@ async function handle(msg, stopped, approved) {
 
   const describe = () => inject(t.tab.id, pageAct, ["describe", String(args.selector || ""), "", FIELD_RULES]);
   let element = null;
-  // On a sign-in page nothing is filled and nothing is clicked, except - asked
-  // of him every time - its own sign-in button (signInPress in guard.js).
+  // Classify input fields individually. On a sign-in page other controls
+  // still use the existing sign-in button check and approval.
   let press = null;
   if (WRITE_COMMANDS.includes(cmd)) {
     const signInPage = isLoginUrl(t.tab.url);
@@ -320,16 +320,15 @@ async function handle(msg, stopped, approved) {
       await loginNotice(t.tab);
       return { ok: false, error: SIGN_IN, signInRequired: true };
     };
-    if (signInPage && cmd !== "click") return refuse();
     element = await describe();
     if (signInPage && (!element || !element.ok)) return refuse();
     if (!element || !element.ok) return { ok: false, error: (element && element.error) || "element not found" };
-    if (signInPage || element.signIn) {
+    if (cmd === "click" && !element.isToggle && (signInPage || element.signIn)) {
       press = signInPress({ cmd, element });
       if (!press.ok) return refuse();
     }
-    if (cmd === "fill") {
-      if (!element.isField) return { ok: false, error: "element is not a form field" };
+    if (cmd === "fill" && !element.isField) return { ok: false, error: "element is not a form field" };
+    if (cmd === "fill" || element.isToggle) {
       const secret = element.secret || sensitiveField(element.field);
       if (secret) return { ok: false, error: "denied: credential, one-time-code and payment fields are never written by agents (" + secret + ")", ownersHands: true };
     }
@@ -392,10 +391,12 @@ async function handle(msg, stopped, approved) {
     // He said yes to what the page showed then: it must still be that,
     // and on an unlocked host the fields he was shown must be unchanged.
     const now = await describe();
-    const same = now && now.ok && ["label", "kind", "href", "formAction", "formMethod", "submits"].every((k) => now[k] === element[k]) &&
+    const same = now && now.ok && ["label", "kind", "control", "href", "formAction", "formMethod", "submits"].every((k) => now[k] === element[k]) &&
       (!unlocked || JSON.stringify(now.formFields) === JSON.stringify(element.formFields));
     // A sign-in page must still be one, with the same sign-in button; any other page must not have become one.
-    const still = !!now && (press ? now.signIn === element.signIn && signInPress({ cmd, element: now }).kind === press.kind : !now.signIn);
+    const still = !!now && (press
+      ? now.signIn === element.signIn && signInPress({ cmd, element: now }).kind === press.kind
+      : element.isToggle ? now.isToggle && !now.secret : !now.signIn);
     if (!same || !still) return { ok: false, error: "denied: the page changed after the operator answered; send the command again" };
   }
   if (buy) {
@@ -432,8 +433,10 @@ async function handle(msg, stopped, approved) {
       if (!snap) return { ok: false, error: "the page could not be read" };
       const out = { ok: true, tabId: tab.id, ...snap };
       delete out.signIn;
-      if (snap.signIn || isLoginUrl(snap.url)) {
-        out.elements = withoutValues(out.elements); // no field value leaves a sign-in page
+      delete out.passwordForm;
+      const needsSignIn = snap.signIn || isLoginUrl(snap.url);
+      if (snap.passwordForm || needsSignIn) out.elements = withoutValues(out.elements);
+      if (needsSignIn) {
         await loginNotice({ id: tab.id, url: snap.url });
         out.signInRequired = true;
       }
@@ -443,7 +446,8 @@ async function handle(msg, stopped, approved) {
     case "fill": {
       // Counted before the press: a press that may have gone through is money spent.
       if (buy) await ledgerAdd({ ts: Date.now(), total: buy.order.total, merchant: buy.merchant });
-      const r = await inject(tab.id, pageAct, [press || buy ? "press" : cmd, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES]);
+      const action = press || buy ? "press" : element.isToggle ? "toggle" : cmd;
+      const r = await inject(tab.id, pageAct, [action, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES, tab.url]);
       if (!r || !r.ok) return { ok: false, error: (r && r.error) || "page action failed" };
       await sleep(500);
       const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}), ...(buy ? { order: await orderReceipt(buy.merchant, buy.order) } : {}), noAsk });

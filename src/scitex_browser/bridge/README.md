@@ -34,7 +34,7 @@ window, and there is no agent command for it.
 | | Rule | Where |
 |---|---|---|
 | A | **Denylist.** Banking, payment, password-manager and sign-in-provider sites (tier 2) are refused on every command, though the tab sits in the group. Webmail, mail/account-console and cloud/developer-console sites (tier 1) are refused the same way until the owner himself allows one exact host for 30 minutes from the side panel (see "Owner-unlocked hosts"). The chat shows one line with the reason. | `denylist.js`, `authorize()` in `guard.js` |
-| B | **Secret fields.** Password, one-time-code and payment-card fields are never read and never filled; their values are `[HIDDEN]` in snapshots. Card-shaped numbers and labelled account numbers are masked in page text. A field named like a user name (`login`, `user id`, `user name`, ログイン) is a credential too, with one narrow exception since 0.4.9: a plain text input whose names match nothing else in the secret list, with no credential `autocomplete`, on a page that has no password input at all (hidden ones counted) and whose address is not a sign-in address, is an ordinary field (a public form asking for a "GitHub username"). Member, account and customer numbers, codes and card fields stay secret everywhere. On a page that shows a password box nothing is clicked or filled: the chat says 「このサイト（ホスト名）のログインが切れています」 and the operator signs in himself. | `FIELD_RULES`, `sensitiveField()`, `page.js` |
+| B | **Secret fields.** Password, one-time-code and payment-card fields are never read and never filled; their values are `[HIDDEN]` in snapshots. Card-shaped numbers and labelled account numbers are masked in page text. A field named like a user name (`login`, `user id`, `user name`, ログイン) is a credential too, with one narrow exception since 0.4.9: a plain text input whose names match nothing else in the secret list, with no credential `autocomplete`, on a page that has no password input at all (hidden ones counted) and whose address is not a sign-in address, is an ordinary field (a public form asking for a "GitHub username"). Member, account and customer numbers, codes and card fields stay secret everywhere. Ordinary fields on a page with a password box can be filled, selected or checked within the operator’s tab permissions. Passwords and login credentials stay protected. | `FIELD_RULES`, `sensitiveField()`, `page.js` |
 | C | **Money, sending, publishing and irreversible actions** (pay, buy, apply, confirm, cancel, delete, transfer, renew, change of holder, any POST form submit, any button inside a dialog that is not plainly its way out, …; Japanese and English words on the element, and the address behind a link or a navigation) are asked with **one yes/no line in the chat**. Unanswered for 120 seconds means no. | `confirmReason()` |
 
 There is no setting, storage key, configuration entry or command-line flag
@@ -126,10 +126,10 @@ The answer is accepted from the side panel page only.
 
 ## Sign-in pages: one press, asked every time
 
-Signing in is the owner's. On a sign-in page (a sign-in address, or any page
-that shows a password box) an agent fills nothing, reads no field value and
-clicks nothing, with one exception since 0.4.4: it may press the page's own
-sign-in button, so that the browser submits what it has saved.
+The operator signs in. Since 0.4.20, ordinary fields such as a name,
+address, phone number, contact email, selection or checkbox can still be
+edited within the operator’s tab permissions. Login credentials and payment
+fields stay protected. The operator still approves a sign-in button press.
 
 - **Asked every time.** `--allow-write click SELECTOR` on that button raises
   the yes/no question, naming the site: 「[www.example.com] ボタン「ログイン」を
@@ -144,14 +144,11 @@ sign-in button, so that the browser submits what it has saved.
   (or exactly a passkey phrase such as 「パスキーでログイン」); no other button has
   that label; and it is in the form holding the page's single visible password
   box (or, on a page built without `<form>`, the page has exactly one password
-  box, outside any form). A form with two password boxes (sign-up, password
-  change) is refused.
-- **Unchanged.** No fill on any field of a sign-in page. No click on anything
-  else there (password reset, "show password", account creation, "next").
-  `snapshot` of a sign-in page returns no field value at all, the login id
-  included. Banking, payment, password-manager and sign-in-provider hosts
-  (accounts.google.com, entra.microsoft.com, ...) are refused before any of
-  this, for this click too.
+  box, outside any form). The sign-in exception applies only to controls
+  associated with a single password box.
+- A snapshot of a sign-in page masks field values. Approval questions
+  keep protected field values out of the panel. Other buttons on a sign-in
+  page remain for the operator.
 
 **What a scripted click can and cannot do.** The press is `element.click()`
 from `chrome.scripting`: a synthetic event, not a user gesture. Chrome fills a
@@ -273,7 +270,7 @@ Rules, and where they are enforced (all in the extension):
   the browser's current tabs, on arrival and again immediately before acting.
 - **Secret fields unchanged.** Password, one-time-code and card fields are
   still never read or filled, snapshots still show `[HIDDEN]`, and a page that
-  shows a password box is still not touched. A secret field's value is not
+  shows a password box still protects its credentials. A secret field's value is not
   shown in the yes/no line either.
 - **Audit.** `owner-unlock` and `owner-relock` (with the reason) are written
   to the browser host's `audit.jsonl`; a command that ran on an unlocked host

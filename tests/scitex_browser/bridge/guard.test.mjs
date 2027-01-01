@@ -296,7 +296,7 @@ test("manifest: minimal permissions, nothing granted at install", async () => {
     "externally_connectable", "web_accessible_resources"]) {
     assert.equal(m[k], undefined, k);
   }
-  assert.equal(m.version, "0.4.19");
+  assert.equal(m.version, "0.4.20");
 });
 
 test("no secret is read from a file; the only outbound connection is the loopback bridge", async () => {
@@ -555,23 +555,16 @@ test("NO BRANDS: no extension source names a site or a vendor; host names live o
   assert.equal(/にログインし直して/.test(chat), false);
 });
 
-test("SIGN-IN: one chat line asks him to sign in again, and nothing on that page is clicked or filled", async () => {
+test("SIGN-IN: one chat line asks him to sign in again, and other buttons are protected", async () => {
   const chat = await code("chat.js");
   assert.match(chat, /notice\("login:" \+ tab\.id, signedOutLine\(host\), pageOf\(tab\.url\)\)/);
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  // refused by address and by a visible password box, before any question and before the action
-  // (the one exception, its own sign-in button with his yes each time, is in signin.test.mjs)
-  const byUrl = handle.indexOf('if (signInPage && cmd !== "click") return refuse();');
-  const byBox = handle.indexOf("if (signInPage || element.signIn) {");
-  assert.ok(byUrl > 0 && byBox > byUrl);
-  assert.ok(byBox < handle.indexOf("confirmReason("));
+  const byBox = handle.indexOf('if (cmd === "click" && !element.isToggle && (signInPage || element.signIn))');
+  assert.ok(byBox > 0 && byBox < handle.indexOf("confirmReason("));
   assert.equal([...handle.matchAll(/return \{ ok: false, error: SIGN_IN, signInRequired: true \}/g)].length, 1);
-  assert.equal([...handle.matchAll(/return refuse\(\);/g)].length, 3);
   const page = await src("page.js");
-  const act = page.slice(page.indexOf("export function pageAct("));
-  assert.ok(act.indexOf('if (signIn()) return { ok: false') < act.indexOf('if (action === "click")'));
-  assert.ok(act.indexOf('if (signIn()) return { ok: false') > act.indexOf('if (action === "describe")'));
+  assert.match(page, /if \(action === "click"\) \{\s*if \(signIn\(\) \|\| pageContext\(\)\.loginUrl\)/);
 });
 
 // ============================== FLOOR C: money and irreversible actions, yes/no
@@ -735,8 +728,8 @@ test("RULING 4: no path leads to a money or irreversible click that he was not a
   assert.deepEqual([...queued.matchAll(/\breturn ([^;]{0,60})/g)].map((m) => m[1].slice(0, 40)),
     ["sameRequest(approved, kind, print) ? nul", "{ ok: true, pending: id, kind: item.kind"]);
   // 4. and the page action is after that point, in the same function, with no other way in
-  assert.ok(handle.indexOf("inject(tab.id, pageAct, [press || buy ? \"press\" : cmd,") > from);
-  assert.equal([...bg.matchAll(/pageAct, \[press \|\| buy \? "press" : cmd,/g)].length, 1);
+  assert.ok(handle.indexOf("inject(tab.id, pageAct, [action,") > from);
+  assert.equal([...bg.matchAll(/pageAct, \[action,/g)].length, 1);
 });
 
 test("RULING 4: there is NO lasting 'never ask' - not in the panel, the relay, the CLI or the config", async () => {

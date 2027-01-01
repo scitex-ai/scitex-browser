@@ -25,7 +25,7 @@
 //       only by the owner's own button in the side panel, for one exact host
 //       on one tab, for 30 minutes (unlock.js);
 //   (B) credential, one-time-code and payment-card fields are never read or
-//       filled, and a page showing a password box is never clicked or filled
+//       filled, including when ordinary fields on the same page can be edited
 //       (sensitiveField, FIELD_RULES; applied in page.js and background.js);
 //   (C) money is confirmed by him with one yes/no line (confirmReason), each
 //       one by itself, always. Irreversible actions, form submissions and

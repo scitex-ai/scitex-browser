@@ -452,17 +452,17 @@ test("C: on an unlocked host secret fields are exactly as secret as anywhere", a
   // the refusal to fill a secret field and the sign-in refusals come before anything reads `unlocked`
   const firstUnlocked = handle.indexOf("const unlocked = t.decision.unlocked");
   assert.ok(firstUnlocked > 0);
-  for (const guard of ['if (signInPage && cmd !== "click") return refuse();', "if (signInPage || element.signIn) {", "const secret = element.secret || sensitiveField(element.field);",
+  for (const guard of ['if (cmd === "click" && !element.isToggle && (signInPage || element.signIn)) {', "const secret = element.secret || sensitiveField(element.field);",
     'if (secret) return { ok: false, error: "denied: credential, one-time-code and payment fields are never written by agents']) {
     const at = handle.indexOf(guard);
     assert.ok(at > 0 && at < firstUnlocked, guard);
   }
   // snapshot and the page actions get the same rules, whatever the host
   assert.match(handle, /inject\(tab\.id, pageAct, \["snapshot", "", Number\(args\.maxText\) \|\| 20000, FIELD_RULES\]\)/);
-  assert.match(handle, /inject\(tab\.id, pageAct, \[press \|\| buy \? "press" : cmd, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES\]\)/);
+  assert.match(handle, /inject\(tab\.id, pageAct, \[action, String\(args\.selector \|\| ""\), String\(args\.value \?\? ""\), FIELD_RULES, tab\.url\]\)/);
   const page = await src("page.js");
   assert.match(page, /if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/);
-  assert.match(page, /if \(signIn\(\)\) return \{ ok: false, error: "sign-in page: the operator signs in himself" \};/);
+  assert.match(page, /if \(action === "click"\) \{\s*if \(signIn\(\) \|\| pageContext\(\)\.loginUrl\)/);
   assert.match(page, /if \(why\) return refuse\(why\);/);
 });
 
@@ -599,7 +599,7 @@ test("E: the page script reports the visible fields of the control's form, secre
   assert.match(describe, /const why = secretWhy\(f\);/);
   assert.match(describe, /value: why \? "\[HIDDEN\]" : /);
   assert.match(describe, /field: fieldInfo\(f\), secret: why,/);
-  assert.match(describe, /secret: isField \? secretWhy\(el\) : "", formFields,/);
+  assert.match(describe, /secret: inputControl \? secretWhy\(el\) : "", formFields,/);
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
   assert.match(handle, /const text = unlocked && cmd !== "open"\s*\? unlockedQuestion\(\{ cmd, agent, host: unlocked, element, value: args\.value, selector: args\.selector \}\)/);

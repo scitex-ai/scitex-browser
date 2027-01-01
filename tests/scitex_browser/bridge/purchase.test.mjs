@@ -186,7 +186,7 @@ test("CARD: a page asking for card or bank details is the owner's hands; such fi
     assert.notEqual(sensitiveField(f), "", JSON.stringify(f));
   }
   const pageJs = await src("page.js");
-  assert.match(pageJs, /if \(onSignIn\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/); // snapshot
+  assert.match(pageJs, /if \(passwordForm\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/); // snapshot
   assert.match(pageJs, /if \(why\) return refuse\(why\);/); // fill, in the page
   assert.match(cache["background.js"], /never written by agents \(" \+ secret \+ "\)", ownersHands: true \};/); // fill, in the worker
   assert.ok(new RegExp(MERCHANTS[M].page.cardIdent, "i").test("cardNumber") && new RegExp(FIELD_RULES.ident, "i").test("cardNumber"));
@@ -247,8 +247,8 @@ test("ONE YES = ONE ORDER: read again just before the press; any difference canc
   assert.ok(again > handle.lastIndexOf("t = await check(msg, args);") && again < handle.indexOf("switch (cmd)"));
   assert.match(handle, /if \(!again\.buy \|\| again\.buy\.merchant !== buy\.merchant \|\| orderKey\(again\.buy\.order\) !== orderKey\(buy\.order\)\) \{\s*return \{ ok: false, error: "denied: the order changed after the operator answered; nothing was pressed" \};/);
   // one press, of a real button, counted against the cap before it is made
-  assert.match(handle, /if \(buy\) await ledgerAdd\(\{ ts: Date\.now\(\), total: buy\.order\.total, merchant: buy\.merchant \}\);\s*const r = await inject\(tab\.id, pageAct, \[press \|\| buy \? "press" : cmd, /);
-  assert.equal([...handle.matchAll(/inject\(tab\.id, pageAct, \[press/g)].length, 1);
+  assert.match(handle, /if \(buy\) await ledgerAdd\(\{ ts: Date\.now\(\), total: buy\.order\.total, merchant: buy\.merchant \}\);\s*const action = press \|\| buy \? "press" [^;]+;\s*const r = await inject\(tab\.id, pageAct, \[action, /);
+  assert.equal([...handle.matchAll(/inject\(tab\.id, pageAct, \[action/g)].length, 1);
   assert.equal(/for \(|while \(/.test(handle.slice(handle.indexOf('case "click":'), handle.indexOf('case "wait":'))), false);
   assert.match(cache["page.js"], /if \(action === "press"\) \{\s*const button = tag === "BUTTON" \|\| \(tag === "INPUT" && \["submit", "button", "image"\]\.includes\(type\)\);/);
 });

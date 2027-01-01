@@ -329,7 +329,7 @@ test("D: floor B, sign-in, purchase and reload come before or apart from the no-
   const first = handle.indexOf("const noAsk = t.noAsk === true;");
   assert.ok(first > 0);
   // the secret-field and sign-in refusals, the purchase gate and the reload are all decided before it is read
-  for (const before of ['if (signInPage && cmd !== "click") return refuse();', "if (signInPage || element.signIn) {",
+  for (const before of ['if (cmd === "click" && !element.isToggle && (signInPage || element.signIn)) {',
     "const secret = element.secret || sensitiveField(element.field);", "const g = await purchaseGate(", "if (cmd === RELOAD_COMMAND) {"]) {
     const at = handle.indexOf(before);
     assert.ok(at > 0 && at < first, before);

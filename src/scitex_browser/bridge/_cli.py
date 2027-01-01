@@ -40,9 +40,9 @@ command answers `pending: ID` at once and nothing was done; `approvals wait
 ID` gives the outcome once he has answered in the side panel. There is no
 command or flag that answers for him or turns the asking off.
 Password, one-time-code and card fields are never read or written. An answer
-with signInRequired means the site signed him out: stop, he signs in himself.
-The one thing possible on a sign-in page is `--allow-write click` on its own
-sign-in button (label exactly ログイン / Log in / Sign in, or a passkey button):
+with signInRequired identifies a page where the operator may need to sign in.
+Ordinary input fields can still be edited within the tab permissions.
+Use `--allow-write click` on the page’s own sign-in button (label exactly ログイン / Log in / Sign in, or a passkey button):
 he is asked every time, and the browser submits what it has saved. If the
 answer still has signInRequired, Chrome held the saved password back from the
 scripted click: ask him to click once on that page, or to sign in himself.

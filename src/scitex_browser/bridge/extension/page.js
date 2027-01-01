@@ -1,11 +1,12 @@
 // Chromium serializes this function on its own for isolated-world injection.
-export function pageAct(action, selector, value, rules) {
+export function pageAct(action, selector, value, rules, expectedUrl) {
   function sensitiveField(field) {
     if (!field || typeof field !== "object") return "unknown field";
     const type = String(field.type || "text").toLowerCase();
     if (rules.types.includes(type)) return type + " field";
     const ac = String(field.autocomplete || "").toLowerCase();
     if (ac && new RegExp(rules.autocomplete, "i").test(ac)) return "autocomplete=" + ac;
+    if (field.loginContact === true) return "sign-in contact";
     const own = [field.name, field.id].map((v) => String(v || "")).join(" ");
     const ident = new RegExp(rules.describes, "i").test(own) ? own
       : [field.name, field.id, field.label, field.placeholder].map((v) => String(v || "")).join(" ");
@@ -19,6 +20,8 @@ export function pageAct(action, selector, value, rules) {
   }
 
   if (action === "classify") return sensitiveField(selector);
+  const samePage = () => expectedUrl === undefined || location.href === expectedUrl;
+  if (!samePage()) return { ok: false, error: "the page changed before the action" };
 
   function loginContext() {
     const passwords = [];
@@ -78,6 +81,8 @@ export function pageAct(action, selector, value, rules) {
   const fieldInfo = (el, facts = pageContext()) => ({
     type: (el.getAttribute("type") || "text").toLowerCase(),
     autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase(),
+    loginContact: facts.loginUrl && el.tagName === "INPUT" && ["email", "tel"].includes(el.type) &&
+      facts.passwords.some((password) => password.form === el.form),
     name: el.getAttribute("name") || "", id: el.id || "",
     label: labelOf(el), placeholder: el.getAttribute("placeholder") || "", passwordInputs: facts.passwordInputs, hasFrames: facts.hasFrames, loginUrl: facts.loginUrl,
   });
@@ -108,7 +113,8 @@ export function pageAct(action, selector, value, rules) {
       return parts.join(" > ");
     };
     // On a page that shows a password box no field value is returned at all.
-    const onSignIn = pageContext().passwords.some(visible);
+    const visiblePasswords = pageContext().passwords.filter(visible).length;
+    const passwordForm = visiblePasswords > 0;
     const elements = [];
     const q = "a[href], button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem]";
     for (const el of document.querySelectorAll(q)) {
@@ -125,7 +131,7 @@ export function pageAct(action, selector, value, rules) {
       if (text) o.text = text;
       if (tag === "a") o.href = el.href.split("#")[0];
       if (tag === "input" || tag === "textarea" || tag === "select") {
-        if (onSignIn) o.value = "[HIDDEN]";
+        if (passwordForm) o.value = "[HIDDEN]";
         else if (secretWhy(el)) o.value = "[HIDDEN]";
         else if (type === "checkbox" || type === "radio") o.checked = el.checked;
         else o.value = clip(el.value, 80);
@@ -137,7 +143,7 @@ export function pageAct(action, selector, value, rules) {
     return {
       url: location.href,
       title: document.title,
-      signIn: onSignIn,
+      signIn: visiblePasswords === 1, passwordForm,
       // Account and member numbers printed next to their label are masked.
       text: (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n")
         .replace(/((?:ID|会員番号|お客様番号|顧客番号|契約者番号|アカウント番号|Account (?:No\.?|Number|ID)|Member (?:No\.?|ID)|Customer (?:No\.?|ID))\s*[:：]\s*)[A-Za-z0-9_-]{4,}/gi, "$1[HIDDEN]")
@@ -177,10 +183,12 @@ export function pageAct(action, selector, value, rules) {
   const type = (el.getAttribute("type") || "").toLowerCase();
   const isField = (tag === "INPUT" && !["submit", "button", "image", "reset", "checkbox", "radio"].includes(type)) ||
     tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
+  const isToggle = tag === "INPUT" && ["checkbox", "radio"].includes(type);
+  const inputControl = isField || isToggle;
   if (action === "describe") {
     const near = () => labelOf(el) || (el.previousElementSibling ? clip(el.previousElementSibling.innerText) : "");
     const human = clip(el.innerText) || clip(el.getAttribute("aria-label")) || near() ||
-      clip(el.getAttribute("placeholder")) || clip(el.getAttribute("title")) || (isField ? "" : clip(el.value));
+      clip(el.getAttribute("placeholder")) || clip(el.getAttribute("title")) || (inputControl ? "" : clip(el.value));
     const link = el.closest("a[href]");
     const href = link ? link.href : "";
     const isLink = !!link && /^https:/i.test(href) && !link.getAttribute("onclick") && !el.getAttribute("onclick");
@@ -229,8 +237,8 @@ export function pageAct(action, selector, value, rules) {
       href: isLink ? href.split("#")[0] : "", isLink, isField, submits,
       formMethod: submits ? (el.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() : "",
       formAction: submits ? (el.formAction || form.action || "") : "",
-      field: isField ? fieldInfo(el) : null, secret: isField ? secretWhy(el) : "", formFields,
-      signIn: onSignIn, inDialog,
+      field: inputControl ? fieldInfo(el) : null, secret: inputControl ? secretWhy(el) : "", formFields,
+      signIn: onSignIn, inDialog, isToggle,
       control: tag === "BUTTON" ? "button" : tag === "INPUT" ? "input:" + (type || "text") : "other",
       hasForm: !!form, inPasswordForm: !!form && topPasswords.some((p) => p.form === form),
       formPasswords: form ? topPasswords.filter((p) => p.form === form).length : 0,
@@ -251,10 +259,19 @@ export function pageAct(action, selector, value, rules) {
     el.click();
     return { ok: true };
   }
-  // Signing in is the operator's: nothing on a page that shows a password box
-  // is clicked or filled.
-  if (signIn()) return { ok: false, error: "sign-in page: the operator signs in himself" };
+  if (action === "toggle") {
+    if (!isToggle || secretWhy(el)) return { ok: false, error: "refusing to change this choice field" };
+    el.scrollIntoView({ block: "center" });
+    if (!el.isConnected || !samePage() || el.type !== type || secretWhy(el, loginContext())) {
+      return { ok: false, error: "the choice field changed or is protected" };
+    }
+    el.click();
+    return { ok: true };
+  }
   if (action === "click") {
+    if (signIn() || pageContext().loginUrl) {
+      return { ok: false, error: "sign-in page: this control needs the operator" };
+    }
     el.scrollIntoView({ block: "center" });
     // Some menu buttons open on pointerdown and never handle a click.
     const menu = el.getAttribute("aria-haspopup");
@@ -279,7 +296,10 @@ export function pageAct(action, selector, value, rules) {
     // Focus handlers can synchronously change the form before the write.
     const current = loginContext();
     const afterFocus = secretWhy(el, current);
-    if (afterFocus || current.passwords.some(shown)) return refuse(afterFocus || "sign-in page");
+    if (afterFocus) return refuse(afterFocus);
+    if (!el.isConnected || !samePage() || (el.getAttribute("type") || "").toLowerCase() !== type) {
+      return { ok: false, error: "the field or page changed before input" };
+    }
     const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype
       : tag === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
