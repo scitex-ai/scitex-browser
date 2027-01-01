@@ -91,7 +91,7 @@ export async function purchaseGate({ tab, element, inject, delegated = false }) 
   const reviewed = merchantOf(tab.url);
   const merchant = new URL(tab.url).hostname;
   const oc = orderControl({ cmd: "click", url: tab.url, element, delegated, generic: true });
-  if (!oc.order && (!element || element.isLink === true || element.isToggle)) return {};
+  if (!oc.order && (!element || (element.isLink === true && (reviewed || !lastStep(element))) || element.isToggle)) return {};
 
   const inspect = (cfg) => inject(tab.id, pageOrder, [cfg]).catch(() => null);
   if (!oc.order && !reviewed) {

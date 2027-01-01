@@ -456,3 +456,21 @@ test("a pending attempt still prevents a duplicate after the spending window", a
   // Assert
   assert.deepEqual([blocked, checked, retried], [PENDING_ORDER, { ok: true }, true]);
 });
+
+for (const [label, refused] of [
+  ["注文内容を確定する", true], ["確定する", true], ["購入を完了する", true], ["Confirm and pay", true],
+  ["お支払いについて", false], ["ご注文の流れ", false], ["注文履歴", false], ["Order history", false],
+]) {
+  test(`GATE: the link "${label}" on an unlisted checkout is ${refused ? "refused" : "followed"}`, async () => {
+    // Arrange
+    globalThis.chrome = fakeChrome({});
+    const tab = { id: 1, url: "https://shop.example/checkout/review" };
+    const element = button({ label, isLink: true, kind: "link", control: "a", href: "https://shop.example/checkout/review#", formAction: "", submits: false });
+
+    // Act
+    const result = await purchaseGate({ tab, element, inject: async () => page({ totals: [980] }), delegated: true });
+
+    // Assert
+    assert.deepEqual(result, refused ? { refuse: PURCHASE_CAPS_REQUIRED } : {});
+  });
+}

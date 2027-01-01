@@ -106,6 +106,9 @@ export function payingRoute(url) {
 // checkout or shows any total. Used for the limits only, never to read an order.
 export const ANY_TOTAL = "(?:ご?注文|お?支払い?|ご?請求|購入|総)?(?:合計|総額|金額)(?:金額|額)?|ご?請求額|(?:grand |order |sub)?total|(?:total |amount )(?:due|to pay)";
 const LAST_WORD = /確定|完了|実行|^(?:次へ|進む|送信|はい|ok|yes|next|continue|confirm|submit|complete|finish|done)(?:$|[^a-z])/i;
+// A link can carry the order, too: a store's script hangs on it. Most links that
+// speak of paying only lead to a page about it, so here the last step must be named.
+const ORDERING_LINK = /確定|完了|実行|する$|(?:confirm|complete|submit|place|finish).*(?:pay|purchase|order|checkout|subscription)|(?:order|buy|pay|subscribe|book|upgrade|renew) now|confirm and/i;
 export function lastStep(element) {
   return [element?.label, element?.named].map(norm).some((n) => LAST_WORD.test(n));
 }
@@ -125,8 +128,9 @@ export function orderControl({ cmd, url, element, delegated = false, generic = f
   if (element.isToggle) return { order: false };
   const destination = element.formAction || element.href;
   const merchant = merchantOf(url);
-  const paying = (merchant || delegated || generic) && element.isLink !== true &&
-    (names.some((n) => PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n))) ||
+  const link = element.isLink === true;
+  const paying = (merchant || delegated || generic) && !(link && merchant) &&
+    (names.some((n) => PAYING.test(n) && !VIEWING.test(n) && !(merchant && PROCEED.test(n)) && (!link || (n.length <= 40 && ORDERING_LINK.test(n)))) ||
       (!merchant && String(element.formMethod || "").toLowerCase() === "post" && payingRoute(destination)));
   if (!exact && !paying && !names.some((n) => ORDER_LIKE.test(n)) && !purchaseUrl(destination)) return { order: false };
   if (!merchant && !delegated && !generic) return refuse("placing an order is possible only on a merchant on the reviewed list; this is the owner's");
