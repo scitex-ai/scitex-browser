@@ -7,6 +7,7 @@ import { tell } from "./attention.js";
 import { LINK, cleanChatText, reloadGo } from "./guard.js";
 import { auditKeep, auditTake } from "./unlockstore.js";
 import { cleanFiles } from "./files.js";
+import { currentDelegation } from "./delegationstore.js";
 import { BRIDGE_PORT } from "./config.js";
 import { chatAppend, chatDelivered, chatReadBy, scanGroup } from "./chat.js";
 import { VERSION, isPaused, run } from "./background.js";
@@ -79,7 +80,7 @@ function pushUnlocks(unlocks) {
 }
 
 function pushNoAsks(noAsks) {
-  if (linkOpen()) ws.send(JSON.stringify({ type: "no-asks", noAsks }));
+  if (linkOpen()) ws.send(JSON.stringify({ type: "no-asks", noAsks, delegated: noAsks }));
 }
 
 async function ownerAudit(rec) {
@@ -119,6 +120,7 @@ async function connect(pairing, secret) {
     }
     if (msg.type === "welcome") {
       if (secret) await chrome.storage.local.set({ pairSecret: secret, pairedAt: Date.now() });
+      await currentDelegation("relay reconnected");
       pdfRelay = msg.savePdf === true;
       connected = true;
       lastLink = "paired and connected";
@@ -179,6 +181,7 @@ async function connect(pairing, secret) {
     if (ws === sock) {
       ws = null;
       connected = false;
+      currentDelegation("relay disconnected").catch(() => {});
       pdfRelay = false;
       clearInterval(keepalive);
       paint().catch(() => {});

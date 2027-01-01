@@ -47,6 +47,11 @@ function isSendingUrl(url) {
 }
 
 export function navigationConfirmation(url) {
+  const route = actionRoute(url);
+  // An order history or receipt is a page you read. A commit URL must
+  // identify the action itself, not just refer to an order.
+  if (route !== null && /^\/(?:[^/?#]+\/)*(?:orders?|order[-_]?(?:history|details?)|purchase[-_]?history|receipts?|invoices?)(?:[/?#]|$)/i.test(route) &&
+      !/(?:^|[/?#&=])(?:buy|pay|purchase|send|publish|confirm|commit|submit|checkout|cancel|delete)(?:[/?#&=]|$)/i.test(route)) return "";
   if (isMoneyUrl(url)) return "money or irreversible page";
   return isSendingUrl(url) ? "sending or publishing" : "";
 }
@@ -59,19 +64,19 @@ export function navigationConfirmation(url) {
 // noAsk: exactly true while his no-ask covers the tab (noask.js).
 // Money and identifiable sending or publishing always require approval.
 // Returns "" when no confirmation is needed, else the reason shown to him.
-export function confirmReason({ cmd, targetUrl, element, noAsk = false }) {
+export function confirmReason({ cmd, targetUrl, element, noAsk = false, delegated = false }) {
   const quiet = noAsk === true;
-  if (cmd === "open" || cmd === "new-tab") return navigationConfirmation(targetUrl);
+  if (cmd === "open" || cmd === "new-tab") return delegated === true ? "" : navigationConfirmation(targetUrl);
   if (cmd === "fill") return ""; // typing changes nothing by itself; secret fields are refused elsewhere
   if (cmd !== "click") return "";
   if (!element || typeof element !== "object") return "unknown element"; // cannot tell: ask
   // Ticking a box or a radio commits nothing; the form's submit is what is asked.
   if (/^input:(checkbox|radio)$/.test(String(element.control || "")) && element.inDialog !== true) return "";
   const label = String(element.label || "");
-  if (MONEY.test(label)) return "money or irreversible action";
-  if (SENDING.test(label)) return "sending or publishing";
+  if (MONEY.test(label) && delegated !== true) return "money or irreversible action";
+  if (SENDING.test(label) && delegated !== true) return "sending or publishing";
   if (element.isLink === true) {
-    return element.href ? navigationConfirmation(element.href) : "";
+    return element.href && delegated !== true ? navigationConfirmation(element.href) : "";
   }
   // The button that goes on from a dialog is where a page commits: asked, whatever
   // it is called, unless its label is plainly the way out.
@@ -79,8 +84,8 @@ export function confirmReason({ cmd, targetUrl, element, noAsk = false }) {
   if (ACTION.test(label) && !quiet) return "action that changes something";
   if (element.submits === true) {
     if (String(element.formMethod || "").toLowerCase() === "post" && !quiet) return "form submission";
-    if (element.formAction && isMoneyUrl(element.formAction)) return "money or irreversible action";
-    if (element.formAction && isSendingUrl(element.formAction)) return "sending or publishing";
+    if (delegated !== true && element.formAction && isMoneyUrl(element.formAction)) return "money or irreversible action";
+    if (delegated !== true && element.formAction && isSendingUrl(element.formAction)) return "sending or publishing";
   }
   return "";
 }

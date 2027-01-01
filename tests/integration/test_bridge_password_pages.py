@@ -208,3 +208,33 @@ def test_background_shared_tab_accepts_ordinary_input(password_page, job_browser
         protected["ok"],
         tab.locator("#protected").input_value(),
     ) == (False, True, "Sample Name", False, "")
+
+
+@pytest.mark.parametrize(
+    "path, password_kind, editable",
+    [
+        ("register", "new-password", True),
+        ("login", "current-password", False),
+        ("register", "current-password", False),
+    ],
+)
+def test_only_registration_forms_allow_the_account_id(
+    password_page, path, password_kind, editable
+):
+    # Arrange
+    tab, open_page, run = password_page
+    open_page(
+        '<form><label>Shop ID <input id="user" autocomplete="username"></label>'
+        f'<input type="password" autocomplete="{password_kind}">'
+        f'<input type="password" autocomplete="{password_kind}"></form>',
+        path,
+    )
+
+    # Act
+    answer = run("fill", "#user", "sample-id")
+
+    # Assert
+    assert (answer.get("ok"), tab.locator("#user").input_value()) == (
+        editable,
+        "sample-id" if editable else "",
+    )

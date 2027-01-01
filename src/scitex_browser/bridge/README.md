@@ -33,20 +33,18 @@ window, and there is no agent command for it.
 
 | | Rule | Where |
 |---|---|---|
-| A | **Denylist.** Banking, payment, password-manager and sign-in-provider sites (tier 2) are refused on every command, though the tab sits in the group. Webmail, mail/account-console and cloud/developer-console sites (tier 1) are refused the same way until the owner himself allows one exact host for 30 minutes from the side panel (see "Owner-unlocked hosts"). The chat shows one line with the reason. | `denylist.js`, `authorize()` in `guard.js` |
+| A | **Denylist.** Banking, payment, password-manager and sign-in-provider sites (tier 2) are refused on every command, though the tab sits in the group. Shared webmail and console tabs follow the ordinary tab rules. The chat shows one line with the reason. | `denylist.js`, `authorize()` in `guard.js` |
 | B | **Secret fields.** Password, one-time-code and payment-card fields are never read and never filled; their values are `[HIDDEN]` in snapshots. Card-shaped numbers and labelled account numbers are masked in page text. A field named like a user name (`login`, `user id`, `user name`, ログイン) is a credential too, with one narrow exception since 0.4.9: a plain text input whose names match nothing else in the secret list, with no credential `autocomplete`, on a page that has no password input at all (hidden ones counted) and whose address is not a sign-in address, is an ordinary field (a public form asking for a "GitHub username"). Member, account and customer numbers, codes and card fields stay secret everywhere. Ordinary fields on a page with a password box can be filled, selected or checked within the operator’s tab permissions. Passwords and login credentials stay protected. | `FIELD_RULES`, `sensitiveField()`, `page.js` |
-| C | **Money, sending, publishing and irreversible actions** (pay, buy, apply, confirm, cancel, delete, transfer, renew, change of holder, any POST form submit, any button inside a dialog that is not plainly its way out, …; Japanese and English words on the element, and the address behind a link or a navigation) are asked with **one yes/no line in the chat**. Unanswered for 120 seconds means no. | `confirmReason()` |
+| C | **Money, sending, publishing and irreversible actions** (pay, buy, apply, confirm, cancel, delete, transfer, renew, change of holder, any POST form submit, any button inside a dialog that is not plainly its way out, …; Japanese and English words on the element, and the address behind a link or a navigation) ask with **one yes/no line in the chat** outside a matching delegation. Unanswered for 120 seconds means no. | `confirmReason()` |
 
-There is no setting, storage key, configuration entry or command-line flag
-that removes A or B, for anybody. The one exception is stated in the next
-section: the owner's own 30-minute unlock of a tier-1 host, which no agent,
-page, chat text, relay request or command-line flag can make.
+The operator shares a tab by putting it in the group. The Bridge still
+enforces the site and field rules above. A registration form can accept a
+new account ID marked `autocomplete=username` when the same form sets a new
+password. Sign-in IDs remain protected.
 
-For C nothing silences the question, for any length of time. Before 0.4.8 he
-could answer 「この会話中は聞かない」; on 2026-12-06 that let a scripted final
-confirmation of a change of domain holder through unasked, and it is removed
-together with everything that fed it. Every money or irreversible action is
-its own item, answered by itself.
+The operator can delegate selected sites for 30 minutes from the side panel.
+Agents must get the operator’s instruction before buying, sending or publishing,
+including while the tool skips its confirmation for a selected site.
 
 ### The approvals queue (0.4.8)
 
@@ -212,7 +210,7 @@ code (`purchase.js`, `purchasestore.js`, `orderpage.js`) with a test
   ご注文を確定する / Place your order, on a real button, with one or two such
   buttons on the page. 今すぐ買う / 1-Click style buying is refused. On the
   order confirmation page nothing except that button is pressed.
-- **The question.** Asked every time, as its own item in the queue; no
+- **The question.** Outside a matching delegation, each order gets its own item in the queue; no
   timer and no site permission answers it. It is built by the extension from the
   merchant's page: item titles, quantities, total, delivery address, and the
   caps. If any of these cannot be read as exactly one thing, the order is
@@ -241,61 +239,55 @@ corrected from a `snapshot` of that page. Also unverified: whether Amazon
 accepts a scripted click on the order button, and card boxes inside
 cross-origin frames are not seen by the card-box check.
 
-## Owner-unlocked hosts (mail and console sites)
+## Delegate selected sites for 30 minutes
 
-The denylist is the default against an agent that a web page has talked into
-something. It is not a ceiling on the owner. It has two tiers:
+The side panel lists eligible sites in **SciTeX Agents** once, with every box
+checked initially. Uncheck any site you want to leave out and press
+「全部任せる」. 「やめる」 ends the delegation early. Chrome restart or relay
+reconnect also ends it.
 
-| Tier | Sites | Who can lift it |
-|---|---|---|
-| 1 | webmail, mail/account consoles, cloud and developer consoles | The owner, for one exact host on one tab, for 30 minutes, with a button in the side panel |
-| 2 | banking, payments, password managers, sign-in providers and identity administration (`entra.microsoft.com`); any address that cannot be parsed; any host that matches a rule of both tiers | Nobody. The tier-1 button does not offer it and a record written for it covers nothing. A later opt-in for tier 2 would be a separate control with its own warning and its own review (`PANEL_GESTURE_TIERS` in `guard.js`). |
+- Agent-opened tabs in the group can be operated. They skip confirmation only on sites the operator checked.
+- Navigating to an unchecked site restores confirmation. The new site appears in the panel and can be checked for the time left. Returning to a checked site restores its delegation.
 
-What the owner sees:
+With a current delegation, `save-pdf` saves a shown PDF or a supported
+same-site PDF link to Downloads. `capture-page` scrolls a shared page to load
+it and saves one PNG to Downloads without printing. Both return the filename.
+Update the extension and relay together.
 
-1. He puts the tab (say a mail control panel) in the group
-   "SciTeX Agents". An agent command on it is refused with
-   `denied: mail/account console — the owner can allow it for 30 min from the side panel`.
-2. The side panel shows, under the header, a row with the host and the button
-   「このサイトをエージェントに操作させる（30分）」. He presses it.
-3. The row becomes 「操作を許可中: mail.example.com（残り 30 分）」 with a
-   「やめる」 button. The agent can now read and operate that tab.
-4. Before every fill and every click that is not a plain link, a yes/no line
-   appears in the chat showing what would be sent: the control's label and the
-   visible fields of its form with their values (for a fill: the field's label
-   and the value). Each is its own item in the queue. If the fields change
-   between the request and his yes, or after it, the action is refused.
-5. It ends after 30 minutes, or earlier when he presses 「やめる」, closes the
-   tab, takes the tab out of the group, pauses, pairs again, or restarts
-   Chrome. Putting the tab back or resuming does not bring it back.
+Use 「画面の写しを許可」 once to grant the optional Chrome screenshot permission.
+The Bridge brings the shared tab forward, joins up to two frames per second
+and reports the elapsed seconds and filename. It restores the previous tab
+when the operator has not switched away. The Bridge masks editable controls,
+embedded frames, videos, canvases and known displayed password values before taking the PNG.
+The capture is discarded if the tab or document changes. Very large pages
+are refused. Scrollable panels and lists that remove off-screen content
+can leave content out of the image.
 
-Rules, and where they are enforced (all in the extension):
+The Bridge checks the visible link, form and frame destinations it can
+identify before skipping a confirmation. Scripts that send their own
+requests do not declare their destinations to the Bridge.
 
-- **Only his click in the side panel unlocks.** The request is accepted from
-  the panel page alone (`isPanelSender`, checked in the message listener and
-  again in `unlockDecision()`): not from a script in a web page, a web page,
-  another extension, chat text, the relay, the CLI or any agent command. The
-  message carries a tab id; the host is read from that tab in the browser.
-- **Exact host, one tab.** `mail.example.com` does not unlock
-  `webmail.example.com`, and not the same host in another tab.
-- **Session only.** The record lives in `chrome.storage.session`; the one
-  exception is the hand-over across a reload he approved (below), which lasts
-  seconds and lengthens nothing. Every command re-reads it against
-  the browser's current tabs, on arrival and again immediately before acting.
-- **Secret fields unchanged.** Password, one-time-code and card fields are
-  still never read or filled, snapshots still show `[HIDDEN]`, and a page that
-  shows a password box still protects its credentials. A secret field's value is not
-  shown in the yes/no line either.
-- **Audit.** `owner-unlock` and `owner-relock` (with the reason) are written
-  to the browser host's `audit.jsonl`; a command that ran on an unlocked host
-  carries `unlocked: <host>`. `status` shows the host, tab and expiry for
-  both site unlocks and the operator’s “go ahead without asking” permissions.
-  The expiry is shown in the CLI’s local time zone. A no-ask entry follows its
-  tab on navigation under the existing access rules.
-  Use `scitex-browser-bridge --timeout 120 watch` for one line when a new
-  permission appears. Add a hostname to wait only for that site or immediately
-  report its current permission. Update the extension, relay and CLI together
-  to show no-ask permissions in these commands.
+`status` lists the active sites and expiry times. Use
+`scitex-browser-bridge --timeout 120 watch` to wait for a new permission.
+
+## Page controls and files
+
+| Action | Command |
+|---|---|
+| Switch to a shared tab | `--allow-write --tab TAB_ID switch-tab` |
+| Close a tab opened by your agent | `--allow-write --tab TAB_ID close-tab` |
+| Go back to a readable entry on the same origin | `--allow-write back` |
+| Scroll and use page navigation keys | `--allow-write scroll PIXELS`, `--allow-write key PageDown` |
+| Select an option or run the page’s hover handlers | `--allow-write select SELECTOR LABEL`, `--allow-write hover SELECTOR` |
+| Set an agent-side document or image on a file input in a delegated same-origin form | `--allow-write upload SELECTOR LOCAL_FILE` |
+| Save a supported direct file link | `--allow-write download SELECTOR` |
+| Open Chrome’s print preview | `--allow-write print-page` |
+
+When Chrome blocks a receipt popup, the click reports that no file arrived.
+A script-only button that does not expose a file address can require manual
+download. Hover sends page events. CSS-only hover effects depend on the
+physical pointer. Keys are limited to page navigation, and file selection
+takes a file supplied by the agent.
 
 ## Host access, stated plainly
 

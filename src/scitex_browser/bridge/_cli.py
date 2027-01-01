@@ -21,6 +21,16 @@ everything from the side panel.
                                             ask the owner to load the staged extension again
   scitex-browser-bridge --allow-write new-tab URL
   scitex-browser-bridge --allow-write save-pdf [SELECTOR]
+  scitex-browser-bridge --allow-write capture-page
+  scitex-browser-bridge --allow-write --tab TAB_ID close-tab
+  scitex-browser-bridge --allow-write --tab TAB_ID switch-tab
+  scitex-browser-bridge --allow-write back
+  scitex-browser-bridge --allow-write scroll top|bottom|PIXELS
+  scitex-browser-bridge --allow-write key KEY
+  scitex-browser-bridge --allow-write select SELECTOR LABEL_OR_VALUE
+  scitex-browser-bridge --allow-write hover SELECTOR
+  scitex-browser-bridge --allow-write upload SELECTOR LOCAL_FILE
+  scitex-browser-bridge --allow-write download SELECTOR
   scitex-browser-bridge --allow-write print-page
   scitex-browser-bridge ask-browser         ask for 30 minutes for this job
   scitex-browser-bridge approvals list      this agent's actions waiting for the owner's yes
@@ -89,6 +99,7 @@ host's 127.0.0.1 only and is never forwarded or exposed on a network interface.
 """
 
 import argparse
+import base64
 import json
 import os
 import pathlib
@@ -123,7 +134,24 @@ _out = slogging.getPlainConsole(__name__).emit
 HERE = pathlib.Path(__file__).resolve().parent
 RELOAD = "reload-extension"
 # Actions that need --allow-write; each can raise the owner's yes/no question.
-WRITE_ACTIONS = {"click", "fill", "save-pdf", "new-tab", "print-page", RELOAD}
+WRITE_ACTIONS = {
+    "click",
+    "fill",
+    "save-pdf",
+    "capture-page",
+    "close-tab",
+    "switch-tab",
+    "back",
+    "scroll",
+    "key",
+    "select",
+    "hover",
+    "upload",
+    "download",
+    "new-tab",
+    "print-page",
+    RELOAD,
+}
 RELOAD_TRIES = 12
 RELOAD_WAIT = 3.0
 APPROVAL_POLL = 5.0  # seconds between two looks at a queued item
@@ -263,6 +291,16 @@ def main(argv=None):
             "click",
             "fill",
             "save-pdf",
+            "capture-page",
+            "close-tab",
+            "switch-tab",
+            "back",
+            "scroll",
+            "key",
+            "select",
+            "hover",
+            "upload",
+            "download",
             "new-tab",
             "print-page",
             "ask-browser",
@@ -275,7 +313,21 @@ def main(argv=None):
     p.add_argument("args", nargs="*")
     a = p.parse_args(argv)
 
-    need = {"open": 1, "new-tab": 1, "click": 1, "fill": 2, "reply": 1}.get(a.action, 0)
+    need = {
+        "open": 1,
+        "new-tab": 1,
+        "click": 1,
+        "fill": 2,
+        "reply": 1,
+        "select": 2,
+        "scroll": 1,
+        "key": 1,
+        "hover": 1,
+        "upload": 2,
+        "download": 1,
+    }.get(a.action, 0)
+    if a.action in {"close-tab", "switch-tab"} and a.tab is None:
+        p.error(a.action + " needs --tab")
     if a.action == "approvals":
         ops = {"list": 1, "wait": 2, "cancel": 2}
         if not a.args or ops.get(a.args[0]) != len(a.args):
@@ -291,9 +343,7 @@ def main(argv=None):
     cfg = load_config()
     agent = agent_id()
     if not valid_agent_name(agent):
-        error = (
-            "denied: SCITEX_CARDS_AGENT_ID must contain the agent name supplied by the launcher"
-        )
+        error = "denied: SCITEX_CARDS_AGENT_ID must contain the agent name supplied by the launcher"
         audit(
             cfg["audit"],
             {"action": a.action, "ok": False, "error": error, "agent": None},
@@ -319,10 +369,33 @@ def main(argv=None):
     if a.action in {"open", "new-tab"}:
         args["url"] = a.args[0]
         log["target"] = strip_query(a.args[0])
-    elif a.action in ("click", "fill") or (a.action in {"wait", "save-pdf"} and a.args):
+    elif a.action in {"scroll", "key"}:
+        args["value"] = a.args[0]
+        if a.action == "scroll" and a.args[0] not in {"top", "bottom"}:
+            try:
+                args["value"] = int(a.args[0])
+            except ValueError:
+                p.error("scroll takes top, bottom, or a pixel offset")
+    elif a.action == "upload":
+        source = pathlib.Path(a.args[1]).expanduser()
+        try:
+            with source.open("rb") as stream:
+                data = stream.read(2 * 1024 * 1024 + 1)
+        except OSError:
+            p.error("could not read the supplied local file")
+        if len(data) > 2 * 1024 * 1024:
+            p.error("file exceeds 2 MiB")
+        args.update(
+            selector=a.args[0],
+            name=source.name,
+            data=base64.b64encode(data).decode("ascii"),
+        )
+    elif a.action in {"click", "fill", "select", "hover", "download"} or (
+        a.action in {"wait", "save-pdf"} and a.args
+    ):
         args["selector"] = a.args[0]
         log["selector"] = a.args[0]
-        if a.action == "fill":
+        if a.action in {"fill", "select"}:
             args["value"] = a.args[1]
             log["value_len"] = len(a.args[1])  # never the value itself
     elif a.action == "reply":
@@ -366,7 +439,7 @@ def main(argv=None):
             req = {"cmd": "reply", "agent": agent, "text": a.args[0]}
         else:
             req = {
-                "cmd": a.action,
+                "cmd": "fill" if a.action == "select" else a.action,
                 "args": args,
                 "allowWrite": a.allow_write,
                 "agent": agent,

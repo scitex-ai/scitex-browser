@@ -31,12 +31,13 @@ const DESCRIBES = "(^|[^a-z])(description|note|notes|comment|memo)([^a-z]|$)";
 // MM/YY in text or month fields): "expires_at" on such a field is just a date.
 const DATE_TYPES = ["date", "datetime-local"];
 const DATE_NOT_SECRET = "expir\\w*|有効期限";
+const REGISTRATION_PATH = "(^|/)(register|registration|signup|sign[-_]?up|create[-_]?account)(\\.[a-z0-9]+)?(/|$)";
 export const FIELD_RULES = {
   types: ["password", "hidden", "file"],
   autocomplete: "^cc-|password|username|one-time-code|webauthn",
   ident: USERNAME + "|" + IDENT_OTHER, username: USERNAME, identOther: IDENT_OTHER, describes: DESCRIBES,
   dateTypes: DATE_TYPES, dateNotSecret: DATE_NOT_SECRET,
-  loginHost: LOGIN_HOST, loginPath: LOGIN_PATH,
+  loginHost: LOGIN_HOST, loginPath: LOGIN_PATH, registrationPath: REGISTRATION_PATH,
 };
 
 // The same classifier also runs inside Chromium for snapshots and actions.

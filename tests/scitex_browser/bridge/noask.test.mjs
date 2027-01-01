@@ -74,39 +74,17 @@ test("A: only a tab in the agent group, only while not paused, only with a reada
   for (const now of [NaN, undefined, "now"]) assert.equal(ask({ now }).ok, false, String(now));
 });
 
-test("A: an agent cannot reach it - no command, no relay input; the listener's gate comes first", async () => {
-  for (const cmd of ["noask", "noask-start", "noask-stop", "yolo", "no-ask"]) {
-    assert.match(authorize({ cmd, allowWrite: true, paused: false, expired: false, access: true, tab, group, pinnedGroupId: PIN }).reason, /^unknown command/);
-  }
+test("A: delegation changes are panel-only and agent options cannot enable them", async () => {
   const bg = await code("background.js");
   const listener = bg.slice(bg.indexOf("chrome.runtime.onMessage.addListener("));
-  const gate = listener.indexOf("if (!m || !isPanelSender(sender, chrome.runtime.id, PANEL_URL)) return false;");
-  assert.ok(gate > 0 && gate < listener.indexOf('if (m.type === "noask-start") return send(noAskStart(m, sender));'));
-  assert.ok(gate < listener.indexOf('if (m.type === "noask-stop") return send(noAskStop(m));'));
-  assert.equal([...bg.matchAll(/noAskStart\(/g)].length, 2); // the definition and that one call
-  assert.equal([...bg.matchAll(/addNoAsk\(/g)].length, 1);
-  assert.equal([...bg.matchAll(/noAskDecision\(/g)].length, 1);
-  // the sender is checked again inside the decision; the message gives a tab id only
-  assert.match(bg, /const d = noAskDecision\(\{\s*sender, runtimeId: chrome\.runtime\.id, panelUrl: PANEL_URL,/);
-  const fn = bg.slice(bg.indexOf("async function noAskStart("), bg.indexOf("async function noAskStop("));
-  assert.match(fn, /const t = await resolveTarget\(\{ tabId: Number\(m\.tabId\) \}\);/);
-  assert.equal(/m\.(host|url|until|since|minutes|noAsk)/.test(fn), false);
-  // the socket and the command handler never create or end one; nothing an agent sends is read as it
-  const socket = bg.slice(bg.indexOf("sock.onmessage"), bg.indexOf("sock.onclose"));
-  assert.equal(/noAskStart|noAskStop|addNoAsk|dropNoAsk|noAskDecision/.test(socket), false);
-  const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  assert.equal(/noAskStart|noAskStop|addNoAsk|dropNoAsk|noAskDecision/.test(handle), false);
-  assert.equal(/msg\.noAsk|args\.noAsk|msg\.args\.noAsk/.test(bg), false);
-  // the handler takes it from check(), which reads the store fresh for the tab the browser resolved
-  const check = bg.slice(bg.indexOf("async function check("), bg.indexOf("const SIGN_IN"));
-  assert.match(check, /const noAsk = !!t\.tab && Number\.isInteger\(t\.tab\.id\) && await noAskOn\(t\.tab\.id\);/);
-  assert.match(handle, /const noAsk = t\.noAsk === true;/);
-  // and it must still hold immediately before the command acts
-  assert.match(handle, /if \(noAsk && t\.noAsk !== true\) return \{ ok: false, error: "denied: the owner's no-ask ended/);
-  for (const name of ["noask.js", "noaskstore.js"]) {
-    const text = await code(name);
-    for (const bad of ["onMessageExternal", "onConnectExternal", "storage.local.set", "localStorage"]) assert.equal(text.includes(bad), false, name + ": " + bad);
+  const gate = listener.indexOf("isPanelSender(sender, chrome.runtime.id, PANEL_URL)");
+  const commands = ["delegate-start", "delegate-update", "delegate-stop"];
+  for (const cmd of commands) {
+    assert.match(authorize({ cmd, allowWrite: true, paused: false, expired: false, access: true }).reason, /^unknown command/);
+    assert.ok(gate >= 0 && gate < listener.indexOf('m.type === "' + cmd + '"'));
   }
+  assert.match(bg, /const noAsk = !!current;/);
+  assert.doesNotMatch(bg, /msg\.delegated|args\.delegated|msg\.noAsk|args\.noAsk/);
 });
 
 // ================================================================ B: ends
@@ -226,14 +204,14 @@ test("B (store): kept in session storage only; each trigger ends it on the next 
 
 test("B: every trigger that ends an unlock ends a no-ask too (one relock call, both records)", async () => {
   const bg = await code("background.js");
-  assert.match(bg, /const relock = \(force\) => Promise\.all\(\[unlocksNow\(force\)\.catch\(\(\) => \{\}\), noAsksNow\(force\)\.catch\(\(\) => \{\}\)\]\);/);
+  assert.match(bg, /currentDelegation\(force\)\.catch/);
   assert.match(bg, /relock\("paused"\);/);
   assert.match(bg, /if \(area === "local" && \(changes\.pairSecret \|\| changes\.pairedAt\)\) relock\("pairing changed"\);/);
-  assert.match(bg, /chrome\.tabs\.onRemoved\.addListener\(\(\) => \{\s*relock\(\);/);
-  assert.match(bg, /if \(info\.groupId != null\) relock\(\);/);
+  assert.match(bg, /chrome\.tabs\.onRemoved\.addListener\(\(id\) => \{[\s\S]{0,100}relock\(\);/);
+  assert.match(bg, /if \(info\.groupId != null\) \{[\s\S]{0,100}relock\(\);/);
   assert.match(bg, /chrome\.runtime\.onStartup\.addListener\(\(\) => \{\s*relock\("Chrome restarted"\);/);
   assert.match(bg, /for \(const e of r\.ended\) await sayNoAsk\("end", e\.rec, e\.reason\);/);
-  assert.match(bg, /for \(const rec of await dropNoAsk\(Number\(m\.tabId\)\)\) await sayNoAsk\("end", rec, "owner"\);/);
+  assert.match(bg, /await currentDelegation\("owner"\);/);
   const st = await code("noaskstore.js");
   assert.equal([...st.matchAll(/storage\.session\.set\(\{ noAsks \}\)/g)].length, 3);
   assert.equal(/storage\.local\.(set|remove)/.test(st), false);
@@ -304,14 +282,14 @@ test("C: only exactly true turns it on - default and junk keep every question", 
 });
 
 // ===================================== D: floors A and B and the other questions
-test("D: floor A - authorize() takes no no-ask: tier 2 never, tier 1 only with his unlock", () => {
+test("D: floor A - authorize() takes no no-ask: tier 2 never, tier 1 follows the shared group", () => {
   const base = { allowWrite: true, paused: false, expired: false, access: true, pinnedGroupId: PIN, group, now: NOW };
   for (const extra of [{ noAsk: true }, { noAsks: [rec()] }, { noAsk: true, noAsks: [rec()] }]) {
     for (const url of ["https://www.mufg.jp/", "https://dashboard.stripe.com/", "https://accounts.google.com/"]) {
       assert.match(authorize({ ...base, cmd: "click", tab: { ...tab, url }, ...extra }).reason, /^hard-denied site/, url);
     }
     for (const url of ["https://mail.google.com/mail/u/0/", "https://github.com/settings/tokens"]) {
-      assert.match(authorize({ ...base, cmd: "click", tab: { ...tab, url }, ...extra }).reason, /the owner can allow it for 30 min/, url);
+      assert.equal(authorize({ ...base, cmd: "click", tab: { ...tab, url }, ...extra }).ok, true, url);
     }
     // a no-ask record is no unlock record
     assert.equal(unlockCovers([rec()], 100, "https://github.com/settings/tokens", NOW), "");
@@ -339,15 +317,15 @@ test("D: floor B, sign-in, purchase and reload come before or apart from the no-
     assert.ok(at > 0 && at < first, before);
   }
   // the sign-in press and the purchase are asked in their own branches, which never read it
-  const press = handle.slice(handle.indexOf("if (press) {"), handle.indexOf("} else if (buy) {"));
-  const buy = handle.slice(handle.indexOf("} else if (buy) {"), handle.indexOf("} else if (confirmReason("));
+  const press = handle.slice(handle.indexOf("if (press) {"), handle.indexOf("} else if (buy && !delegated) {"));
+  const buy = handle.slice(handle.indexOf("} else if (buy && !delegated) {"), handle.indexOf("} else if (confirmReason("));
   for (const block of [press, buy]) {
     assert.ok(block.length > 100);
     assert.equal(/noAsk/.test(block), false);
     assert.match(block, /if \(wait\) return wait;/);
   }
   // it reaches exactly one rule: confirmReason
-  assert.match(handle, /\} else if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked, noAsk \}\)\) \{/);
+  assert.match(handle, /\} else if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked, noAsk: noAsk && delegated, delegated \}\)\) \{/);
   assert.equal([...handle.matchAll(/confirmReason\(/g)].length, 1);
 });
 
@@ -371,26 +349,11 @@ test("E: commands run under it carry noAsk: true in their audit line; start and 
   assert.match(bg, /if \(result\.noAsk !== true\) delete result\.noAsk;/);
 });
 
-test("E: the panel's words, and what it offers", async () => {
-  const panelJs = await src("panel.js");
-  assert.ok(panelJs.includes('"確認なしで任せる（30 分）"'));
-  assert.ok(panelJs.includes('"確認なしで任せ中（残り " + left(u) + " 分）: "'));
-  assert.match(panelJs, /send\(\{ type: "noask-start", tabId: u\.tabId \}\)/); // a tab id only
-  assert.match(panelJs, /send\(\{ type: "noask-stop", tabId: u\.tabId \}\)/);
-  const fn = panelJs.slice(panelJs.indexOf("function renderNoAsk("));
-  assert.ok(fn.includes('el("button", "", "やめる")'));
-  assert.ok(fn.includes('el("div", "row on")')); // styled like the unlock-on row
+test("E: one delegation control with site checkboxes", async () => {
   const html = await src("panel.html");
-  assert.match(html, /<div id="noask" hidden><\/div>/);
-  assert.match(html, /#unlock \.row\.on span, #noask \.row\.on span \{ color: var\(--warn\); font-weight: 600; \}/);
-  // offered for every group tab without one; the one that has it is shown with its end
-  const tabs = [tab, { id: 2, groupId: PIN, url: "https://example.com/a" }, { id: 3, groupId: PIN, url: "chrome://newtab/" }, { id: "x" }, null];
-  assert.deepEqual(noAskRows(tabs, [rec()], NOW + 1), {
-    on: [{ tabId: 100, host: "app.example.com", until: NOW + NOASK_MS }],
-    off: [{ tabId: 2, host: "example.com" }, { tabId: 3, host: "newtab" }],
-  });
-  assert.deepEqual(noAskRows(undefined, undefined, NOW), { on: [], off: [] });
-  // not offered while paused
-  const owner = await code("owner.js");
-  assert.match(owner, /noAsk: noAsk\.on, noAskable: \(await isPaused\(\)\) \? \[\] : noAsk\.off,/);
+  const chooser = await src("delegationpanel.js");
+  assert.match(html, /<button id="delegate">全部任せる<\/button>/);
+  assert.doesNotMatch(html, /このサイト|id="unlock"|id="noask"/);
+  assert.match(chooser, /selection \? "やめる" : "全部任せる"/);
+  assert.match(chooser, /input.checked = selection \? selected.includes\(host\) : !unchecked.has\(host\)/);
 });

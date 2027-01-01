@@ -1,19 +1,21 @@
 // Chromium serializes this function on its own for isolated-world injection.
-export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
+export function pageAct(action, selector, value, rules, expectedUrl, holdKey, approvalScope) {
   function sensitiveField(field) {
     if (!field || typeof field !== "object") return "unknown field";
     const type = String(field.type || "text").toLowerCase();
     if (rules.types.includes(type)) return type + " field";
     if (field.wasPassword) return "password field";
     const ac = String(field.autocomplete || "").toLowerCase();
-    if (ac && new RegExp(rules.autocomplete, "i").test(ac)) return "autocomplete=" + ac;
+    const registrationId = type === "text" && field.loginUrl === false &&
+      field.registrationUsername === true && /^(?:section-\S+\s+)?username$/.test(ac);
+    if (ac && new RegExp(rules.autocomplete, "i").test(ac) && !registrationId) return "autocomplete=" + ac;
     if (field.loginContact === true) return "sign-in contact";
     const own = [field.name, field.id].map((v) => String(v || "")).join(" ");
     const ident = new RegExp(rules.describes, "i").test(own) ? own
       : [field.name, field.id, field.label, field.placeholder].map((v) => String(v || "")).join(" ");
     const seen = rules.dateTypes.includes(type) ? ident.replace(new RegExp(rules.dateNotSecret, "gi"), "") : ident;
     const match = new RegExp(rules.ident, "i").exec(seen);
-    if (!match) return "";
+    if (!match || (registrationId && !new RegExp(rules.identOther, "i").test(ident))) return "";
     const ordinaryUsername = type === "text" && field.passwordInputs === 0 &&
       field.hasFrames === false && field.loginUrl === false &&
       new RegExp(rules.username, "i").test(seen) && !new RegExp(rules.identOther, "i").test(seen);
@@ -179,16 +181,172 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
     }
     return maskText(href);
   };
+  const registrationUsername = (el, facts) => {
+    if (facts.loginUrl || !el.form || facts.passwordInputs == null) return false;
+    const passwords = facts.passwords.filter((input) => input.form === el.form);
+    if (!passwords.length || passwords.some((input) => input.autocomplete.toLowerCase().split(/\s+/).includes("current-password"))) {
+      return false;
+    }
+    const newPassword = passwords.every((input) => input.autocomplete.toLowerCase().split(/\s+/).includes("new-password"));
+    const registrationPath = new RegExp(rules.registrationPath, "i");
+    let action;
+    try { action = new URL(el.form.action); } catch { return false; }
+    if (new RegExp(rules.loginPath, "i").test(action.pathname) ||
+        new RegExp(rules.loginHost, "i").test(action.hostname)) return false;
+    return action.origin === location.origin &&
+      (registrationPath.test(location.pathname) || registrationPath.test(action.pathname)) &&
+      (newPassword || passwords.length >= 2);
+  };
   const fieldInfo = (el, facts = pageContext()) => ({
     type: (el.getAttribute("type") || "text").toLowerCase(),
     wasPassword: seenPassword(el),
     autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase(),
+    registrationUsername: registrationUsername(el, facts),
     loginContact: facts.loginUrl && el.tagName === "INPUT" && ["email", "tel"].includes(el.type) &&
       facts.passwords.some((password) => password.form === el.form),
     name: el.getAttribute("name") || "", id: el.id || "",
     label: labelOf(el), placeholder: el.getAttribute("placeholder") || "", passwordInputs: facts.passwordInputs, hasFrames: facts.hasFrames, loginUrl: facts.loginUrl,
   });
   const secretWhy = (el, facts) => sensitiveField(fieldInfo(el, facts));
+
+  if (action === "capture-start") {
+    if (globalThis.bridgeCapture || typeof chrome.dom?.openOrClosedShadowRoot !== "function") return false;
+    globalThis.bridgeCapture = { x: scrollX, y: scrollY, styles: new Map(), covers: [] };
+    return true;
+  }
+  if (action === "capture-scroll") {
+    if (!globalThis.bridgeCapture) return null;
+    window.scrollTo({ top: value, left: 0, behavior: "instant" });
+    return new Promise((resolve) => setTimeout(() => resolve({
+      top: scrollY, viewport: innerHeight,
+      height: document.documentElement.scrollHeight, viewportWidth: innerWidth,
+    }), 100));
+  }
+  if (["capture-mask", "capture-verify", "capture-finish"].includes(action)) {
+    const capture = globalThis.bridgeCapture;
+    if (!capture) return false;
+    if (action === "capture-verify") {
+      const stable = capture.observer && !capture.changed && capture.observer.takeRecords().length === 0;
+      capture.observer?.disconnect();
+      return !!stable;
+    }
+    capture.observer?.disconnect();
+    for (const cover of capture.covers) cover.remove();
+    capture.covers = [];
+    if (action === "capture-finish") {
+      for (const [el, [opacity, priority]] of capture.styles) {
+        if (opacity) el.style.setProperty("opacity", opacity, priority);
+        else el.style.removeProperty("opacity");
+      }
+      window.scrollTo({ top: capture.y, left: capture.x, behavior: "instant" });
+      delete globalThis.bridgeCapture;
+      return true;
+    }
+    loginContext();
+    const hide = (el) => {
+      if (!el?.style) return;
+      if (!capture.styles.has(el)) {
+        capture.styles.set(el, [el.style.getPropertyValue("opacity"), el.style.getPropertyPriority("opacity")]);
+      }
+      const rect = el.getBoundingClientRect();
+      el.style.setProperty("opacity", "0", "important");
+      if (rect.width > 0 && rect.height > 0) {
+        const cover = document.createElement("div");
+        const styles = {
+          position: "absolute", top: rect.top + scrollY + "px", left: rect.left + scrollX + "px",
+          width: rect.width + "px", height: rect.height + "px", background: "black",
+          "z-index": "2147483647", "pointer-events": "none",
+        };
+        for (const [property, value] of Object.entries(styles)) cover.style.setProperty(property, value, "important");
+        document.documentElement.append(cover);
+        capture.covers.push(cover);
+      }
+    };
+    const roots = [document];
+    for (const root of roots) {
+      for (const el of root.querySelectorAll("*")) {
+        const shadow = el instanceof HTMLElement ? chrome.dom.openOrClosedShadowRoot(el) : null;
+        if (shadow) roots.push(shadow);
+        if (el.matches("input, textarea, select, [contenteditable], iframe, frame, object, embed, canvas, video") ||
+            el.localName.includes("bitwarden")) hide(el);
+      }
+      const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+        if (maskText(node.data) !== node.data) hide(node.parentElement);
+      }
+    }
+    if (![...capture.styles.keys()].every((el) => !el.isConnected || getComputedStyle(el).opacity === "0")) return false;
+    capture.changed = false;
+    capture.observer = new MutationObserver(() => { capture.changed = true; });
+    for (const root of roots) {
+      capture.observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+    }
+    return true;
+  }
+
+  if (action === "previous-entry") {
+    const index = window.navigation?.currentEntry?.index;
+    const previous = window.navigation?.entries().find((entry) => entry.index === index - 1);
+    return previous?.url || "";
+  }
+  if (action === "scroll") {
+    if (value === "top" || value === "bottom") {
+      window.scrollTo(0, value === "top" ? 0 : document.documentElement.scrollHeight);
+    } else if (Number.isFinite(value) && Math.abs(value) <= 10000) {
+      window.scrollBy(0, value);
+    } else return { ok: false, error: "scroll expects top, bottom, or a pixel offset between -10000 and 10000" };
+    return { ok: true, scrollY: window.scrollY };
+  }
+  if (action === "key") {
+    const deltas = { ArrowUp: -40, ArrowDown: 40, PageUp: -innerHeight, PageDown: innerHeight };
+    const target = document.activeElement || document.body;
+    if (!Object.hasOwn(deltas, value) && !["Escape", "Tab", "ArrowLeft", "ArrowRight", "Home", "End"].includes(value)) {
+      return { ok: false, error: "use a supported page navigation key, or fill for text" };
+    }
+    const allowed = target.dispatchEvent(new KeyboardEvent("keydown", {
+      key: value, bubbles: true, composed: true, cancelable: true,
+    }));
+    if (allowed && Object.hasOwn(deltas, value)) window.scrollBy(0, deltas[value]);
+    if (allowed && value === "Tab") {
+      const candidates = [...document.querySelectorAll("a[href], button, input, select, textarea, [tabindex]")]
+        .filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && shown(el) && !secretWhy(el));
+      const next = candidates[(candidates.indexOf(target) + 1) % candidates.length];
+      next?.focus();
+    }
+    if (allowed && value === "ArrowLeft") window.scrollBy(-40, 0);
+    if (allowed && value === "ArrowRight") window.scrollBy(40, 0);
+    if (allowed && value === "Home") window.scrollTo(0, 0);
+    if (allowed && value === "End") window.scrollTo(0, document.documentElement.scrollHeight);
+    target.dispatchEvent(new KeyboardEvent("keyup", { key: value, bubbles: true, composed: true }));
+    return { ok: true };
+  }
+  if (action === "hover" || action === "upload") {
+    const elements = document.querySelectorAll(selector);
+    if (elements.length !== 1 || !shown(elements[0])) return { ok: false, error: "choose one visible element" };
+    const el = elements[0];
+    if (action === "hover") {
+      el.dispatchEvent(new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true, composed: true }));
+      el.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+      el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, composed: true }));
+      el.dispatchEvent(new MouseEvent("mouseenter"));
+      return { ok: true };
+    }
+    if (!(el instanceof HTMLInputElement) || el.type !== "file" || el.disabled || !el.form) {
+      return { ok: false, error: "choose an enabled file input in a form" };
+    }
+    const to = new URL(el.form.action, location.href);
+    if (to.origin !== location.origin || !value?.selectedSites?.includes(to.hostname) || signIn() ||
+        !/^[^/\\]{1,120}$/.test(value.name || "") || typeof value.data !== "string" || value.data.length > 2_800_000) {
+      return { ok: false, error: "file selection needs a safe file and a delegated same-origin form" };
+    }
+    const bytes = Uint8Array.from(atob(value.data), (byte) => byte.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], value.name, { type: value.type }));
+    el.files = transfer.files;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { ok: el.files?.length === 1 };
+  }
 
   if (action === "snapshot") {
     const visible = (el) => {
@@ -322,6 +480,32 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
       window.removeEventListener("submit", hold, true);
     }
   };
+  const destination = () => {
+    const link = el.closest("a[href]");
+    const form = el.form || el.closest("form");
+    const submits = !!form && nativeSubmit;
+    const chosen = (submits ? el.getAttribute("formtarget") || form.target : link?.target) ||
+      document.querySelector("base[target]")?.target || "";
+    const frame = chosen && [...document.querySelectorAll("iframe[name], frame[name]")]
+      .find((item) => item.name === chosen);
+    let frameDestination = "";
+    let unknownFrameTarget = false;
+    if (frame) {
+      try { frameDestination = frame.contentWindow?.location.href || ""; }
+      catch { unknownFrameTarget = true; }
+    }
+    return {
+      href: typeof link?.href === "string" ? link.href : "",
+      formAction: submits ? (el.formAction || form.action || "") : "",
+      frameDestination, unknownFrameTarget,
+    };
+  };
+  if (approvalScope) {
+    const current = destination();
+    if (!Object.keys(current).every((key) => current[key] === approvalScope[key])) {
+      return { ok: false, error: "the action destination changed" };
+    }
+  }
   if (action === "describe") {
     const near = () => labelOf(el) || (el.previousElementSibling ? clip(el.previousElementSibling.innerText) : "");
     const human = clip(el.innerText) || clip(el.getAttribute("aria-label")) || near() ||
@@ -370,9 +554,8 @@ export function pageAct(action, selector, value, rules, expectedUrl, holdKey) {
     }
     return {
       ok: true, label: maskText(human), hasPassword: pageContext().passwords.length > 0, kind: isLink ? "link" : isField ? "field" : "button",
-      href: isLink ? href.split("#")[0] : "", isLink, isField, submits,
+      ...destination(), isLink, isField, submits,
       formMethod: submits ? (el.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() : "",
-      formAction: submits ? (el.formAction || form.action || "") : "",
       field: inputControl ? fieldInfo(el) : null, secret: inputControl ? secretWhy(el) : "", formFields,
       signIn: onSignIn, inDialog, isToggle,
       control: tag === "BUTTON" ? "button" : tag === "INPUT" ? "input:" + (type || "text") : "other",

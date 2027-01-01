@@ -66,10 +66,11 @@ export const WRITE_COMMANDS = ["click", "fill"];
 // Requested once, by the operator's click in the panel. Chrome then lets this
 // extension see and script https pages; which pages agents may touch is
 // decided here, by the group and the denylist, on every command.
+export const CAPTURE_ORIGIN = "<all_urls>";
 export const BROAD_ORIGIN = "https://*/*";
 
 export function accessGranted(origins) {
-  return Array.isArray(origins) && origins.includes(BROAD_ORIGIN);
+  return Array.isArray(origins) && (origins.includes(BROAD_ORIGIN) || origins.includes(CAPTURE_ORIGIN));
 }
 
 export function webUrl(url) {
@@ -147,7 +148,7 @@ export function siteHost(url) {
     return "";
   }
 }
-export const signedOutLine = (host) => "このサイト（" + host + "）のログインが切れています";
+export const signedOutLine = (host) => host + " のログインが切れています";
 
 export { confirmReason, isMoneyUrl } from "./confirm.js";
 
@@ -164,7 +165,7 @@ export const UNLOCK_MS = 30 * 60 * 1000;
 // Tiers the side-panel button lifts. Tier 2 is not in it; a later, separately
 // warned opt-in would be its own control, its own list and its own review.
 export const PANEL_GESTURE_TIERS = Object.freeze([1]);
-export const OWNER_HINT = "the owner can allow it for " + UNLOCK_MS / 60000 + " min from the side panel";
+export const OWNER_HINT = "open the site in a shared tab first";
 
 // d: what urlDenial() returned. The words an agent gets back for a denied site.
 export function denialReason(d) {
@@ -209,10 +210,10 @@ export function groupDecision({ cmd, paused, expired, access, groups, targetUrl 
   return { ok: true };
 }
 
-export function authorize({ cmd, allowWrite, paused, expired, access, tab, group, pinnedGroupId, targetUrl, unlocks, now }) {
+export function authorize({ cmd, allowWrite, paused, expired, access, tab, group, pinnedGroupId, targetUrl, unlocks, now, delegated = false }) {
   if (paused !== false) return deny("paused by the operator");
   if (expired !== false) return deny("the operator's timer has run out");
-  const isWrite = WRITE_COMMANDS.includes(cmd) || ["save-pdf", "new-tab", "print-page"].includes(cmd);
+  const isWrite = WRITE_COMMANDS.includes(cmd) || ["save-pdf", "capture-page", "download", "new-tab", "print-page", "close-tab", "switch-tab", "back", "scroll", "key", "hover", "upload"].includes(cmd);
   if (!isWrite && !READ_COMMANDS.includes(cmd)) return deny("unknown command: " + cmd);
   if (isWrite && allowWrite !== true) {
     return deny(cmd + " needs the per-run write permission (--allow-write)");
@@ -225,7 +226,7 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
     if (access !== true) return deny("the owner has not enabled page access");
     if (!webUrl(targetUrl)) return deny("the address is not a plain https address");
     const there = urlDenial(targetUrl);
-    return there.category ? deny(denialReason(there)) : { ok: true };
+    return there.tier === 2 ? deny(denialReason(there)) : { ok: true };
   }
   if (tab == null) return deny("no target tab: put one tab in the group, or pass --tab");
   if (!tabInAgentGroup(tab, group, pinnedGroupId)) return deny(NOT_IN_GROUP);
@@ -235,17 +236,18 @@ export function authorize({ cmd, allowWrite, paused, expired, access, tab, group
   let unlocked = "";
   const here = urlDenial(tab.url);
   if (here.category) {
-    unlocked = unlockCovers(unlocks, tab.id, tab.url, now);
-    if (!unlocked) return deny(denialReason(here));
+    if (!PANEL_GESTURE_TIERS.includes(here.tier)) return deny(denialReason(here));
+    unlocked = here.host; // Site-specific confirmation still applies for this tab.
   }
   if (!webUrl(tab.url)) return deny("the page is not a plain https page");
-  if (cmd === "save-pdf" && (!unlocked || isLoginUrl(tab.url))) return deny("saving PDFs needs a live site unlock");
+  if (["save-pdf", "capture-page", "download"].includes(cmd) && (isLoginUrl(tab.url) || delegated !== true)) {
+    return deny("saving a file needs a live delegation for the site");
+  }
   if (cmd === "open") {
     const there = urlDenial(targetUrl);
     if (there.category) {
-      const target = unlockCovers(unlocks, tab.id, targetUrl, now);
-      if (!target) return deny(denialReason(there));
-      unlocked = unlocked || target;
+      if (there.tier === 2) return deny(denialReason(there));
+      unlocked = unlocked || there.host;
     }
     if (!webUrl(targetUrl)) return deny("the address is not a plain https address");
   }

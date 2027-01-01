@@ -379,6 +379,7 @@ def job_browser(tmp_path, browser_engine):
         tmp_path / "profile",
         channel="chromium",
         executable_path=override,
+        ignore_default_args=["--disable-popup-blocking"],
         args=[
             f"--disable-extensions-except={extension}",
             f"--load-extension={extension}",

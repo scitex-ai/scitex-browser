@@ -25,9 +25,9 @@
 // nothing turns it off for money.
 
 import {
-  GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, authorize,
+  GROUP_TITLE, WRITE_COMMANDS, FIELD_RULES, authorize, webUrl,
   accessGranted, actExpired, confirmReason, sensitiveField,
-  isLoginUrl, auditRecord, isPanelSender, unlockCovers, denialReason,
+  isLoginUrl, auditRecord, isPanelSender, denialReason,
   RELOAD_COMMAND, reloadDecision, reloadQuestion, RELOAD_GO_MS,
   signInPress, signInQuestion, withoutValues, STILL_SIGN_IN,
 } from "./guard.js";
@@ -36,7 +36,7 @@ import { unlockedQuestion } from "./unlock.js";
 import { merchantOf, purchaseQuestion, orderKey, orderReceipt, LEFT_MERCHANT, PAYMENT_PAGE } from "./purchase.js";
 import { purchaseGate, ledgerAdd } from "./purchasestore.js";
 import { listen } from "./attention.js";
-import { openOwnGroup } from "./group.js";
+import { groupPopup, openOwnGroup } from "./group.js";
 import {
   APPROVALS_COMMAND, PENDING, RUNNING, DENIED, cancelled, controlPrint,
   agentView, ownItem,
@@ -53,7 +53,12 @@ import { sleep, Stopped, resolveTarget, waitComplete, inject } from "./target.js
 // The connection to the relay, the owner's panel controls and the approvals
 // queue live in their own modules (link.js, owner.js, queue.js).
 import { pdfRelay, ws, startPairing, chatSend, linkOpen, ownerAudit, connect, armReload } from "./link.js";
-import { unlocksNow, relock, unlockHost, relockHost, reportNoAsks, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps } from "./owner.js";
+import { unlocksNow, relock, reportNoAsks, delegateStart, delegateUpdate, delegateStop, panelState, setTimer, setCaps } from "./owner.js";
+import { delegatesAction, delegatesUrl } from "./delegation.js";
+import { clickWithPopupCheck } from "./popup.js";
+import { capturePage } from "./capture.js";
+import { forgetTabOwner, ownsTab, rememberTabOwner } from "./tabowners.js";
+import { currentDelegation } from "./delegationstore.js";
 import { paint, CHANGED, queued, settled, sweepApprovals, denyAllConfirms, question } from "./queue.js";
 
 const activeEdits = new Set();
@@ -66,7 +71,7 @@ const jobGrants = new Map();
 const JOB_MS = 30 * 60 * 1000;
 const taskNames = {
   list: "共有タブを確認", open: "ページを開く", snapshot: "ページを読む", wait: "ページを待つ",
-  fill: "フォームに入力", click: "ページを操作", "save-pdf": "PDFを保存",
+  fill: "フォームに入力", click: "ページを操作", "save-pdf": "PDFを保存", "capture-page": "ページを画像で保存", "close-tab": "自分のタブを閉じる",
   "new-tab": "新しいタブを開く", "print-page": "印刷画面を開く",
 };
 const panels = new Set(); // open side panel ports
@@ -110,11 +115,14 @@ async function newConversation() {
 async function check(msg, args) {
   const t = await resolveTarget(args);
   const unlocks = await unlocksNow();
+  const selection = await currentDelegation();
+  const delegation = selection?.rows.find((row) => row.tabId === t.tab?.id &&
+    webUrl(t.tab.url) && row.origin === new URL(t.tab.url).origin);
   const decision = authorize({
     cmd: msg.cmd, allowWrite: msg.allowWrite === true, paused: await isPaused(),
     expired: (await timerState()).expired, access: await hasAccess(),
     tab: t.tab, group: t.group, pinnedGroupId: t.pinnedGroupId, targetUrl: args.url,
-    unlocks, now: Date.now(),
+    unlocks, now: Date.now(), delegated: !!delegation,
   });
   // His no-ask for this tab (noask.js): read fresh, like the unlocks.
   let grant;
@@ -129,8 +137,13 @@ async function check(msg, args) {
       return { ...t, decision: { ok: false, reason: "the job needs a current 30-minute browser approval for this tab" } };
     }
   }
-  const noAsk = !!t.tab && Number.isInteger(t.tab.id) && await noAskOn(t.tab.id);
-  return { ...t, decision, unlocks, noAsk, grant };
+  const live = selection && selection.until > Date.now();
+  const current = live ? delegation : null;
+  if (decision.ok && ["save-pdf", "download", "capture-page"].includes(msg.cmd) && !current) {
+    return { ...t, decision: { ok: false, reason: "the site delegation ended" } };
+  }
+  const noAsk = !!current;
+  return { ...t, decision, unlocks, noAsk, grant, delegation: current, selection: live ? selection : null };
 }
 
 const SIGN_IN = "denied: the operator handles sign-in and other buttons on this page";
@@ -153,8 +166,9 @@ async function landed(tab, extra) {
 async function saveShownPdf(msg, t, args, stopped) {
   if (!pdfRelay) return { ok: false, error: "update the local relay before saving PDFs" };
   const { tab } = t;
-  const record = t.unlocks.find((r) => r.tabId === tab.id && r.host === t.decision.unlocked);
+  const record = t.delegation;
   if (!record) return { ok: false, error: "the site permission ended" };
+  const anyDocument = msg.cmd === "download";
   const selector = String(args.selector || "");
   const page = tab.url.split("#")[0];
   if (selector) {
@@ -163,31 +177,33 @@ async function saveShownPdf(msg, t, args, stopped) {
       return { ok: false, error: "open the PDF through the usual page controls first" };
     }
   }
-  const source = await inject(tab.id, pdfSource, [page, selector]);
+  const source = await inject(tab.id, pdfSource, [page, selector, anyDocument]);
   if (!source || isLoginUrl(source) || urlDenial(source).tier === 2) return { ok: false, error: "open the PDF in the tab or choose a same-site PDF download link" };
   const before = await check(msg, { tabId: tab.id });
   const stillOnPage = (fresh) => fresh.decision.ok && fresh.tab.url.split("#")[0] === page &&
-    fresh.unlocks.some((r) => r.tabId === record.tabId && r.host === record.host && r.until === record.until);
+    fresh.delegation?.until === record.until && fresh.delegation.origin === record.origin;
   if (stopped() || !stillOnPage(before) || Date.now() >= record.until) {
     return { ok: false, error: "the page or site permission changed" };
   }
   const { actUntil } = await timerState();
   const until = Math.min(record.until, actUntil || Infinity, before.grant?.until || Infinity);
-  const pdf = await readPdf(source, until);
-  const currentSource = await inject(tab.id, pdfSource, [page, selector]);
+  const pdf = await readPdf(source, until, anyDocument);
+  const currentSource = await inject(tab.id, pdfSource, [page, selector, anyDocument]);
+  await reportNoAsks();
   const after = await check(msg, { tabId: tab.id });
   if (stopped() || currentSource !== source || !stillOnPage(after) || Date.now() >= until) {
     return { ok: false, error: "the document or site permission changed" };
   }
   return { ok: true, url: pageOf(source), unlocked: record.host,
-    pdf: { ...pdf, until, unlockUntil: record.until, tabId: tab.id, host: record.host } };
+    [anyDocument ? "download" : "pdf"]: { ...pdf, until, unlockUntil: record.until, tabId: tab.id, host: record.host, delegated: true } };
 }
 
 async function openGroupedTab(msg, target, args, stopped, approved) {
   const url = args.url;
   const groupId = target.pinnedGroupId;
   const group = await chrome.tabGroups.get(groupId);
-  const needsAnswer = confirmReason({ cmd: "new-tab", targetUrl: url });
+  const delegated = delegatesUrl(target.selection, url);
+  const needsAnswer = confirmReason({ cmd: "new-tab", targetUrl: url, delegated });
   if (needsAnswer) {
     const wait = await queued(msg, approved, null,
       msg.agent + ": " + pageOf(url) + " を新しいタブで開いてよいですか？",
@@ -202,11 +218,13 @@ async function openGroupedTab(msg, target, args, stopped, approved) {
   try {
     await chrome.tabs.group({ groupId, tabIds: [tab.id] });
     const ready = await check(msg, args);
-    if (!ready.decision.ok || ready.pinnedGroupId !== groupId || stopped()) return { ...CHANGED };
+    if (!ready.decision.ok || ready.pinnedGroupId !== groupId || stopped() ||
+        (delegated && !delegatesUrl(ready.selection, url))) return { ...CHANGED };
     const grouped = await chrome.tabs.get(tab.id);
     if (grouped.groupId !== groupId || stopped()) return { ...CHANGED };
     await chrome.tabs.update(tab.id, { url });
     navigated = true;
+    await rememberTabOwner(tab.id, msg, groupId);
   } finally {
     if (!navigated) {
       const unused = await chrome.tabs.get(tab.id).catch(() => null);
@@ -302,6 +320,50 @@ async function handle(msg, stopped, approved) {
   const bridgeWork = { agent, task };
   if (task) await chrome.storage.session.set({ bridgeWork });
   if (cmd === "new-tab") return openGroupedTab(msg, t, args, stopped, approved);
+  if (cmd === "close-tab") {
+    if (!Number.isInteger(args.tabId)) return { ok: false, error: "name the tab to close with --tab" };
+    const fresh = await check(msg, args);
+    const { tabOwners } = await chrome.storage.session.get({ tabOwners: {} });
+    if (stopped() || !fresh.decision.ok || fresh.tab.id !== t.tab.id ||
+        !ownsTab(tabOwners[t.tab.id], msg, fresh.pinnedGroupId)) {
+      return { ok: false, error: "agents can close only a shared tab they opened" };
+    }
+    const latest = await resolveTarget(args);
+    if (stopped() || latest.tab?.id !== fresh.tab.id || latest.tab.groupId !== fresh.pinnedGroupId ||
+        latest.group?.id !== fresh.pinnedGroupId || latest.pinnedGroupId !== fresh.pinnedGroupId) return { ...CHANGED };
+    await chrome.tabs.remove(fresh.tab.id);
+    return { ok: true, tabId: fresh.tab.id };
+  }
+  if (["switch-tab", "back", "scroll", "key", "hover", "upload"].includes(cmd)) {
+    const { tab } = t;
+    const result = (ok, extra = {}) => ({ ok, tabId: tab.id, ...extra });
+    const sendPage = (action, selector, value = "") =>
+      inject(tab.id, pageAct, [action, selector, value, FIELD_RULES, tab.url]);
+    const fresh = await check(msg, args);
+    if (!fresh.decision.ok || fresh.tab.id !== tab.id || fresh.tab.url !== tab.url || stopped()) return { ...CHANGED };
+    if (cmd === "switch-tab") {
+      await chrome.tabs.update(tab.id, { active: true });
+      return result(true);
+    }
+    if (cmd === "back") {
+      const previous = await sendPage("previous-entry", "", "");
+      if (!webUrl(previous) || urlDenial(previous).tier === 2) {
+        return result(false, { error: "no verifiable HTTPS history entry on this origin" });
+      }
+      const latest = await check(msg, args);
+      if (!latest.decision.ok || latest.tab.id !== tab.id || latest.tab.url !== tab.url || stopped()) return { ...CHANGED };
+      if (await sendPage("previous-entry", "", "") !== previous || stopped()) return { ...CHANGED };
+      await chrome.tabs.goBack(tab.id);
+      const after = await waitComplete(tab.id, Math.min(Number(args.timeoutMs) || 30000, 120000), stopped);
+      return after?.url === previous ? landed(after) : { ok: false, error: "the tab did not reach the expected history entry" };
+    }
+    if (cmd === "upload" && !fresh.delegation) {
+      return result(false, { error: "adding a file requires a live selection for the site" });
+    }
+    return await sendPage(cmd, String(args.selector || ""), cmd === "upload" ? {
+      name: args.name, data: args.data, type: args.type, selectedSites: fresh.selection.hosts,
+    } : args.value) || { ...CHANGED };
+  }
   if (cmd === "print-page") {
     if (approved && t.tab.id !== approved.tabId) return { ...CHANGED };
     return openPrintPreview(msg, t, stopped, approved);
@@ -309,7 +371,27 @@ async function handle(msg, stopped, approved) {
   // His yes was for a control in one tab: the command must resolve to that tab again.
   if (approved && t.tab.id !== approved.tabId) return { ...CHANGED };
 
-  if (cmd === "save-pdf") return saveShownPdf(msg, t, args, stopped);
+  if (cmd === "save-pdf" || cmd === "download") return saveShownPdf(msg, t, args, stopped);
+  if (cmd === "capture-page") {
+    const { tab, delegation } = t;
+    const stillAllowed = async () => {
+      const fresh = await check(msg, { tabId: tab.id });
+      return !stopped() && fresh.decision.ok && fresh.tab.url === tab.url &&
+        fresh.delegation?.until === delegation.until;
+    };
+    try {
+      const capture = await capturePage(tab, stillAllowed, inject);
+      await reportNoAsks();
+      if (!(await stillAllowed())) return { ok: false, error: "the page capture was discarded" };
+      const { actUntil } = await timerState();
+      const until = Math.min(delegation.until, actUntil || Infinity, t.grant?.until || Infinity);
+      return { ok: true, url: pageOf(tab.url), seconds: capture.seconds, frames: capture.frames, capture: {
+        ...capture, until, unlockUntil: delegation.until, tabId: tab.id, host: delegation.host, delegated: true,
+      } };
+    } catch (error) {
+      return { ok: false, error: "page capture failed: " + error.message };
+    }
+  }
 
   const describe = () => inject(t.tab.id, pageAct, ["describe", String(args.selector || ""), "", FIELD_RULES]);
   let element = null;
@@ -352,6 +434,8 @@ async function handle(msg, stopped, approved) {
   // approval under no-ask, as do the sign-in press and the purchase above.
   const unlocked = t.decision.unlocked || "";
   const noAsk = t.noAsk === true;
+  const navigation = cmd === "open" ? args.url : "";
+  const delegated = delegatesAction(t.selection, t.tab.url, navigation, element);
   let confirmed = "";
   if (press) {
     // Never skipped, never answered by a timer or an unlock: his yes, this time.
@@ -360,14 +444,14 @@ async function handle(msg, stopped, approved) {
     if (wait) return wait;
     if (stopped()) throw new Stopped();
     confirmed = "asked";
-  } else if (buy) {
+  } else if (buy && !delegated) {
     // Never skipped, never answered by a timer or a site permission: his yes, for this order.
     const wait = await queued(msg, approved, t.tab, purchaseQuestion(agent, buy.merchant, buy.order, buy.caps, buy.spent), "purchase",
       [buy.merchant, orderKey(buy.order)]);
     if (wait) return wait;
     if (stopped()) throw new Stopped();
     confirmed = "asked";
-  } else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked, noAsk })) {
+  } else if (confirmReason({ cmd, targetUrl: args.url, element, unlocked, noAsk: noAsk && delegated, delegated })) {
     // Asked every time, each by itself: nothing remembers an earlier yes.
     const text = unlocked && cmd !== "open"
       ? unlockedQuestion({ cmd, agent, host: unlocked, element, value: args.value, selector: args.selector })
@@ -393,7 +477,7 @@ async function handle(msg, stopped, approved) {
     // He said yes to what the page showed then: it must still be that,
     // and on an unlocked host the fields he was shown must be unchanged.
     const now = await describe();
-    const same = now && now.ok && ["label", "kind", "control", "href", "formAction", "formMethod", "submits"].every((k) => now[k] === element[k]) &&
+    const same = now && now.ok && ["label", "kind", "control", "href", "formAction", "formMethod", "submits", "frameDestination", "unknownFrameTarget"].every((k) => now[k] === element[k]) &&
       (!unlocked || JSON.stringify(now.formFields) === JSON.stringify(element.formFields));
     // A sign-in page must still be one, with the same sign-in button; any other page must not have become one.
     const still = !!now && (press
@@ -410,6 +494,15 @@ async function handle(msg, stopped, approved) {
     if (stopped()) throw new Stopped();
   }
 
+  if (delegated) {
+    const sameDestination = (before, after) => ["href", "formAction", "frameDestination", "unknownFrameTarget"]
+      .every((key) => before?.[key] === after?.[key]);
+    const liveElement = cmd === "click" ? await describe() : element;
+    const ready = await check(msg, args);
+    if (stopped() || !ready.decision.ok || ready.tab.id !== t.tab.id || ready.tab.url !== t.tab.url ||
+        (cmd === "click" && (!liveElement?.ok || !sameDestination(element, liveElement))) ||
+        !delegatesAction(ready.selection, ready.tab.url, navigation, liveElement)) return { ...CHANGED };
+  }
   const tab = t.tab;
   const timeout = Math.min(Number(args.timeoutMs) || 30000, 120000);
   switch (cmd) {
@@ -417,7 +510,7 @@ async function handle(msg, stopped, approved) {
       const tabs = [];
       for (const x of await chrome.tabs.query({ groupId: t.pinnedGroupId })) {
         const d = x.url ? urlDenial(x.url) : null;
-        const c = d && d.category && !unlockCovers(t.unlocks, x.id, x.url, Date.now()) ? denialReason(d) : "";
+        const c = d && d.tier === 2 ? denialReason(d) : webUrl(x.url) ? "" : "the page is not a plain https page";
         tabs.push({ tabId: x.id, url: c ? "(denied: " + c + ")" : x.url || "(not readable)", title: c ? "" : x.title || "" });
       }
       const timer = await timerState();
@@ -448,9 +541,20 @@ async function handle(msg, stopped, approved) {
     case "fill": {
       // Counted before the press: a press that may have gone through is money spent.
       if (buy) await ledgerAdd({ ts: Date.now(), total: buy.order.total, merchant: buy.merchant });
+      if (delegated && buy) {
+        const ready = await check(msg, args);
+        if (stopped() || !ready.decision.ok || ready.tab.id !== tab.id || ready.tab.url !== tab.url ||
+            !delegatesAction(ready.selection, tab.url, "", element)) return { ...CHANGED };
+      }
       const action = press || buy ? "press" : element.isToggle ? "toggle" : cmd;
       if (activeEdits.has(tab.id)) return { ok: false, error: "the tab is finishing another field edit" };
       const pageArgs = [action, String(args.selector || ""), String(args.value ?? ""), FIELD_RULES, tab.url];
+      if (delegated && cmd === "click" && !press && !element.isToggle) {
+        pageArgs.push(null, {
+          href: element.href, formAction: element.formAction,
+          frameDestination: element.frameDestination, unknownFrameTarget: element.unknownFrameTarget,
+        });
+      }
       let r;
       if (element.hasPassword && (action === "fill" || action === "toggle")) {
         activeEdits.add(tab.id);
@@ -464,9 +568,16 @@ async function handle(msg, stopped, approved) {
           activeEdits.delete(tab.id);
         }
       } else {
-        r = await inject(tab.id, pageAct, pageArgs);
+        const act = async () => {
+          const ready = await check(msg, args);
+          if (!ready.decision.ok || stopped() || ready.tab.id !== tab.id || ready.tab.url !== tab.url ||
+              (delegated && !delegatesAction(ready.selection, tab.url, "", element))) return { ...CHANGED };
+          return inject(tab.id, pageAct, pageArgs);
+        };
+        r = cmd === "click" && /download|receipt|領収書|ダウンロード/i.test(element.label || "")
+          ? await clickWithPopupCheck(tab, act) : await act();
       }
-      if (!r || !r.ok) return { ok: false, error: (r && r.error) || "page action failed" };
+      if (!r || !r.ok) return { ok: false, ...(r?.popupBlocked ? { popupBlocked: true } : {}), error: r?.error || "page action failed" };
       await sleep(500);
       const out = await landed(await waitComplete(tab.id, timeout, stopped), { confirmed, unlocked, ...(press ? { signInPress: press.kind } : {}), ...(buy ? { order: await orderReceipt(buy.merchant, buy.order) } : {}), noAsk });
       if (r.note) out.note = r.note;
@@ -501,6 +612,8 @@ async function makeGroupFor(msg, stopped) {
     cmd: msg.cmd, targetUrl: args.url, paused: await isPaused(), expired: (await timerState()).expired, access: await hasAccess(),
   });
   if (!tab) return null;
+  const created = await chrome.tabs.get(tab.id);
+  await rememberTabOwner(tab.id, msg, created.groupId);
   return landed(await waitComplete(tab.id, Math.min(Number(args.timeoutMs) || 30000, 120000), stopped), { madeGroup: true });
 }
 
@@ -535,7 +648,7 @@ async function run(msg, approved) {
 
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "session" && changes.noAsks) reportNoAsks().catch(() => {});
+  if (area === "session" && (changes.noAsks || changes.groupDelegation)) reportNoAsks().catch(() => {});
   if (area === "local" && changes.paused) {
     if (changes.paused.newValue !== false) {
       killGen++;
@@ -550,16 +663,23 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes.pairSecret || changes.pairedAt)) jobGrants.clear();
   if (area === "local" && (changes.pairSecret || changes.pairedAt)) denyAllConfirms("pairing changed");
 });
+chrome.tabs.onCreated.addListener((tab) => { groupPopup(tab).catch(() => {}); });
 chrome.tabs.onUpdated.addListener((id, info) => {
-  if (info.groupId != null) relock(); // a tab that left the group loses its unlock
+  if (info.groupId != null) {
+    forgetTabOwner(id, info.groupId).catch(() => {});
+    relock();
+    reportNoAsks().catch(() => {});
+  } // a tab that left the group loses its unlock
   if (info.url) {
     sweepApprovals().catch(() => {});
     reportNoAsks().catch(() => {});
   } // a queued item for the page it left ends
   if (info.url || info.groupId != null || info.status === "complete") scanGroup().catch(() => {});
 });
-chrome.tabs.onRemoved.addListener(() => {
-  relock(); // a closed tab loses its unlock
+chrome.tabs.onRemoved.addListener((id) => {
+  forgetTabOwner(id).catch(() => {});
+  relock(); // a closed tab loses its access
+  reportNoAsks().catch(() => {});
   sweepApprovals().catch(() => {}); // and its queued items end
   scanGroup().catch(() => {});
 });
@@ -623,12 +743,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "new-conversation") return send(newConversation().then(done));
   if (m.type === "chat-send") return send(chatSend(m.text, m.images));
   if (m.type === "confirm-answer") return send(answer(m));
-  // The owner's unlock: this listener is its only caller (see the gate above).
-  if (m.type === "unlock-host") return send(unlockHost(m, sender));
-  if (m.type === "relock-host") return send(relockHost(m));
-  // The owner's no-ask: this listener is its only caller (see the gate above).
-  if (m.type === "noask-start") return send(noAskStart(m, sender));
-  if (m.type === "noask-stop") return send(noAskStop(m));
+  if (m.type === "delegate-start") return send(delegateStart(m));
+  if (m.type === "delegate-update") return send(delegateUpdate(m));
+  if (m.type === "delegate-stop") return send(delegateStop());
   if (m.type === "purchase-caps") return send(setCaps(m));
   return false;
 });

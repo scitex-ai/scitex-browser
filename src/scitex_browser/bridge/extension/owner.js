@@ -3,17 +3,17 @@
 // tab and its end, the panel's state, the timer and the purchase caps. The side-panel listener in background.js is the only
 // caller of these.
 import { GROUP_TITLE, UNLOCK_MS, resolvePinnedGroup, actDeadline, siteHost } from "./guard.js";
-import { CATEGORY_JA } from "./denylist.js";
-import { unlockDecision, unlockable, unlockAudit, RELOCK_JA } from "./unlock.js";
-import { liveUnlocks, addUnlock, dropUnlock } from "./unlockstore.js";
-import { NOASK_MS, noAskDecision, noAskCovers, noAskRows, noAskAudit } from "./noask.js";
-import { liveNoAsks, addNoAsk, dropNoAsk } from "./noaskstore.js";
+import { delegationSites } from "./delegation.js";
+import { currentDelegation, startDelegation, updateDelegation } from "./delegationstore.js";
+import { unlockAudit, RELOCK_JA } from "./unlock.js";
+import { context, liveUnlocks } from "./unlockstore.js";
+import { NOASK_MS, noAskRows, noAskAudit } from "./noask.js";
+import { liveNoAsks } from "./noaskstore.js";
 import { cleanCaps, yen } from "./purchase.js";
 import { writeCaps, capsState } from "./purchasestore.js";
 import { pendingOf, panelView } from "./approvals.js";
 import { chatAppend, scanGroup } from "./chat.js";
-import { resolveTarget } from "./target.js";
-import { VERSION, PANEL_URL, isPaused, timerState, hasAccess } from "./background.js";
+import { VERSION, isPaused, timerState, hasAccess } from "./background.js";
 import { connected, lastLink, loadConfig, pushUnlocks, pushNoAsks, ownerAudit } from "./link.js";
 import { sweepApprovals } from "./queue.js";
 import { applyCarry, carryAudit, carryRefused, takeCarry, writeCarry } from "./carry.js";
@@ -38,29 +38,9 @@ async function unlocksNow(force) {
 }
 // Every trigger that ends an unlock (pause, pairing, tab closed or moved,
 // Chrome restart, the clock) ends a no-ask too: one call, both records.
-const relock = (force) => Promise.all([unlocksNow(force).catch(() => {}), noAsksNow(force).catch(() => {})]);
-
-async function unlockHost(m, sender) {
-  const t = await resolveTarget({ tabId: Number(m.tabId) });
-  const s = await chrome.storage.local.get({ pairedAt: null });
-  const d = unlockDecision({
-    sender, runtimeId: chrome.runtime.id, panelUrl: PANEL_URL, tab: t.tab, group: t.group,
-    pinnedGroupId: t.pinnedGroupId, paused: await isPaused(), pairedAt: s.pairedAt, now: Date.now(),
-  });
-  if (!d.ok) return { ok: false, error: d.reason };
-  await addUnlock(d.record);
-  await announce("unlock", d.record, "");
-  pushUnlocks(await unlocksNow());
-  scanGroup().catch(() => {});
-  return { ok: true, host: d.record.host, until: d.record.until };
-}
-
-async function relockHost(m) {
-  for (const rec of await dropUnlock(String(m.host || ""), Number(m.tabId))) await announce("relock", rec, "owner");
-  pushUnlocks(await unlocksNow());
-  scanGroup().catch(() => {});
-  return { ok: true };
-}
+const relock = (force) => Promise.all([
+  unlocksNow(force).catch(() => {}), noAsksNow(force).catch(() => {}), currentDelegation(force).catch(() => {}),
+]);
 
 // ------------------------------------------------------------- owner no-ask
 // The owner turns the questions off, except for money, on one tab for 30
@@ -90,33 +70,39 @@ async function noAsksNow(force) {
 let statusReport = Promise.resolve();
 function reportNoAsks() {
   statusReport = statusReport.catch(() => {}).then(async () => {
-    const records = await noAsksNow();
-    const tabs = await chrome.tabs.query({});
-    pushNoAsks(noAskRows(tabs, records, Date.now()).on);
+    const record = await currentDelegation();
+    pushNoAsks(record?.rows || []);
   });
   return statusReport;
 }
 
-// For check() in background.js: does his no-ask cover this tab now?
-async function noAskOn(tabId) {
-  return noAskCovers(await noAsksNow(), tabId, Date.now());
-}
-
-async function noAskStart(m, sender) {
-  const t = await resolveTarget({ tabId: Number(m.tabId) });
-  const s = await chrome.storage.local.get({ pairedAt: null });
-  const d = noAskDecision({
-    sender, runtimeId: chrome.runtime.id, panelUrl: PANEL_URL, tab: t.tab, group: t.group,
-    pinnedGroupId: t.pinnedGroupId, paused: await isPaused(), pairedAt: s.pairedAt, now: Date.now(),
+async function delegateStart({ hosts }) {
+  const record = await startDelegation(hosts, connected && await hasAccess());
+  if (!record) return { ok: false, error: "任せられるタブがありません" };
+  pushUnlocks(await unlocksNow());
+  await reportNoAsks();
+  await ownerAudit({
+    ts: new Date().toISOString(), cmd: "owner-delegate-start", ok: true, by: "owner (side panel)",
+    until: new Date(record.until).toISOString(), sites: record.hosts,
   });
-  if (!d.ok) return { ok: false, error: d.reason };
-  await addNoAsk(d.record);
-  await sayNoAsk("start", d.record, "");
-  return { ok: true, tabId: d.record.tabId, until: d.record.until };
+  return { ok: true, until: record.until };
 }
 
-async function noAskStop(m) {
-  for (const rec of await dropNoAsk(Number(m.tabId))) await sayNoAsk("end", rec, "owner");
+async function delegateUpdate({ host, enabled }) {
+  const record = await updateDelegation(String(host || ""), enabled === true);
+  if (!record) return { ok: false, error: "任せる時間が終わったか、組にタブがありません" };
+  await reportNoAsks();
+  await ownerAudit({
+    ts: new Date().toISOString(), cmd: "owner-delegate-update", ok: true,
+    by: "owner (side panel)", host, enabled: enabled === true,
+  });
+  return { ok: true };
+}
+
+async function delegateStop() {
+  await currentDelegation("owner");
+  await reportNoAsks();
+  await ownerAudit({ ts: new Date().toISOString(), cmd: "owner-delegate-stop", ok: true, by: "owner (side panel)" });
   return { ok: true };
 }
 
@@ -170,13 +156,13 @@ async function panelState() {
   const { jobRequests } = await chrome.storage.local.get({ jobRequests: false });
   const unlocks = await unlocksNow();
   const inGroup = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
-  const unlockableTabs = (await isPaused()) ? [] : unlockable(inGroup, unlocks, Date.now())
-    .map((u) => ({ tabId: u.tabId, host: u.host, category: CATEGORY_JA[u.category] || u.category }));
   const noAsk = noAskRows(inGroup, await noAsksNow(), Date.now());
+  const record = await currentDelegation();
   return {
     bridgeWork, jobRequests,
-    noAsk: noAsk.on, noAskable: (await isPaused()) ? [] : noAsk.off,
-    unlocked: unlocks.map((r) => ({ host: r.host, tabId: r.tabId, until: r.until })), unlockable: unlockableTabs,
+    noAsk: noAsk.on, unlocked: unlocks.map(({ host, tabId, until }) => ({ host, tabId, until })),
+    delegationSites: delegationSites(await context()),
+    delegation: record && { until: record.until, sites: [...new Set(record.hosts)].sort() },
     connected, configured: !!cfg, link: lastLink, group: GROUP_TITLE, groupFound: pinned != null, tabCount,
     paused: await isPaused(), access: await hasAccess(), actUntil: timer.actUntil, expired: timer.expired,
     now: Date.now(), open: waiting.map((it) => it.id), approvals: waiting.map(panelView), chat, purchase: await capsState(Date.now()),
@@ -209,4 +195,4 @@ async function setCaps(m) {
   return { ok: true };
 }
 
-export { unlocksNow, relock, handOver, restoreCarry, discardCarry, unlockHost, relockHost, reportNoAsks, noAskOn, noAskStart, noAskStop, panelState, setTimer, setCaps };
+export { unlocksNow, relock, handOver, restoreCarry, discardCarry, reportNoAsks, delegateStart, delegateUpdate, delegateStop, panelState, setTimer, setCaps };

@@ -4,4 +4,4 @@
 // hash covers. Data only: nothing imports this file, and the text is shown as
 // text. Keep the exact form of the line below; `version` must be the
 // manifest's (a test holds both).
-export const WHATS_NEW = { version: "0.4.26", text: "SVG のリンクがあるページも読み取れます。" };
+export const WHATS_NEW = { version: "0.4.27", text: "印を付けたサイトを30分まとめて任せられます。PDF保存と、任意の許可で使える画面の写しができます。" };

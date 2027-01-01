@@ -1,7 +1,9 @@
 """The relay, tested against a real instance on a loopback port. No doubles."""
 
 import asyncio
+import base64
 import hashlib
+import io
 import json
 import socket
 import stat
@@ -59,7 +61,11 @@ def _open_window(d, seconds=60):
 async def live(tmp_path):
     """A running bridge: (state_dir, port)."""
     port = _free_port()
-    async with serve(bridge.make_handler(tmp_path, AGENT), "127.0.0.1", port):
+    async with serve(
+        bridge.make_handler(tmp_path, AGENT, downloads_dir=tmp_path / "Downloads"),
+        "127.0.0.1",
+        port,
+    ):
         yield tmp_path, port
 
 
@@ -737,3 +743,67 @@ async def test_relay_forwards_sac_name_and_registered_task(paired):
         "jobProof" in incoming,
         reply["agent"],
     ) == ("receipt-worker", "Save receipts", False, "receipt-worker")
+
+
+@pytest.mark.parametrize(
+    "command, field, allowed, filename",
+    [
+        ("save-pdf", "pdf", True, "receipt.pdf"),
+        ("download", "download", True, "receipt.pdf"),
+        ("capture-page", "capture", True, "page-capture.png"),
+        ("capture-page", "capture", False, None),
+    ],
+)
+async def test_download_uses_only_the_reported_live_delegation(
+    paired, command, field, allowed, filename
+):
+    # Arrange
+    from PIL import Image
+
+    directory, port, ext = paired
+    downloads = directory / "Downloads"
+    downloads.mkdir()
+    output = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(output, "PNG")
+    pdf = b"%PDF-1.4\n" + b"a" * 80
+    contents = output.getvalue() if field == "capture" else pdf
+    until = int((time.time() + 60) * 1000)
+    lease = {"host": "receipts.example", "tabId": 7, "until": until}
+
+    # Act
+    await ext.send(
+        json.dumps(
+            {
+                "type": "no-asks",
+                "noAsks": [lease],
+                "delegated": [lease] if allowed else [],
+            }
+        )
+    )
+    agent = asyncio.create_task(_agent(port, {"cmd": command, "allowWrite": True}))
+    request = json.loads(await asyncio.wait_for(ext.recv(), timeout=2))
+    await ext.send(
+        json.dumps(
+            {
+                "id": request["id"],
+                "ok": True,
+                field: {
+                    **lease,
+                    "unlockUntil": until,
+                    "delegated": True,
+                    "name": "receipt.pdf",
+                    "data": base64.b64encode(contents).decode(),
+                },
+            }
+        )
+    )
+    result, _ = await agent
+
+    # Assert
+    assert (
+        result.get("file"),
+        [path.read_bytes() for path in downloads.iterdir()],
+    ) == (
+        filename,
+        [contents] if allowed else [],
+    )

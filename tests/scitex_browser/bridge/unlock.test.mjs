@@ -78,14 +78,8 @@ test("F: a host matching rules of both tiers is tier 2; anything unreadable is t
   for (const u of ["not a url", "", undefined, "https://localhost/", "https:///x"]) assert.equal(urlDenial(u).tier, 2, String(u));
 });
 
-test("G: the refusal names the category and says what the owner can do; tier 2 says never", () => {
-  const d = authorize({ ...base, cmd: "snapshot" });
-  assert.deepEqual(d, { ok: false, reason: "mail/account console — the owner can allow it for 30 min from the side panel" });
-  assert.equal(OWNER_HINT, "the owner can allow it for 30 min from the side panel");
-  assert.equal("denied: " + denialReason(urlDenial("https://mail.google.com/")), "denied: webmail — the owner can allow it for 30 min from the side panel");
-  assert.equal(denialReason(urlDenial("https://www.mufg.jp/")), "hard-denied site (banking): agents never operate it");
-  assert.equal(denialReason(urlDenial("nonsense")), "hard-denied site (unparseable): agents never operate it");
-  assert.equal(denialReason(undefined), "hard-denied site (unparseable): agents never operate it");
+test("G: the refusal distinguishes a blocked site", () => {
+  assert.match(denialReason(urlDenial("https://www.mufg.jp/")), /^hard-denied site/);
 });
 
 // ================================================== A: who can unlock a site
@@ -125,31 +119,9 @@ test("A: an agent (relay) message cannot unlock - there is no such command, and 
     const d = authorize({ ...base, cmd, tab: { id: 1, groupId: PIN, url: "https://example.com/" } });
     assert.deepEqual(d, { ok: false, reason: "unknown command: " + cmd }, cmd);
   }
-  // nothing an agent command carries is read as an unlock
-  for (const extra of [{ unlocked: true }, { unlocked: "cp.onamae.ne.jp" }, { unlock: true }, { args: { unlock: true } }, { unlocks: "cp.onamae.ne.jp" }, { unlocks: {} }]) {
-    assert.equal(authorize({ ...base, cmd: "snapshot", now: NOW, ...extra }).ok, false, JSON.stringify(extra));
+  for (const extra of [{ unlocked: true }, { args: { delegated: true } }, { unlocks: [rec()] }]) {
+    assert.equal(authorize({ ...base, cmd: "save-pdf", now: NOW, ...extra }).ok, false);
   }
-  const bg = await code("background.js");
-  // unlockHost is called in exactly one place: the panel-only message listener, after its gate
-  assert.equal([...bg.matchAll(/unlockHost\(/g)].length, 2); // the definition and that one call
-  assert.equal([...bg.matchAll(/addUnlock\(/g)].length, 1);
-  assert.equal([...bg.matchAll(/unlockDecision\(/g)].length, 1);
-  const listener = bg.slice(bg.indexOf("chrome.runtime.onMessage.addListener("));
-  const gate = listener.indexOf("if (!m || !isPanelSender(sender, chrome.runtime.id, PANEL_URL)) return false;");
-  assert.ok(gate > 0 && gate < listener.indexOf('if (m.type === "unlock-host") return send(unlockHost(m, sender));'));
-  assert.ok(gate < listener.indexOf('if (m.type === "relock-host")'));
-  // the sender is checked a second time inside the decision, with the listener's own sender object
-  assert.match(bg, /const d = unlockDecision\(\{\s*sender, runtimeId: chrome\.runtime\.id, panelUrl: PANEL_URL,/);
-  // the socket handler (agent commands, chat replies) never touches it
-  const socket = bg.slice(bg.indexOf("sock.onmessage"), bg.indexOf("sock.onclose"));
-  assert.equal(/unlockHost|relockHost|addUnlock|dropUnlock|unlockDecision/.test(socket), false);
-  const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  assert.equal(/unlockHost|relockHost|addUnlock|dropUnlock|unlockDecision/.test(handle), false);
-  assert.equal(/msg\.(unlock|unlocked|unlocks|noSkip)/.test(bg), false);
-  // the host comes from the tab in the browser; the message supplies a tab id only
-  const fn = bg.slice(bg.indexOf("async function unlockHost("), bg.indexOf("async function relockHost("));
-  assert.match(fn, /const t = await resolveTarget\(\{ tabId: Number\(m\.tabId\) \}\);/);
-  assert.equal(/m\.(host|url|until|tier|minutes|category)/.test(fn), false);
   // no other way in: no external messaging, no content script, session storage stays closed to pages
   for (const name of ["background.js", "unlock.js", "unlockstore.js", "chat.js", "panel.js", "page.js", "guard.js", "target.js"]) {
     const text = await code(name);
@@ -167,7 +139,7 @@ test("A: an agent (relay) message cannot unlock - there is no such command, and 
     }
   }
   const page = await code("page.js");
-  assert.equal(/chrome\.|sendMessage|unlock/.test(page), false);
+  assert.equal(/chrome\.runtime|sendMessage|unlock/.test(page), false);
 });
 
 test("A: only a tab the owner placed in the group, on a plain https tier-1 page, while not paused", () => {
@@ -195,9 +167,9 @@ test("A: per exact host - not a subdomain, not the parent, not a sibling, not an
   assert.equal(unlockCovers(unlocks, undefined, CP, NOW), "");
   // and a navigation is covered only when the address is that host, on that tab
   assert.deepEqual(run("open", { targetUrl: "https://cp.onamae.ne.jp/mail" }), { ok: true, unlocked: "cp.onamae.ne.jp" });
-  assert.match(run("open", { targetUrl: "https://webmail.onamae.ne.jp/" }).reason, /^webmail — the owner can allow it/);
-  assert.match(run("open", { targetUrl: "https://mail.google.com/" }).reason, /^webmail — /);
-  assert.equal(run("snapshot", { tab: { ...cpTab, id: 101 } }).ok, false);
+  assert.equal(run("open", { targetUrl: "https://webmail.onamae.ne.jp/" }).ok, true);
+  assert.equal(run("open", { targetUrl: "https://mail.google.com/" }).ok, true);
+  assert.equal(run("save-pdf", { tab: { ...cpTab, id: 101 } }).ok, false);
 });
 
 // ================================================================== F: tier 2
@@ -240,7 +212,7 @@ test("B: an unlock holds for 30 minutes and not a millisecond more", () => {
   assert.equal(unlockCovers([rec()], 100, CP, NOW + UNLOCK_MS - 1), "cp.onamae.ne.jp");
   assert.equal(unlockCovers([rec()], 100, CP, NOW + UNLOCK_MS), "");
   assert.equal(run("snapshot", { now: NOW + UNLOCK_MS - 1 }).ok, true);
-  assert.deepEqual(run("snapshot", { now: NOW + UNLOCK_MS }), { ok: false, reason: "mail/account console — " + OWNER_HINT });
+  assert.equal(run("save-pdf", { now: NOW + UNLOCK_MS }).ok, false);
 });
 
 test("B: a record claiming more than 30 minutes, or with an unreadable end, covers nothing", () => {
@@ -250,7 +222,7 @@ test("B: a record claiming more than 30 minutes, or with an unreadable end, cove
   }
   for (const now of [NaN, undefined, null, "now"]) {
     assert.equal(unlockCovers([rec()], 100, CP, now), "", String(now));
-    assert.equal(run("snapshot", { now }).ok, false, String(now));
+    assert.equal(run("save-pdf", { now }).ok, false, String(now));
   }
 });
 
@@ -399,8 +371,8 @@ test("B: nothing about an unlock is written to lasting storage, and every end ha
   assert.match(bg, /relock\("paused"\);/); // pause
   assert.match(bg, /if \(area === "local" && \(changes\.pairSecret \|\| changes\.pairedAt\)\) relock\("pairing changed"\);/);
   assert.match(bg, /await chrome\.storage\.local\.set\(\{ pairSecret: secret, pairedAt: Date\.now\(\) \}\);/);
-  assert.match(bg, /chrome\.tabs\.onRemoved\.addListener\(\(\) => \{\s*relock\(\);/); // tab closed
-  assert.match(bg, /if \(info\.groupId != null\) relock\(\);/); // tab left the group
+  assert.match(bg, /chrome\.tabs\.onRemoved\.addListener\(\(id\) => \{[\s\S]{0,100}relock\(\);/); // tab closed
+  assert.match(bg, /if \(info\.groupId != null\) \{[\s\S]{0,100}relock\(\);/); // tab left the group
   assert.match(bg, /chrome\.runtime\.onStartup\.addListener\(\(\) => \{\s*relock\("Chrome restarted"\);/);
   assert.match(bg, /if \(a\.name !== "reconnect"\) return;\s*connect\(false\);\s*relock\(\);/); // the clock, twice a minute
   // and every command reads the records fresh, twice: on arrival and immediately before acting
@@ -426,9 +398,7 @@ test("B: audit line on unlock and on relock; list and status report it", async (
   const bg = await code("background.js");
   const announce = bg.slice(bg.indexOf("async function announce("), bg.indexOf("async function unlocksNow("));
   assert.match(announce, /await ownerAudit\(unlockAudit\(event, rec, reason, Date\.now\(\)\)\);/);
-  assert.match(bg, /await addUnlock\(d\.record\);\s*await announce\("unlock", d\.record, ""\);/);
   assert.match(bg, /for \(const e of r\.ended\) await announce\("relock", e\.rec, e\.reason\);/);
-  assert.match(bg, /await announce\("relock", rec, "owner"\);/);
   assert.match(bg, /if \(linkOpen\(\)\) ws\.send\(JSON\.stringify\(\{ type: "audit", audit: rec \}\)\);\s*else await auditKeep\(rec\);/);
   assert.match(bg, /for \(const rec of await auditTake\(\)\) sock\.send\(JSON\.stringify\(\{ type: "audit", audit: rec \}\)\);/);
   // list
@@ -489,34 +459,19 @@ test("D: on an unlocked host his unlock is the grant; irreversible steps are sti
   assert.notEqual(confirmReason({ cmd: "open", targetUrl: "https://cp.onamae.ne.jp/account/cancel", unlocked: u }), "");
 });
 
-test("TIER 1: a domain-management host is refused for every command until the owner unlocks it, and only that host", () => {
-  const host = "navi.onamae.com";
+test("Tier 1: shared console tabs are usable and retain sensitive-action confirmations", () => {
   const tab = { id: 100, groupId: PIN, url: "https://navi.onamae.com/domain/setting" };
-  assert.deepEqual(hostDenial(host), { host, category: "domain management", tier: 1 });
-  assert.equal(CATEGORY_JA["domain management"], "ドメイン・DNS管理");
-  for (const cmd of TAB_COMMANDS) {
-    const d = authorize({ ...base, cmd, tab, unlocks: [], now: NOW, targetUrl: "https://navi.onamae.com/domain" });
-    assert.equal(d.ok, false, cmd);
-    assert.equal(d.reason.includes("domain management"), true, d.reason);
-  }
-  // his unlock of that exact host and tab lifts it; an unlock of another host, another tab, or an expired one does not
-  const mine = rec({ host, category: "domain management" });
-  for (const cmd of TAB_COMMANDS) {
-    assert.equal(authorize({ ...base, cmd, tab, unlocks: [mine], now: NOW + 1000, targetUrl: "https://navi.onamae.com/domain" }).ok, true, cmd);
-  }
-  for (const other of [rec(), rec({ host, category: "domain management", tabId: 101 }), rec({ host, category: "domain management", until: NOW + 500 }),
-    rec({ host: "onamae.com", category: "domain management" })]) {
-    assert.equal(authorize({ ...base, cmd: "click", tab, unlocks: [other], now: NOW + 1000 }).ok, false, JSON.stringify(other));
-  }
-  // and once unlocked, ordinary steps run; a submit is still asked
-  assert.equal(confirmReason({ cmd: "fill", element: { isField: true, label: "ネームサーバー1" }, unlocked: host }), "");
-  assert.notEqual(confirmReason({ cmd: "click", element: { label: "設定する", kind: "button", isLink: false }, unlocked: host }), "");
+  const results = TAB_COMMANDS.map((cmd) => authorize({
+    ...base, cmd, tab, now: NOW, targetUrl: "https://navi.onamae.com/domain",
+  }).ok);
+  assert.deepEqual(results, TAB_COMMANDS.map(() => true));
+  assert.notEqual(confirmReason({ cmd: "click", element: { label: "設定する" } }), "");
 });
 
 test("D: on an unlocked host every question that is asked is asked one by one, and a yes is void if anything changed", async () => {
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  assert.match(handle, /if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked, noAsk \}\)\) \{\s*const text = unlocked && cmd !== "open"/);
+  assert.match(handle, /if \(confirmReason\(\{ cmd, targetUrl: args\.url, element, unlocked, noAsk: noAsk && delegated, delegated \}\)\) \{\s*const text = unlocked && cmd !== "open"/);
   assert.match(handle, /const wait = await queued\(msg, approved, t\.tab, text, unlocked \? "unlocked" : "plain", \[/);
   // what he was shown is part of the item's fingerprint: the form's fields and, for a fill, the value
   assert.match(handle, /unlocked && element \? element\.formFields : null, cmd === "fill" \? String\(args\.value \?\? ""\) : null,/);
@@ -608,26 +563,9 @@ test("E: the page script reports the visible fields of the control's form, secre
 });
 
 // ==================================================================== H: panel
-test("H: the panel's words, and what it offers", async () => {
-  const panelJs = await src("panel.js");
-  assert.ok(panelJs.includes('"このサイトをエージェントに操作させる（30分）"'));
-  assert.ok(panelJs.includes('"操作を許可中: " + u.host + "（残り " + left(u) + " 分）"'));
-  assert.ok(panelJs.includes('el("button", "", "やめる")'));
-  assert.match(panelJs, /send\(\{ type: "unlock-host", tabId: u\.tabId \}\)/); // a tab id, never a host of its choosing
-  assert.match(panelJs, /send\(\{ type: "relock-host", host: u\.host, tabId: u\.tabId \}\)/);
-  for (const bad of ["innerHTML", "outerHTML", "insertAdjacentHTML"]) assert.equal(panelJs.includes(bad), false, bad);
-  assert.match(await src("panel.html"), /<div id="unlock" hidden><\/div>/);
-  // offered: tier-1 tabs in the group that are not unlocked; never tier 2, never an ordinary site
-  const tabs = [cpTab, { id: 2, groupId: PIN, url: "https://www.mufg.jp/" }, { id: 3, groupId: PIN, url: "https://example.com/" },
-    { id: 4, groupId: PIN, url: "https://mail.google.com/mail/u/0/" }, { id: 5, groupId: PIN, url: "http://cp.onamae.ne.jp/" }, { id: 6 }, null];
-  assert.deepEqual(unlockable(tabs, [], NOW), [
-    { tabId: 100, host: "cp.onamae.ne.jp", category: "mail/account console" }, { tabId: 4, host: "mail.google.com", category: "webmail" },
-  ]);
-  assert.deepEqual(unlockable(tabs, [rec()], NOW + 1), [{ tabId: 4, host: "mail.google.com", category: "webmail" }]);
-  assert.deepEqual(unlockable(undefined, undefined, NOW), []);
-  // the chat tells him where the button is, once per tab
-  const chat = await code("chat.js");
-  assert.ok(chat.includes("は、上の「このサイトをエージェントに操作させる（30分）」を押すまでエージェントが操作しません"));
+test("H: the panel replaces the former site unlock buttons", async () => {
+  const panel = await src("panel.html");
+  assert.doesNotMatch(panel, /このサイト|id="unlock"/);
 });
 
 test("F: entra.microsoft.com (identity administration) is tier 2 - denied, and not unlockable by the panel gesture", () => {

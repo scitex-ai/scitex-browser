@@ -7,9 +7,9 @@ from pathlib import Path
 from urllib.parse import unquote
 
 try:
-    from ._files import decode_document, document_name
+    from ._files import decode_document, decode_image, document_name
 except ImportError:
-    from _files import decode_document, document_name
+    from _files import decode_document, decode_image, document_name
 
 
 def downloads_folder():
@@ -45,6 +45,32 @@ def save_pdf_download(pdf, allowed, folder=None):
     if suffix != ".pdf":
         stem, _ = document_name((name or "receipt") + ".pdf")
     _, data = decode_document(stem + ".pdf", pdf.get("data"))
+    return _save_download(stem, ".pdf", data, allowed, folder)
+
+
+def save_capture_download(capture, allowed, folder=None):
+    """Save a validated PNG in Downloads."""
+    kind, data = decode_image(capture.get("data"))
+    if kind != "png":
+        return ""
+    return _save_download("page-capture", ".png", data, allowed, folder)
+
+
+def save_document_download(document, allowed, folder=None):
+    """Save a supported document or image into Downloads."""
+    name = unquote(str(document.get("name") or ""))
+    stem, suffix = document_name(name)
+    if suffix:
+        _, data = decode_document(name, document.get("data"))
+    else:
+        kind, data = decode_image(document.get("data"))
+        suffix = {"png": ".png", "jpeg": ".jpg", "webp": ".webp"}.get(kind, "")
+    if not suffix:
+        return ""
+    return _save_download(stem, suffix, data, allowed, folder)
+
+
+def _save_download(stem, suffix, data, allowed, folder):
     if not data:
         return ""
     try:
@@ -52,7 +78,7 @@ def save_pdf_download(pdf, allowed, folder=None):
         if not folder.is_absolute() or not folder.is_dir():
             return ""
         for n in range(100):
-            filename = (stem if n == 0 else f"{stem}-{n}") + ".pdf"
+            filename = (stem if n == 0 else f"{stem}-{n}") + suffix
             if not allowed():
                 return ""
             try:

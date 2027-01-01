@@ -1,7 +1,7 @@
 // Side panel: a chat, a pause button and one status line. Everything shown
 // here is written with textContent; nothing from a web page is ever inserted
 // as HTML. The input box is the only source of operator -> agent messages.
-import { BROAD_ORIGIN, panelTitle } from "./guard.js";
+import { BROAD_ORIGIN, CAPTURE_ORIGIN, panelTitle } from "./guard.js";
 import { STRINGS, pickLang, panelStep, keepPairing, toggleLabel, deliveryLine } from "./steps.js";
 import { COMPOSER_MAX, sendsOnEnter, insertAt } from "./composer.js";
 import { shortHash, KIND_JA } from "./approvals.js";
@@ -9,6 +9,8 @@ import { createAttachments } from "./attach.js";
 import { sizeText } from "./files.js";
 import { textBlocks, isLong, foldSummary } from "./textblocks.js";
 import { VOICE_LANG, VOICE_NOTICE, VOICE_TITLE, voiceError, createDictation } from "./voice.js";
+
+import { delegationPanel } from "./delegationpanel.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (m) => chrome.runtime.sendMessage(m).catch(() => null);
@@ -41,7 +43,6 @@ function setPairSteps(v) {
 
 // "SciTeX Agents (vN.N.N)": the version is the loaded manifest's, read here.
 $("title").textContent = panelTitle(chrome.runtime.getManifest().version);
-let unlockKey = "";
 let pendingKey = "";
 
 // While this page is open the service worker knows the panel is open.
@@ -155,7 +156,7 @@ function line(m, open, now) {
 // Everything waiting for his yes, pinned at the top in one list: who asks, on
 // which site, what, since when, and the item's own hash. Each item has its own
 // はい / いいえ, and that is the only way to answer: there is no button that
-// answers several. (His no-ask, renderNoAsk below, keeps new questions from
+// answers several. (His no-ask, renderDelegation below, keeps new questions from
 // being raised on one tab for 30 minutes, money excepted; it answers none.)
 function renderPending(st) {
   const open = st.approvals;
@@ -188,75 +189,11 @@ function renderPending(st) {
   box.replaceChildren(...rows);
 }
 
-// Mail and console tabs in the group: one button allows the agent on that
-// site for 30 minutes; while it holds, the time left and a stop button.
-function renderUnlock(st) {
-  const on = st.unlocked || [];
-  const off = st.unlockable || [];
-  const left = (u) => Math.max(1, Math.ceil((u.until - st.now) / 60000));
-  const key = JSON.stringify([on.map((u) => [u.tabId, u.host, left(u)]), off.map((u) => [u.tabId, u.host])]);
-  if (key === unlockKey) return;
-  unlockKey = key;
-  const rows = [];
-  const fail = (r) => {
-    if (r && !r.ok) $("chatMsg").textContent = "できませんでした（" + (r.error || "no reply") + "）";
-    render();
-  };
-  for (const u of on) {
-    const row = el("div", "row on");
-    row.append(el("span", "", "操作を許可中: " + u.host + "（残り " + left(u) + " 分）"));
-    const b = el("button", "", "やめる");
-    b.addEventListener("click", () => send({ type: "relock-host", host: u.host, tabId: u.tabId }).then(fail));
-    row.append(b);
-    rows.push(row);
-  }
-  for (const u of off) {
-    const row = el("div", "row");
-    row.append(el("span", "", u.host + "（" + u.category + "）"));
-    const b = el("button", "go", "このサイトをエージェントに操作させる（30分）");
-    b.addEventListener("click", () => send({ type: "unlock-host", tabId: u.tabId }).then(fail));
-    row.append(b);
-    rows.push(row);
-  }
-  $("unlock").replaceChildren(...rows);
-  $("unlock").hidden = !rows.length;
-}
-
-// Each tab in the group: one button lets the agent go on there for 30 minutes
-// without his yes, except for money (noask.js); while it holds, the time left
-// and a stop button.
-let noAskKey = "";
-function renderNoAsk(st) {
-  const on = st.noAsk || [];
-  const off = st.noAskable || [];
-  const left = (u) => Math.max(1, Math.ceil((u.until - st.now) / 60000));
-  const key = JSON.stringify([on.map((u) => [u.tabId, u.host, left(u)]), off.map((u) => [u.tabId, u.host])]);
-  if (key === noAskKey) return;
-  noAskKey = key;
-  const fail = (r) => {
-    if (r && !r.ok) $("chatMsg").textContent = "できませんでした（" + (r.error || "no reply") + "）";
-    render();
-  };
-  const rows = [];
-  for (const u of on) {
-    const row = el("div", "row on");
-    row.append(el("span", "", "確認なしで任せ中（残り " + left(u) + " 分）: " + u.host + "　お金に関わる操作と送信・公開は毎回確認します"));
-    const b = el("button", "", "やめる");
-    b.addEventListener("click", () => send({ type: "noask-stop", tabId: u.tabId }).then(fail));
-    row.append(b);
-    rows.push(row);
-  }
-  for (const u of off) {
-    const row = el("div", "row");
-    row.append(el("span", "", u.host));
-    const b = el("button", "go", "確認なしで任せる（30 分）");
-    b.addEventListener("click", () => send({ type: "noask-start", tabId: u.tabId }).then(fail));
-    row.append(b);
-    rows.push(row);
-  }
-  $("noask").replaceChildren(...rows);
-  $("noask").hidden = !rows.length;
-}
+const renderDelegation = delegationPanel({
+  section: $("delegation"), sites: $("delegationSites"), button: $("delegate"),
+  active: $("delegationActive"), send, render,
+  onError: (error) => { $("chatMsg").textContent = "できませんでした（" + error + "）"; },
+});
 
 // Spending caps for purchases: set here, by him, and nowhere else.
 const yen = (n) => "￥" + Number(n).toLocaleString("ja-JP");
@@ -292,9 +229,8 @@ async function render() {
   $("work").textContent = st.bridgeWork ? st.bridgeWork.agent + " · " + st.bridgeWork.task : "";
   $("jobRequests").setAttribute("aria-pressed", st.jobRequests ? "true" : "false");
   $("jobRequests").textContent = "他の担当からの利用申請（" + (st.jobRequests ? "受付中" : "停止中") + "）";
-  renderUnlock(st);
+  renderDelegation(st);
   renderPending(st);
-  renderNoAsk(st);
   renderCaps(st);
 
   // The list is rebuilt only when it changes, so a click never lands on a
@@ -319,6 +255,20 @@ $("toggle").addEventListener("click", async () => {
 // Which tabs agents may touch is decided by the tab group and the denylist.
 const askAccess = () => chrome.permissions.request({ origins: [BROAD_ORIGIN] }).catch(() => false);
 $("enable").addEventListener("click", () => askAccess().then(render));
+$("captureEnable").addEventListener("click", async () => {
+  const enabled = await chrome.permissions.request({ origins: [CAPTURE_ORIGIN] }).catch(() => false);
+  $("chatMsg").textContent = enabled ? "画面の写しを許可しました" : "画面の写しは許可されませんでした";
+  await render();
+});
+function showCapturePermission() {
+  chrome.permissions.contains({ origins: [CAPTURE_ORIGIN] }).then((enabled) => {
+    $("captureEnable").hidden = enabled;
+  }).catch(() => {});
+}
+showCapturePermission();
+chrome.permissions.onAdded.addListener(showCapturePermission);
+chrome.permissions.onRemoved.addListener(showCapturePermission);
+
 $("pair").addEventListener("click", async () => {
   pressing = true;
   triedAt = Date.now();

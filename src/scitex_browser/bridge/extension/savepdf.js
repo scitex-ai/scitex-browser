@@ -1,5 +1,5 @@
 // Inspect the actual browser document, including the top-level PDF viewer.
-export function pdfSource(page, selector) {
+export function pdfSource(page, selector, anyDocument = false) {
   if (location.href.split("#")[0] !== page) return null;
   if (!selector) return document.contentType === "application/pdf" ? page : null;
   const matches = document.querySelectorAll(selector);
@@ -13,7 +13,9 @@ export function pdfSource(page, selector) {
   if (!link && (!form || control.disabled || control.type !== "submit" || method !== "get" || named)) return null;
   const url = new URL(link ? control.href : (control.getAttribute("formaction") || form.action), page);
   if (url.origin !== location.origin || url.username || url.password ||
-      (!control.hasAttribute("download") && !url.pathname.toLowerCase().endsWith(".pdf"))) return null;
+      (!control.hasAttribute("download") && !(anyDocument
+        ? /\.(?:pdf|txt|csv|png|jpe?g|webp|docx|xlsx|pptx)$/i.test(url.pathname)
+        : url.pathname.toLowerCase().endsWith(".pdf")))) return null;
   if (!link) url.search = ""; // a GET form with no successful controls
   url.hash = "";
   return url.href;
@@ -21,7 +23,7 @@ export function pdfSource(page, selector) {
 
 const LIMIT = 5 * 1024 * 1024;
 
-export async function readPdf(url, until) {
+export async function readPdf(url, until, anyDocument = false) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), Math.max(0, Math.min(until - Date.now(), 15000)));
   try {
@@ -29,9 +31,11 @@ export async function readPdf(url, until) {
     const response = await fetch(url, {
       credentials: "include", redirect: "error", cache: "no-store", signal: abort.signal,
     });
-    if (response.status !== 200 || response.url !== url ||
-        response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/pdf") {
-      throw new Error("the shown address did not return a PDF");
+    const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    const supported = mime === "application/pdf" || (anyDocument &&
+      /^(?:text\/(?:plain|csv)|image\/(?:png|jpeg|webp)|application\/vnd\.openxmlformats-officedocument\.)/.test(mime || ""));
+    if (response.status !== 200 || response.url !== url || !supported) {
+      throw new Error(anyDocument ? "the link did not return a supported file" : "the shown address did not return a PDF");
     }
     const reader = response.body.getReader();
     const chunks = [];
@@ -49,7 +53,7 @@ export async function readPdf(url, until) {
       bytes.set(chunk, offset);
       offset += chunk.length;
     }
-    if (new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") throw new Error("invalid PDF");
+    if (!anyDocument && new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") throw new Error("invalid PDF");
     const name = new URL(url).pathname.split("/").pop();
     const pieces = [];
     for (let i = 0; i < bytes.length; i += 8192) {

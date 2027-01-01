@@ -91,8 +91,10 @@ async function fresh(extra = {}) {
   wire.length = 0;
 }
 async function grants() {
-  assert.equal((await panel({ type: "unlock-host", tabId: 100 })).ok, true);
-  assert.equal((await panel({ type: "noask-start", tabId: 101 })).ok, true);
+  const since = Date.now();
+  const grant = { since, until: since + UNLOCK_MS, pairedAt: 5 };
+  session().unlocks = [{ ...grant, host: "cp.onamae.ne.jp", tabId: 100, tier: 1, category: "mail/account console" }];
+  session().noAsks = [{ ...grant, tabId: 101 }];
   await relay({ type: "chat-reply", agent: "kkj", text: "できました" });
 }
 // The agent's command, up to his yes and the relay's go.
@@ -183,7 +185,7 @@ test("CARRY: what he ends between his yes and the reload is not carried", async 
   await approve();
   await relay({ type: "reload-go", staged: HASH });
   assert.equal(local().reloadCarry.noAsks.length, 1);
-  await panel({ type: "noask-stop", tabId: 101 });
+  await chrome.storage.session.set({ noAsks: [] });
   await sleep(900);
   assert.deepEqual([world.reloads, world.atReload.noAsks, world.atReload.unlocks.length], [1, [], 1]);
 
