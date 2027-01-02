@@ -5,6 +5,17 @@ All notable changes to `scitex-browser` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2027-01-02
+
+### Added
+
+- Compare two saved versions of a web page with `scitex-browser-compare-saved`.
+  Open the report offline to see the dated PDF pages side by side, with boxes
+  around added and removed text. Keep the capture record beside each PDF.
+- Before deploying a website update, compare pages at two live addresses with
+  the desktop and phone views. The report shows layout, status, console errors,
+  page height, and requests to other hosts.
+
 ## [0.3.0] - 2027-01-02
 
 ### Added
