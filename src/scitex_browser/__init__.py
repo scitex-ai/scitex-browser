@@ -85,6 +85,8 @@ from .pdf import (
     save_as_pdf_async,
 )
 
+from .site_compare import compare_site_pages
+
 
 def is_playwright_cli_available() -> bool:
     """Check if playwright-cli (npm) is installed."""
@@ -97,6 +99,7 @@ __all__ = [
     "__version__",
     # Utilities
     "is_playwright_cli_available",
+    "compare_site_pages",
     # Debugging
     "browser_logger",
     "show_grid_async",
