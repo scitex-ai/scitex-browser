@@ -131,6 +131,30 @@ from scitex_browser import save_as_pdf, browser_logger
 from scitex_browser.stealth import StealthManager
 ```
 
+## Compare two versions of a site
+
+```sh
+scitex-browser-compare http://127.0.0.1:8000 http://127.0.0.1:8001 / /help --output local-report
+```
+
+Open `local-report/comparison.html` offline for full-page screenshots and
+measurements. Read `comparison.json` for the same measurements and a reference
+to each pair of screenshots. The comparison checks HTTP status, console
+errors, horizontal overflow, height, and outside hosts. Added height is
+flagged for review. Timeouts and failed captures are flagged. A redirect to
+a common sign-in path or a different scheme, host, or port skips the
+comparison and appears in the report.
+
+Chromium tests Japanese and English at 1440 and 390 pixels wide, in light
+mode. Use `--language` and `--size WIDTHxHEIGHT` to select other settings.
+Use `--timeout` to set seconds per capture. The default resource limits
+are a one-minute load of 60 and 15 GiB of available memory.
+`--cookie-file` accepts a local Playwright storage-state file or cookie
+list. Cookie values are redacted from console faults. The screenshots
+include whatever the site displays, so keep authenticated reports private.
+
+From Python, call `scitex_browser.compare_site_pages(before, after, pages, output_dir)`.
+
 ## 1 Interfaces
 
 <details open>

@@ -8,32 +8,27 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urldefrag, urlsplit
 
+from .._chromium import chromium_browser
 from ._evidence_quote import box_quote, normalize_quote
 
 
 async def _capture(url, source, executable_path):
-    from playwright.async_api import async_playwright
-
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(executable_path=executable_path)
-        try:
-            page = await browser.new_page()
-            response = await page.goto(url, wait_until="load")
-            if response is None or not response.ok:
-                status = response.status if response is not None else "no response"
-                raise RuntimeError(f"Could not load the article ({status}).")
-            final_url = page.url
-            if (
-                urlsplit(final_url).scheme not in {"https", "http"}
-                or urldefrag(final_url).url != urldefrag(response.url).url
-            ):
-                raise RuntimeError("The page changed address before capture.")
-            await page.pdf(path=source, format="A4", print_background=True)
-            if page.url != final_url:
-                raise RuntimeError("The page changed address during capture.")
-            return final_url, datetime.now(timezone.utc).isoformat(timespec="seconds")
-        finally:
-            await browser.close()
+    async with chromium_browser(executable_path) as browser:
+        page = await browser.new_page()
+        response = await page.goto(url, wait_until="load")
+        if response is None or not response.ok:
+            status = response.status if response is not None else "no response"
+            raise RuntimeError(f"Could not load the article ({status}).")
+        final_url = page.url
+        if (
+            urlsplit(final_url).scheme not in {"https", "http"}
+            or urldefrag(final_url).url != urldefrag(response.url).url
+        ):
+            raise RuntimeError("The page changed address before capture.")
+        await page.pdf(path=source, format="A4", print_background=True)
+        if page.url != final_url:
+            raise RuntimeError("The page changed address during capture.")
+        return final_url, datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def _sha256(path):

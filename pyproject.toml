@@ -57,6 +57,7 @@ all = [
 
 [project.scripts]
 scitex-browser-compare-saved = "scitex_browser.pdf._compare_cli:main"
+scitex-browser-compare = "scitex_browser.site_compare._cli:main"
 scitex-browser-bridge = "scitex_browser.bridge._cli:main"
 scitex-browser-agent = "scitex_browser.agent_browser._agent_cli:main"
 
