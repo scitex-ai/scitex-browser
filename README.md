@@ -46,7 +46,7 @@
 ## Installation
 
 ```bash
-pip install scitex-browser==0.3.0
+pip install scitex-browser==0.3.1
 ```
 
 ## Capture rendered content
@@ -65,12 +65,35 @@ that require an existing login, pass `cdp_url` for a browser session you own.
 
 ## Save and compare web evidence
 
-Save a page as a PDF with its address, UTC time and SHA-256. You can box a
-quotation on a separate copy, record the capture in Clew, and see lines
-added or removed between two captures of the same address. Install PyMuPDF
-separately for quotation boxes and text comparison.
+Find what changed on a page since you last saved it. Install the optional
+PDF backend with `pip install 'PyMuPDF>=1.24.3'`. Save the first copy of the
+Statistics Bureau's Labour Force Survey page using Chromium:
 
-[Web evidence examples](https://scitex-browser.readthedocs.io/en/latest/api/pdf.html)
+```python
+from scitex_browser.pdf import save_web_evidence
+
+save_web_evidence(
+    "https://www.stat.go.jp/data/roudou/sokuhou/tsuki/index.html",
+    "長期時系列データ",
+    "before",
+)
+```
+
+After the page changes, run the same capture with `"after"` in place of
+`"before"`. Keep each `capture.json` beside its original PDF. Compare the
+two files with one command:
+
+```sh
+scitex-browser-compare-saved before/source.pdf after/source.pdf --output changes
+```
+
+Open `changes/comparison.html` offline to see the dated PDF pages side by
+side. Red outlines mark removed printed text and green outlines mark added
+printed text. `changes/comparison.json` has the same text changes and the
+capture times. The command checks that the PDFs match their saved SHA-256
+values and that both capture records have the same final address.
+
+[Web evidence and Clew examples](https://scitex-browser.readthedocs.io/en/latest/api/pdf.html)
 
 ## Architecture
 
