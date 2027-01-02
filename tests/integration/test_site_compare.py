@@ -21,6 +21,13 @@ class _Versions(BaseHTTPRequestHandler):
             self.send_header("Location", "/sign-in?opaque=dummy")
             self.end_headers()
             return
+        if path in {"/sso", "/other"} and self.headers["Host"].startswith("127.0.0.1:"):
+            self.send_response(302)
+            self.send_header(
+                "Location", f"http://localhost:{self.server.server_port}{path}"
+            )
+            self.end_headers()
+            return
         if path.endswith("/slow"):
             Event().wait(2)
             return
@@ -208,3 +215,45 @@ def test_site_comparison_redacts_cookie_values(local_site, tmp_path):
         storage.name in html or storage.name in data,
         row["after"]["console_faults"],
     ) == (False, False, ["local=[redacted]"])
+
+
+@pytest.mark.parametrize(
+    "page, redirects",
+    [
+        ("/sso", ["sign_in_redirect", "cross_origin_redirect"]),
+        ("/other", ["cross_origin_redirect"]),
+    ],
+)
+def test_same_path_on_another_host_skips_comparison(
+    local_site, tmp_path, page, redirects
+):
+    # Arrange
+    base, browser = local_site
+    output = tmp_path / "results"
+
+    # Act
+    compare_site_pages(
+        base,
+        base,
+        [page],
+        output,
+        languages=("en-US",),
+        sizes=((390, 844),),
+        executable_path=browser,
+        min_free_gb=0,
+        max_load=None,
+    )
+    report = json.loads((output / "comparison.json").read_text())
+    row = report["pages"][0]
+    html = (output / "comparison.html").read_text()
+
+    # Assert
+    assert (
+        report["worse"],
+        row["compared"],
+        row["worse"],
+        row["before"]["cross_origin_redirect"],
+        row["after"]["cross_origin_redirect"],
+        "not compared, sign-in or redirect" in html,
+        "data:image/png;base64," in html,
+    ) == ([page], False, redirects, True, True, True, False)

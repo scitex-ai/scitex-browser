@@ -53,12 +53,24 @@ def check_resources(max_load, min_free_gb):
             raise RuntimeError(f"Available memory is below {min_free_gb:g} GiB.")
 
 
-def _sign_in_redirect(requested, landed):
-    requested_path = urlsplit(requested).path.rstrip("/")
-    landed_path = urlsplit(landed).path.rstrip("/")
-    return requested_path != landed_path and any(
-        _SIGN_IN.fullmatch(part) for part in landed_path.split("/")
+def _origin(address):
+    default_ports = {"http": 80, "https": 443}
+    port = (
+        address.port if address.port is not None else default_ports.get(address.scheme)
     )
+    return address.scheme, address.hostname, port
+
+
+def _flag_redirect(requested, landed, observed):
+    old, new = urlsplit(requested), urlsplit(landed)
+    changed_origin = _origin(old) != _origin(new)
+    if changed_origin:
+        observed["cross_origin_redirect"] = True
+    if (changed_origin or old.path.rstrip("/") != new.path.rstrip("/")) and any(
+        _SIGN_IN.fullmatch(part) for part in new.path.split("/")
+    ):
+        observed["sign_in_redirect"] = True
+    return observed["cross_origin_redirect"] or observed["sign_in_redirect"]
 
 
 async def _observe(page, url, observed, secrets):
@@ -96,18 +108,24 @@ async def _observe(page, url, observed, secrets):
         return None
     landed = page.url
     observed["status"] = response.status
-    observed["sign_in_redirect"] = _sign_in_redirect(url, landed)
+    if _flag_redirect(url, landed, observed):
+        return None
     observed.update(await page.evaluate(_LAYOUT))
     screenshot = await page.screenshot(full_page=True, animations="disabled")
     if page.url != landed:
-        observed["sign_in_redirect"] |= _sign_in_redirect(url, page.url)
+        _flag_redirect(url, page.url, observed)
         return None
     observed.update(reached=True, console_faults=faults, outside_hosts=sorted(hosts))
     return screenshot
 
 
 async def capture(browser, url, size, language, timeout, cookies):
-    observed = {"reached": False, "sign_in_redirect": False, "status": None}
+    observed = {
+        "reached": False,
+        "sign_in_redirect": False,
+        "cross_origin_redirect": False,
+        "status": None,
+    }
     width, height = size
     context = await browser.new_context(
         viewport={"width": width, "height": height},
@@ -140,7 +158,9 @@ async def capture(browser, url, size, language, timeout, cookies):
             )
 
         screenshot = await asyncio.wait_for(run(), timeout=timeout)
-        if screenshot is None:
+        if observed["cross_origin_redirect"] or observed["sign_in_redirect"]:
+            observed["error"] = "not compared, sign-in or redirect"
+        elif screenshot is None:
             observed["error"] = "Navigation changed or did not return a page."
         return observed, screenshot
     except asyncio.TimeoutError:

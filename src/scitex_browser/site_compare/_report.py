@@ -15,27 +15,26 @@ _LABELS = {
     "outside_hosts": "Outside hosts",
     "not_reached": "Page not reached",
     "sign_in_redirect": "Redirect to sign-in",
+    "cross_origin_redirect": "Redirect to a different origin",
 }
 
 
 def differences(before, after):
-    changes = {}
-    worse = []
-    for field in _FIELDS:
-        left, right = before.get(field), after.get(field)
-        if left != right:
-            changes[field] = {"before": left, "after": right}
-    if not before["reached"] or not after["reached"]:
+    sides = (before, after)
+    redirects = ("sign_in_redirect", "cross_origin_redirect")
+    worse = [field for field in redirects if any(side[field] for side in sides)]
+    if any(
+        not side["reached"] and not any(side[field] for field in redirects)
+        for side in sides
+    ):
         worse.append("not_reached")
-    if before["sign_in_redirect"] or after["sign_in_redirect"]:
-        changes["sign_in_redirect"] = {
-            "before": before["sign_in_redirect"],
-            "after": after["sign_in_redirect"],
-        }
-        if after["sign_in_redirect"]:
-            worse.append("sign_in_redirect")
     if worse:
-        return changes, worse
+        return {}, worse
+    changes = {
+        field: {"before": before[field], "after": after[field]}
+        for field in _FIELDS
+        if before[field] != after[field]
+    }
     if after["status"] >= 400 and after["status"] // 100 > before["status"] // 100:
         worse.append("status")
     if Counter(after["console_faults"]) - Counter(before["console_faults"]):
@@ -58,9 +57,8 @@ def _picture(side, observed, png):
     if png is None:
         return f"<figure><figcaption>{label}</figcaption><p>{escape(observed['error'])}</p></figure>"
     data = base64.b64encode(png).decode("ascii")
-    note = "<p>Redirect to sign-in</p>" if observed["sign_in_redirect"] else ""
     return (
-        f"<figure><figcaption>{label}</figcaption>{note}"
+        f"<figure><figcaption>{label}</figcaption>"
         f'<img alt="{label} full page" src="data:image/png;base64,{data}"></figure>'
     )
 
@@ -91,6 +89,7 @@ class Report:
             "viewport": [width, height],
             "before": before,
             "after": after,
+            "compared": before["reached"] and after["reached"],
             "differences": changes,
             "worse": worse,
             "section": anchor,

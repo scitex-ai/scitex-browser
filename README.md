@@ -109,8 +109,9 @@ Open `local-report/comparison.html` offline for full-page screenshots and
 measurements. Read `comparison.json` for the same measurements and a reference
 to each pair of screenshots. The comparison checks HTTP status, console
 errors, horizontal overflow, height, and outside hosts. Added height is
-flagged for review. Timeouts and failed captures are flagged, as are
-redirects to common sign-in paths.
+flagged for review. Timeouts and failed captures are flagged. A redirect to
+a common sign-in path or a different scheme, host, or port skips the
+comparison and appears in the report.
 
 Chromium tests Japanese and English at 1440 and 390 pixels wide, in light
 mode. Use `--language` and `--size WIDTHxHEIGHT` to select other settings.
