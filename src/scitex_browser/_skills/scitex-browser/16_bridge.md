@@ -38,12 +38,16 @@ Full description, permissions and known limits:
   the browser submits what it has saved. If the answer still carries
   `signInRequired`, Chrome held the saved password back from the scripted
   click: ask him to click once on that page, or to sign in himself.
-- Buying: only on `www.amazon.co.jp`, after he allowed the site in the panel
-  and set spending caps there. Bring the order to the confirmation page and
-  `--allow-write click` the 注文を確定する button: he is asked with items,
-  total and address read from the page. Over-cap, unreadable order, card
-  entry or `ownersHands: true` means stop and tell him. Never use
-  今すぐ買う / 1-Click; never touch card fields.
+- Get the operator's instruction before buying. The operator selects a store
+  from the shared tabs and sets both spending limits in the side panel.
+  Purchases are blocked if any setting is missing, unreadable or exceeded.
+  Use `--allow-write click` on the final order button once the order details
+  are visible. Delegation skips the prompt for orders within both limits.
+  The 24-hour limit covers all stores. Stop if the total in yen or the
+  destination cannot be verified, the order recurs, or the answer has
+  `ownersHands: true`. Ask the operator to check an uncertain order before
+  trying the same order again.
+  Leave payment card fields to the operator.
 - He can attach images and documents in the panel chat. `inbox` then prints
   `image (on the browser host): <path>` or `file (on the browser host): <path>`:
   read the file from the browser host yourself. Images are PNG / JPEG / WebP;

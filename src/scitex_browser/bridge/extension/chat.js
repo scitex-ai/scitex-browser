@@ -2,7 +2,7 @@
 // when Chrome restarts; a reload he approved hands it on, carry.js), and the two system lines the bridge says by itself:
 // why a hard-denied tab is not operated, and that a site needs signing in.
 
-import { resolvePinnedGroup, isLoginUrl, siteHost, signedOutLine, unlockCovers, PANEL_GESTURE_TIERS } from "./guard.js";
+import { resolvePinnedGroup, isLoginUrl, siteHost, signedOutLine } from "./guard.js";
 import { urlDenial, CATEGORY_JA } from "./denylist.js";
 import { keepThumbs } from "./images.js";
 
@@ -91,15 +91,11 @@ export async function scanGroup() {
   const pinned = resolvePinnedGroup(await chrome.tabGroups.query({}));
   const tabs = pinned == null ? [] : await chrome.tabs.query({ groupId: pinned });
   const live = new Map();
-  const { unlocks } = await chrome.storage.session.get({ unlocks: [] });
   for (const t of tabs) {
     if (typeof t.url !== "string" || !t.url.startsWith("http")) continue;
     const d = urlDenial(t.url);
-    const c = d.category && !unlockCovers(unlocks, t.id, t.url, Date.now()) ? d.category : "";
-    if (c && PANEL_GESTURE_TIERS.includes(d.tier)) {
-      // Tier 1: denied until he allows it himself, with the button in this panel.
-      live.set("deny:" + t.id + ":" + c, { text: "このタブ（" + (CATEGORY_JA[c] || c) + "）は、上の「このサイトをエージェントに操作させる（30分）」を押すまでエージェントが操作しません", mark: "" });
-    } else if (c) {
+    const c = d.tier === 2 ? d.category : "";
+    if (c) {
       live.set("deny:" + t.id + ":" + c, { text: "このタブ（" + (CATEGORY_JA[c] || c) + "）はエージェントが操作しません", mark: "" });
     } else if (isLoginUrl(t.url)) {
       live.set("login:" + t.id, { text: signedOutLine(siteHost(t.url)), mark: pageOf(t.url) });

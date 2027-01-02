@@ -28,9 +28,9 @@ export const RESULT_MAX_CHARS = 4000;
 // purchase: the final order button of a merchant.   signin: the sign-in button.
 // reload: load the staged extension.   unlocked: any change on a site he unlocked.
 // plain: money / irreversible actions on ordinary sites.
-export const KINDS = Object.freeze(["purchase", "signin", "reload", "unlocked", "plain"]);
+export const KINDS = Object.freeze(["purchase", "signin", "reload", "unlocked", "plain", "browser"]);
 // How the panel names each kind to him.
-export const KIND_JA = { purchase: "注文", signin: "ログイン", reload: "拡張機能の再読み込み", unlocked: "許可したサイトでの操作", plain: "操作" };
+export const KIND_JA = { purchase: "注文", signin: "ログイン", reload: "拡張機能の再読み込み", unlocked: "許可したサイトでの操作", plain: "操作", browser: "ブラウザー利用" };
 export const PENDING = "pending";
 export const APPROVALS_COMMAND = "approvals"; // an agent reads and cancels its own items
 export const RUNNING = "running";
@@ -52,7 +52,7 @@ export function fingerprint(kind, parts) {
 // element: describe() from page.js. What identifies the control he was asked about.
 export function controlPrint(element) {
   const e = element && typeof element === "object" ? element : {};
-  return ["label", "named", "kind", "control", "href", "formAction", "formMethod", "submits", "inDialog"].map((k) => (e[k] == null ? null : e[k]));
+  return ["label", "named", "kind", "control", "href", "formAction", "formMethod", "submits", "inDialog", "formTarget"].map((k) => (e[k] == null ? null : e[k]));
 }
 
 // id: made by the worker. msg: the agent's command as the relay sent it.
@@ -67,7 +67,7 @@ export function newItem({ id, now, msg, text, kind, print, hash, tab }) {
     tabId: tab && Number.isInteger(tab.id) ? tab.id : null,
     page: tab ? pageOf(tab.url) : "", origin: tab ? originOf(tab.url) : "",
     // what runs again when he says yes: the command exactly as it came
-    msg: { cmd: m.cmd, args: m.args && typeof m.args === "object" ? m.args : {}, agent: m.agent, allowWrite: m.allowWrite === true },
+    msg: { cmd: m.cmd, args: m.args && typeof m.args === "object" ? m.args : {}, agent: m.agent, allowWrite: m.allowWrite === true, ...(m.job ? { job: m.job } : {}), ...(m.task ? { task: m.task } : {}) },
   };
 }
 

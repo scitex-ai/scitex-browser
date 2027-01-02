@@ -13,6 +13,7 @@ import json
 import pathlib
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import time
@@ -152,6 +153,7 @@ cd $D
 command -v python3 > $D/python-path
 echo %(port)d > $D/port
 %(default)s
+echo %(agents)s > $D/legacy-agents.json
 # laptop/relay.sh owns starting and stopping; exit 3 = the owner has stopped it.
 export SCITEX_BROWSER_BRIDGE_HOME=$D
 RC=0; bash $D/src/laptop/relay.sh start || RC=$?
@@ -206,6 +208,9 @@ def setup(cfg, stage):
             str(HERE),
             "--exclude=__pycache__",
             "_server.py",
+            "_access.py",
+            "_downloads.py",
+            "_pairing.py",
             "_pin.py",
             "_files.py",
             "_inbox.py",
@@ -221,6 +226,7 @@ def setup(cfg, stage):
         "port": cfg["port"],
         "stage": "True" if stage else "False",
         "default": default_agent_line(cfg.get("default_agent")),
+        "agents": shlex.quote(json.dumps(cfg.get("agents") or [])),
     }
     proc = subprocess.run(
         ssh_argv(cfg["ssh_host"]) + [script],

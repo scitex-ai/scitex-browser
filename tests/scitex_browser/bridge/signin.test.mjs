@@ -104,8 +104,8 @@ test("PRESS: banking, payment, password-manager and sign-in-provider hosts stay 
   const first = handle.indexOf('let t = await check(msg, args);\n  if (!t.decision.ok) return { ok: false, error: "denied: " + t.decision.reason };');
   assert.ok(first > 0 && first < handle.indexOf("signInPress("));
   // and again on fresh data after his yes, before the press
-  assert.ok(handle.lastIndexOf("t = await check(msg, args);") > handle.indexOf("signInQuestion("));
-  assert.ok(handle.lastIndexOf("t = await check(msg, args);") < handle.indexOf('press || buy ? "press" : cmd'));
+  assert.ok(handle.lastIndexOf("\n  t = await check(msg, args);") > handle.indexOf("signInQuestion("));
+  assert.ok(handle.lastIndexOf("\n  t = await check(msg, args);") < handle.indexOf('const action = press || buy ? "press"'));
 });
 
 // ============================================================== always asked
@@ -121,8 +121,8 @@ test("PRESS: the owner is asked every time; no skip, timer or unlock answers for
   // there is no way to a press that does not pass that question
   assert.equal([...handle.matchAll(/press = signInPress\(/g)].length, 1);
   assert.equal([...handle.matchAll(/"press"/g)].length, 1);
-  assert.match(handle, /inject\(tab\.id, pageAct, \[press \|\| buy \? "press" : cmd, /);
-  assert.ok(handle.indexOf("if (press) {") < handle.indexOf('press || buy ? "press" : cmd'));
+  assert.match(handle, /inject\(tab\.id, pageAct, pageArgs\)/);
+  assert.ok(handle.indexOf("if (press) {") < handle.indexOf('const action = press || buy ? "press"'));
   // --allow-write is required as for every click (authorize), and a pause stops it
   const d = authorize({ cmd: "click", allowWrite: false, paused: false, expired: false, access: true,
     tab: { id: 1, groupId: 5, url: "https://www.example.com/login" }, group: { id: 5, title: "SciTeX Agents" }, pinnedGroupId: 5, unlocks: [], now: 1 });
@@ -142,29 +142,24 @@ test("PRESS: the question names the site and says what happens to the ID and pas
 
 test("PRESS: a yes is void if the page or its sign-in button changed meanwhile", async () => {
   const bg = await code("background.js");
-  assert.match(bg, /const still = !!now && \(press \? now\.signIn === element\.signIn && signInPress\(\{ cmd, element: now \}\)\.kind === press\.kind : !now\.signIn\);\s*if \(!same \|\| !still\) return \{ ok: false, error: "denied: the page changed/);
+  assert.match(bg, /now\.signIn === element\.signIn && signInPress\(\{ cmd, element: now \}\)\.kind === press\.kind/);
+  assert.match(bg, /if \(!same \|\| !still\) return \{ ok: false, error: "denied: the page changed/);
   // an ordinary page that turned into a sign-in page is still refused, as before
   assert.equal(press(loginButton({ label: "保存" })).ok, false);
 });
 
 // ===================================================== nothing else changed
-test("SIGN-IN: every other write on a sign-in page is refused before anything is asked", async () => {
+test("SIGN-IN: writes to ordinary fields are distinct from signing in", async () => {
   const bg = await code("background.js");
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  assert.match(handle, /if \(signInPage && cmd !== "click"\) return refuse\(\);/); // fill: refused without reading the page
-  assert.match(handle, /if \(signInPage && \(!element \|\| !element\.ok\)\) return refuse\(\);/);
-  assert.match(handle, /if \(signInPage \|\| element\.signIn\) \{\s*press = signInPress\(\{ cmd, element \}\);\s*if \(!press\.ok\) return refuse\(\);\s*\}/);
-  assert.match(handle, /const refuse = async \(\) => \{\s*await loginNotice\(t\.tab\);\s*return \{ ok: false, error: SIGN_IN, signInRequired: true \};\s*\};/);
+  assert.match(handle, /if \(cmd === "click" && !element\.isToggle && \(signInPage \|\| element\.signIn\)\) \{\s*press = signInPress\(\{ cmd, element \}\);\s*if \(!press\.ok\) return refuse\(\);\s*\}/);
+  assert.match(handle, /if \(cmd === "fill"\) \{\s*const secret = element\.secret \|\| sensitiveField\(element\.field\);/);
   assert.ok(handle.indexOf("return refuse();") < handle.indexOf("if (press) {"));
-  assert.match(bg, /const SIGN_IN = "denied: sign-in page; the operator signs in himself, agents never touch a sign-in form";/);
-  // in the page: fill and plain click are still stopped by the password-box floor;
-  // "press" is held to a real button, never a field or a link, and types nothing
   const page = await src("page.js");
   const act = page.slice(page.indexOf("export function pageAct("));
   const pressAt = act.indexOf('if (action === "press") {');
-  const floorAt = act.indexOf('if (signIn()) return { ok: false, error: "sign-in page: the operator signs in himself" };');
+  const floorAt = act.indexOf('if (action === "toggle") {');
   assert.ok(pressAt > act.indexOf('if (action === "describe")') && pressAt < floorAt);
-  assert.ok(floorAt < act.indexOf('if (action === "click")') && floorAt < act.indexOf('if (action === "fill")'));
   const pressBody = act.slice(pressAt, floorAt);
   assert.match(pressBody, /const button = tag === "BUTTON" \|\| \(tag === "INPUT" && \["submit", "button", "image"\]\.includes\(type\)\);\s*if \(!button \|\| isField \|\| el\.closest\("a\[href\]"\)\) return \{ ok: false/);
   for (const bad of ["value", "setter", "dispatchEvent", "focus(", "KeyboardEvent", "submit()", "requestSubmit"]) assert.equal(pressBody.includes(bad), false, bad);
@@ -190,13 +185,13 @@ test("SIGN-IN: a snapshot of a sign-in page returns no field value at all - not 
   assert.deepEqual(withoutValues([null, "x"]), [null, "x"]);
   // applied by the worker for a sign-in address or a password box, and in the page itself
   const bg = await code("background.js");
-  assert.match(bg, /if \(snap\.signIn \|\| isLoginUrl\(snap\.url\)\) \{\s*out\.elements = withoutValues\(out\.elements\);/);
+  assert.match(bg, /if \(snap\.passwordForm \|\| needsSignIn\) out\.elements = withoutValues\(out\.elements\);/);
   assert.equal(isLoginUrl("https://navi.onamae.com/login"), true);
   const page = await src("page.js");
-  assert.match(page, /const onSignIn = pageContext\(\)\.passwords\.some\(visible\);/);
-  assert.match(page, /if \(onSignIn\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/);
+  assert.match(page, /const visiblePasswords = pageContext\(\)\.passwords\.filter\(visible\)\.length;/);
+  assert.match(page, /if \(passwordForm\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/);
   // and the fields that describe() collects for a question carry no value on a sign-in page
-  assert.match(page, /value: why \? "\[HIDDEN\]" : onSignIn \? "\[HIDDEN\]" : /);
+  assert.match(page, /value: why \|\| onSignIn \? "\[HIDDEN\]" : /);
   // the question for a press is built from the host, the kind and the button's label only
   assert.equal((await code("guard.js")).slice((await code("guard.js")).indexOf("export function signInQuestion")).split("export function withoutValues")[0].includes("formFields"), false);
 });

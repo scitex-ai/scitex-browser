@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
   MERCHANTS, merchantOf, orderControl, cleanCaps, spentInWindow, withPurchase, readOrder, purchaseDecision,
-  orderKey, itemSummary, sha256Hex, orderReceipt, purchaseQuestion, yen, PURCHASE_WINDOW_MS, CAP_MAX,
+  orderKey, itemSummary, sha256Hex, orderReceipt, purchaseQuestion, yen, PURCHASE_WINDOW_MS, CAP_MAX, PURCHASE_CAPS_REQUIRED,
 } from "../../../src/scitex_browser/bridge/extension/purchase.js";
-import { purchaseGate, readCaps, writeCaps, ledgerAdd, readLedger, capsState } from "../../../src/scitex_browser/bridge/extension/purchasestore.js";
+import { purchaseGate, readCaps, writeCaps, ledgerAdd, readLedger, capsState, acknowledgeOrder, PENDING_ORDER } from "../../../src/scitex_browser/bridge/extension/purchasestore.js";
 import { hostDenial, urlDenial, TIER1_CATEGORIES } from "../../../src/scitex_browser/bridge/extension/denylist.js";
 import { authorize, auditRecord, sensitiveField, isPanelSender, FIELD_RULES } from "../../../src/scitex_browser/bridge/extension/guard.js";
 import { unlockDecision } from "../../../src/scitex_browser/bridge/extension/unlock.js";
@@ -33,7 +33,7 @@ const page = (extra = {}) => ({
   ok: true, url: URL_REVIEW, totals: [3980], items: [{ title: "USB-C ケーブル 2m", qty: 2 }], address: "渡邉 裕亮 静岡県浜松市…",
   cardEntry: false, orderButtons: 2, ...extra,
 });
-const CAPS = { perOrder: 5000, perWindow: 10000 };
+const CAPS = { perOrder: 5000, perWindow: 10000, merchant: M };
 const decide = (extra = {}) => purchaseDecision({ merchant: M, page: page(), caps: CAPS, ledger: [], now: NOW, ...extra });
 
 // A hand-written chrome.storage.local, enough for purchasestore.js.
@@ -68,12 +68,14 @@ test("MERCHANT: one exact host on a reviewed list; a look-alike gets nothing", (
   for (const name of ["purchase.js", "orderpage.js"]) assert.equal(/chrome\.|storage|import\(|fetch\(/.test(await0(name)), false, name);
 });
 
-test("MERCHANT: nothing is operated there until the owner allows the host, and only he can", () => {
+test("MERCHANT: a shared tab uses the merchant rules and a tab outside the group is refused", () => {
   const group = { id: 5, title: "SciTeX Agents" };
   const tab = { id: 1, groupId: 5, url: URL_REVIEW };
   const base = { allowWrite: true, paused: false, expired: false, access: true, tab, group, pinnedGroupId: 5, now: NOW };
   for (const cmd of ["snapshot", "click", "fill", "open"]) {
-    assert.equal(authorize({ ...base, cmd, targetUrl: URL_REVIEW, unlocks: [] }).ok, false, cmd);
+    const shared = authorize({ ...base, cmd, targetUrl: URL_REVIEW, unlocks: [] });
+    const outside = authorize({ ...base, cmd, tab: { ...tab, groupId: -1 }, targetUrl: URL_REVIEW });
+    assert.deepEqual([shared, outside.ok], [{ ok: true, unlocked: M }, false], cmd);
   }
   const unlocks = [{ host: M, tabId: 1, tier: 1, since: NOW, until: NOW + 60000 }];
   assert.deepEqual(authorize({ ...base, cmd: "click", unlocks }), { ok: true, unlocked: M });
@@ -120,12 +122,12 @@ test("ORDER: on every other site an order button is refused outright", () => {
 
 // ============================================================== the caps
 test("CAPS: whole yen, per order not above per 24 hours; anything else is no cap", () => {
-  assert.deepEqual(cleanCaps({ perOrder: 5000, perWindow: 10000, extra: 1 }), { perOrder: 5000, perWindow: 10000 });
-  assert.deepEqual(cleanCaps({ perOrder: 1, perWindow: 1 }), { perOrder: 1, perWindow: 1 });
+  assert.deepEqual(cleanCaps({ ...CAPS, extra: 1 }), CAPS);
+  assert.deepEqual(cleanCaps({ perOrder: 1, perWindow: 1, merchant: M }), { perOrder: 1, perWindow: 1, merchant: M });
   for (const bad of [null, undefined, {}, "x", { perOrder: 0, perWindow: 10 }, { perOrder: -1, perWindow: 10 }, { perOrder: 1.5, perWindow: 10 },
     { perOrder: 20, perWindow: 10 }, { perOrder: "abc", perWindow: 10 }, { perOrder: 5, perWindow: Infinity }, { perOrder: NaN, perWindow: 10 },
     { perOrder: 5 }, { perWindow: 5 }, { perOrder: 5, perWindow: CAP_MAX + 1 }]) {
-    assert.equal(cleanCaps(bad), null, JSON.stringify(bad));
+    assert.equal(cleanCaps(bad && typeof bad === "object" ? { merchant: M, ...bad } : bad), null, JSON.stringify(bad));
   }
   assert.equal(PURCHASE_WINDOW_MS, 24 * 60 * 60 * 1000);
 });
@@ -133,7 +135,7 @@ test("CAPS: whole yen, per order not above per 24 hours; anything else is no cap
 test("CAPS: no cap = refused; over a cap = refused; neither is ever asked", () => {
   assert.equal(decide().ok, true);
   for (const caps of [null, undefined, {}, { perOrder: 0, perWindow: 0 }, { perOrder: 20, perWindow: 10 }]) {
-    assert.match(decide({ caps }).reason, /^no spending cap is set/, JSON.stringify(caps));
+    assert.equal(decide({ caps }).reason, PURCHASE_CAPS_REQUIRED, JSON.stringify(caps));
   }
   assert.match(decide({ page: page({ totals: [5001] }) }).reason, /^over the owner's per-order cap/);
   assert.equal(decide({ page: page({ totals: [5000] }) }).ok, true);
@@ -186,7 +188,7 @@ test("CARD: a page asking for card or bank details is the owner's hands; such fi
     assert.notEqual(sensitiveField(f), "", JSON.stringify(f));
   }
   const pageJs = await src("page.js");
-  assert.match(pageJs, /if \(onSignIn\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/); // snapshot
+  assert.match(pageJs, /if \(passwordForm\) o\.value = "\[HIDDEN\]";\s*else if \(secretWhy\(el\)\) o\.value = "\[HIDDEN\]";/); // snapshot
   assert.match(pageJs, /if \(why\) return refuse\(why\);/); // fill, in the page
   assert.match(cache["background.js"], /never written by agents \(" \+ secret \+ "\)", ownersHands: true \};/); // fill, in the worker
   assert.ok(new RegExp(MERCHANTS[M].page.cardIdent, "i").test("cardNumber") && new RegExp(FIELD_RULES.ident, "i").test("cardNumber"));
@@ -213,21 +215,21 @@ test("QUESTION: built from the page - items, quantity, total, address; the addre
   assert.equal(yen(1234567), "￥1,234,567");
 });
 
-test("QUESTION: always asked, no skip, no timer, no site permission answers it; nothing from the agent is in it", () => {
+test("QUESTION: outside site delegation, each order has its own approval", () => {
   const bg = cache["background.js"];
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  const block = handle.slice(handle.indexOf("} else if (buy) {"), handle.indexOf("} else if (confirmReason("));
+  const block = handle.slice(handle.indexOf("} else if (buy && !delegatedPurchase) {"), handle.indexOf("} else if (confirmReason("));
   assert.match(block, /const wait = await queued\(msg, approved, t\.tab, purchaseQuestion\(agent, buy\.merchant, buy\.order, buy\.caps, buy\.spent\), "purchase",\s*\[buy\.merchant, orderKey\(buy\.order\)\]\);/);
   assert.match(block, /if \(wait\) return wait;\s*if \(stopped\(\)\) throw new Stopped\(\);\s*confirmed = "asked";/);
   for (const bad of ["skipNow", "skipApplies", "unlocked", "actUntil", "timerState", "confirmReason", "args."]) assert.equal(block.includes(bad), false, bad);
   // `buy` comes from one place, the gate, which reads the page itself
   assert.equal([...handle.matchAll(/buy = /g)].length, 2); // `let buy = null` and the gate's result
-  assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject \}\);\s*if \(g\.refuse\) return \{ ok: false, error: "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
+  assert.match(handle, /let buy = null;\s*if \(cmd === "click" && !press\) \{\s*const g = await purchaseGate\(\{ tab: t\.tab, element, inject, delegated: delegatedPurchase, ticked \}\);\s*if \(g\.refuse\) return \{ ok: false, error: g\.refuse === PURCHASE_CAPS_REQUIRED \? g\.refuse : "denied: " \+ g\.refuse, \.\.\.\(g\.ownersHands \? \{ ownersHands: true \} : \{\}\) \};\s*buy = g\.buy \|\| null;/);
   // the gate runs before any question, so a refusal is never a question
   assert.ok(handle.indexOf("purchaseGate(") < handle.indexOf("queued(", handle.indexOf("let buy = null;")));
   // the host decision (pause, timer, group, denylist, --allow-write) comes first and again after his answer
   assert.ok(handle.indexOf("let t = await check(msg, args);") < handle.indexOf("purchaseGate("));
-  assert.ok(handle.lastIndexOf("t = await check(msg, args);") > handle.indexOf("purchaseQuestion("));
+  assert.ok(handle.lastIndexOf("\n  t = await check(msg, args);") > handle.indexOf("purchaseQuestion("));
   // the question text goes to the panel's chat only: never over the socket
   const ask = bg.slice(bg.indexOf("async function queued("), bg.indexOf("async function settled("));
   assert.ok(ask.length > 200);
@@ -243,19 +245,24 @@ test("ONE YES = ONE ORDER: read again just before the press; any difference canc
   }
   const bg = cache["background.js"];
   const handle = bg.slice(bg.indexOf("async function handle("), bg.indexOf("async function run("));
-  const again = handle.indexOf("const again = await purchaseGate({ tab: t.tab, element: await describe(), inject });");
-  assert.ok(again > handle.lastIndexOf("t = await check(msg, args);") && again < handle.indexOf("switch (cmd)"));
-  assert.match(handle, /if \(!again\.buy \|\| again\.buy\.merchant !== buy\.merchant \|\| orderKey\(again\.buy\.order\) !== orderKey\(buy\.order\)\) \{\s*return \{ ok: false, error: "denied: the order changed after the operator answered; nothing was pressed" \};/);
-  // one press, of a real button, counted against the cap before it is made
-  assert.match(handle, /if \(buy\) await ledgerAdd\(\{ ts: Date\.now\(\), total: buy\.order\.total, merchant: buy\.merchant \}\);\s*const r = await inject\(tab\.id, pageAct, \[press \|\| buy \? "press" : cmd, /);
-  assert.equal([...handle.matchAll(/inject\(tab\.id, pageAct, \[press/g)].length, 1);
+  const again = handle.indexOf("const again = await purchaseGate({ tab, element: current, inject, delegated: delegatedPurchase, ticked });");
+  const reserve = handle.indexOf("const recorded = await ledgerAdd(");
+  const latest = handle.indexOf("const latest = await check(msg, args);", reserve);
+  const press = handle.indexOf("return inject(tab.id, pageAct, pageArgs);", latest);
+  assert.ok(again > handle.indexOf("switch (cmd)") && reserve > again && latest > reserve && press > latest);
+  assert.match(handle, /orderKey\(again\.buy\.order\) !== orderKey\(buy\.order\)/);
+  assert.match(handle, /const action = press \|\| buy \? "press" /);
+  assert.match(handle, /const pageArgs = \[action, /);
+  // a press never takes the way of a field edit
+  assert.match(handle, /if \(element\.hasPassword && \(action === "fill" \|\| action === "toggle"\)\) \{/);
+  assert.equal([...handle.matchAll(/inject\(tab\.id, pageAct, pageArgs\)/g)].length, 1);
   assert.equal(/for \(|while \(/.test(handle.slice(handle.indexOf('case "click":'), handle.indexOf('case "wait":'))), false);
   assert.match(cache["page.js"], /if \(action === "press"\) \{\s*const button = tag === "BUTTON" \|\| \(tag === "INPUT" && \["submit", "button", "image"\]\.includes\(type\)\);/);
 });
 
 // ================================================== the gate, with a fake page
 test("GATE: what a click on a merchant page becomes", async () => {
-  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 10000], purchaseLedger: [] });
+  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 10000, M], purchaseLedger: [] });
   const tab = { id: 1, url: URL_REVIEW };
   let seen = [];
   const inject = (p) => async (tabId, fn, args) => { seen.push([tabId, fn.name, args.length, args[0] === MERCHANTS[M].page]); return p; };
@@ -281,12 +288,18 @@ test("GATE: what a click on a merchant page becomes", async () => {
   assert.match((await purchaseGate({ tab, element: button({ label: "今すぐ買う" }), inject: inject(page()) })).refuse, /one-step buying/);
   // another site: an order button is refused, anything else is not our business
   const other = { id: 2, url: "https://shop.example.jp/cart" };
-  assert.match((await purchaseGate({ tab: other, element: button(), inject: inject(page()) })).refuse, /reviewed list/);
-  assert.deepEqual(await purchaseGate({ tab: other, element: button({ label: "検索" }), inject: inject(page()) }), {});
-  assert.deepEqual(seen.length, 1); // only the one-step refusal on the merchant read the page
+  assert.match((await purchaseGate({ tab: other, element: button(), inject: inject(page()) })).refuse, /outside the purchase settings/);
+  assert.equal(seen.length, 0); // the page is read only for controls that can proceed
+  const plain = page({ totals: [], orderButtons: 0, cardEntry: false });
+  assert.deepEqual(await purchaseGate({ tab: other, element: button({ label: "検索" }), inject: inject(plain) }), {});
+  // a neutral name on a page that shows a total, and paying words on a delegated store, are orders
+  assert.match((await purchaseGate({ tab: other, element: button({ label: "次へ" }), inject: inject(page()) })).refuse, /outside the purchase settings/);
+  for (const label of ["購入を完了する", "決済を実行", "送金する", "定期購入を始める", "Order now", "Confirm and pay", "Subscribe"]) {
+    assert.match((await purchaseGate({ tab: other, element: button({ label }), inject: inject(plain), delegated: true })).refuse, /outside the purchase settings/, label);
+  }
   // no caps stored: refused
   globalThis.chrome = fakeChrome({});
-  assert.match((await purchaseGate({ tab, element: button(), inject: inject(page()) })).refuse, /no spending cap is set/);
+  assert.equal((await purchaseGate({ tab, element: button(), inject: inject(page()) })).refuse, PURCHASE_CAPS_REQUIRED);
 });
 
 test("CAPS STORE: only the owner's side panel writes the caps", async () => {
@@ -294,7 +307,7 @@ test("CAPS STORE: only the owner's side panel writes the caps", async () => {
   globalThis.chrome = c;
   assert.equal(await readCaps(), null);
   await writeCaps(CAPS);
-  assert.deepEqual(c.storage.local.data, { purchaseCaps: [5000, 10000] });
+  assert.deepEqual(c.storage.local.data, { purchaseCaps: [5000, 10000, M] });
   assert.deepEqual(await readCaps(), CAPS);
   await ledgerAdd({ ts: NOW, total: 3980, merchant: M });
   assert.deepEqual(await readLedger(), [{ ts: NOW, total: 3980, merchant: M }]);
@@ -307,7 +320,7 @@ test("CAPS STORE: only the owner's side panel writes the caps", async () => {
   const all = ["background.js", "purchasestore.js", "panel.js", "page.js", "purchase.js", "orderpage.js"];
   for (const name of all) {
     const n = [...cache[name].matchAll(/purchaseCaps/g)].length;
-    assert.equal(n, name === "purchasestore.js" ? 7 : 0, name);
+    assert.equal(n, name === "purchasestore.js" ? 9 : 0, name);
   }
   const bg = cache["background.js"];
   assert.equal([...bg.matchAll(/writeCaps\(/g)].length, 1);
@@ -344,7 +357,7 @@ test("AUDIT: origin, a hash of the item summary, total, time, agent - no address
   assert.equal(auditRecord("click", {}, { ok: true, order: { items: "not-a-hash", total: "1" } }, "", "a").order.items, "");
   assert.equal(auditRecord("click", {}, { ok: true }, "", "a").order, undefined);
   const bg = cache["background.js"];
-  assert.match(bg, /\.\.\.\(buy \? \{ order: await orderReceipt\(buy\.merchant, buy\.order\) \} : \{\}\)/);
+  assert.match(bg, /\.\.\.\(buy \? \{ order: await orderReceipt\(buy\.merchant, buy\.order, new URL\(tab\.url\)\.origin\) \} : \{\}\)/);
   // a change of the caps is audited too
   assert.match(bg, /cmd: "owner-purchase-caps", ok: true, by: "owner \(side panel\)"/);
 });
@@ -359,16 +372,124 @@ test("PAYMENT PAGES: processors, banks and sign-in providers stay refused; leavi
     assert.match(d.reason, /^hard-denied site/, url);
   }
   const bg = cache["background.js"];
-  assert.match(bg, /if \(buy && merchantOf\(out\.url\) !== buy\.merchant\) \{\s*out\.ownersHands = true;\s*out\.note = LEFT_MERCHANT;/);
+  assert.match(bg, /if \(buy && \(!webUrl\(out\.url\) \|\| new URL\(out\.url\)\.hostname !== buy\.merchant\)\) \{\s*out\.ownersHands = true;\s*out\.note = LEFT_MERCHANT;/);
   assert.match(bg, /if \(urlDenial\(tab\.url \|\| ""\)\.tier === 2\) \{\s*out\.ownersHands = true;/);
 });
 
 test("PANEL: the caps are typed by him; no permission was added", async () => {
   const html = await src("panel.html");
-  for (const id of ["caps", "capsOpen", "capOrder", "capWindow", "capSave", "capClear", "capInfo"]) assert.ok(html.includes('id="' + id + '"'), id);
+  for (const id of ["caps", "capsOpen", "capOrder", "capMerchant", "capWindow", "capSave", "capClear", "capInfo"]) assert.ok(html.includes('id="' + id + '"'), id);
   const panel = cache["panel.js"];
-  assert.match(panel, /send\(\{ type: "purchase-caps", perOrder: Number\(\$\("capOrder"\)\.value\), perWindow: Number\(\$\("capWindow"\)\.value\) \}\)/);
+  assert.match(panel, /send\(\{ type: "purchase-caps", perOrder: Number\(\$\("capOrder"\)\.value\), perWindow: Number\(\$\("capWindow"\)\.value\), merchant: capMerchant\.value \}\)/);
   const m = JSON.parse(await src("manifest.json"));
   assert.deepEqual([...m.permissions].sort(), ["alarms", "notifications", "scripting", "sidePanel", "storage", "tabGroups"]);
   for (const name of Object.keys(cache)) assert.equal(/chrome\.debugger|\bfetch\(|XMLHttpRequest/.test(cache[name]), false, name);
 });
+
+test("only one simultaneous order can reserve the remaining 24-hour budget", async () => {
+  // Arrange
+  const caps = { perOrder: 5000, perWindow: 5000, merchant: M };
+  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 5000, M] });
+  const order = { ts: NOW, total: 3980, merchant: M };
+
+  // Act
+  const reservations = await Promise.all([ledgerAdd(order, caps), ledgerAdd(order, caps)]);
+
+  // Assert
+  assert.deepEqual([reservations, await readLedger()], [[true, false], [order]]);
+});
+
+test("an order of unknown value counts against a new cap until the window ends", () => {
+  // Arrange
+  const ledger = [{ ts: NOW, total: null, merchant: "shop.example.test" }];
+
+  // Act
+  const spent = [spentInWindow(ledger, NOW + 1), spentInWindow(ledger, NOW + PURCHASE_WINDOW_MS)];
+
+  // Assert
+  assert.deepEqual(spent, [Infinity, 0]);
+});
+
+
+test("unreadable purchase storage refuses even a delegated payment", async () => {
+  // Arrange
+  globalThis.chrome = fakeChrome();
+  chrome.storage.local.get = async () => { throw new Error("unreadable"); };
+
+  // Act
+  const result = await purchaseGate({
+    tab: { id: 1, url: URL_REVIEW }, element: button({ label: "支払う" }), delegated: true,
+  });
+
+  // Assert
+  assert.deepEqual(result, { refuse: PURCHASE_CAPS_REQUIRED });
+});
+
+for (const label of ["確定する", "上記内容で確定", "Confirm", "次へ", "Continue"]) {
+  test(`GATE: "${label}" on an unlisted checkout is refused, also when its total is not read`, async () => {
+    // Arrange
+    globalThis.chrome = fakeChrome({});
+    const tab = { id: 1, url: "https://shop.example/checkout/review" };
+    const unread = page({ totals: [], orderButtons: 0, cardEntry: false });
+
+    // Act
+    const result = await purchaseGate({ tab, element: button({ label }), inject: async () => unread, delegated: true });
+
+    // Assert
+    assert.deepEqual(result, { refuse: PURCHASE_CAPS_REQUIRED });
+  });
+}
+
+
+test("a pending attempt still prevents a duplicate after the spending window", async () => {
+  // Arrange
+  globalThis.chrome = fakeChrome({ purchaseCaps: [5000, 10000, M] });
+  const first = { ts: NOW, total: 3980, merchant: M, key: "same-order" };
+  const later = { ...first, ts: NOW + PURCHASE_WINDOW_MS + 1 };
+  await ledgerAdd(first, CAPS);
+
+  // Act
+  const blocked = await ledgerAdd(later, CAPS);
+  const checked = await acknowledgeOrder(first.key, first.ts);
+  const retried = await ledgerAdd(later, CAPS);
+
+  // Assert
+  assert.deepEqual([blocked, checked, retried], [PENDING_ORDER, { ok: true }, true]);
+});
+
+for (const [label, refused] of [
+  ["注文内容を確定する", true], ["確定する", true], ["購入を完了する", true], ["Confirm and pay", true],
+  ["お支払いについて", false], ["ご注文の流れ", false], ["注文履歴", false], ["Order history", false],
+]) {
+  test(`GATE: the link "${label}" on an unlisted checkout is ${refused ? "refused" : "followed"}`, async () => {
+    // Arrange
+    globalThis.chrome = fakeChrome({});
+    const tab = { id: 1, url: "https://shop.example/checkout/review" };
+    const element = button({ label, isLink: true, kind: "link", control: "a", href: "https://shop.example/checkout/review#", formAction: "", submits: false });
+
+    // Act
+    const result = await purchaseGate({ tab, element, inject: async () => page({ totals: [980] }), delegated: true });
+
+    // Assert
+    assert.deepEqual(result, refused ? { refuse: PURCHASE_CAPS_REQUIRED } : {});
+  });
+}
+
+for (const [label, href, refused] of [
+  ["", "", true], ["確 定 す る", "", true], ["参加する", "", true], ["", "https://shop.example/pay#", true],
+  ["検索", "", false], ["カートに入れる", "", false], ["会社概要", "https://shop.example/about", false],
+]) {
+  test(`GATE: "${label}" ${href} on a payment page of a ticked site is ${refused ? "refused" : "pressed"}`, async () => {
+    // Arrange
+    globalThis.chrome = fakeChrome({});
+    const tab = { id: 1, url: "https://shop.example/pay" };
+    const element = button({ label, isLink: !!href, control: href ? "a" : "button", href, formAction: "", submits: false });
+    const unread = page({ totals: [], orderButtons: 0, cardEntry: false });
+
+    // Act
+    const result = await purchaseGate({ tab, element, inject: async () => unread, delegated: false, ticked: true });
+
+    // Assert
+    assert.deepEqual(result, refused ? { refuse: PURCHASE_CAPS_REQUIRED } : {});
+  });
+}

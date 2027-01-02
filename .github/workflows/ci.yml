@@ -32,6 +32,8 @@ jobs:
   pytest-matrix:
     # New required-status-check context: "pytest-matrix / pytest-matrix-on-ubuntu-py<X.YY>"
     uses: scitex-ai/.github/.github/workflows/pytest-matrix.yml@main
+    with:
+      runs_on: '["ubuntu-24.04"]'
     secrets: inherit
 
   import-smoke:
@@ -48,3 +50,30 @@ jobs:
     # New required-status-check context: "rtd-sphinx-build / docs-sphinx"
     uses: scitex-ai/.github/.github/workflows/rtd-sphinx-build.yml@main
     secrets: inherit
+
+  bridge-tests:
+    name: bridge-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install -e . pytest-asyncio
+      - run: python -m playwright install --with-deps chromium
+      - name: Install React fixtures
+        run: npm install --prefix "$RUNNER_TEMP/bridge-react" --no-save react@19.3.1 react-dom@19.3.1
+      - name: Run Bridge browser and Python tests
+        run: |
+          export SCITEX_BROWSER_TEST_REACT_MODULES="$RUNNER_TEMP/bridge-react/node_modules"
+          python -m pytest tests/integration/test_bridge_*.py tests/integration/test_q_link*.py tests/scitex_browser/bridge
+      - name: Run Bridge extension unit tests
+        run: node --test tests/scitex_browser/bridge/*.test.mjs

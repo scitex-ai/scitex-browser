@@ -49,7 +49,7 @@ globalThis.chrome = {
   tabs: {
     query: async (q) => world.tabs.filter((t) => q.groupId == null || t.groupId === q.groupId),
     get: async (id) => { const t = world.tabs.find((x) => x.id === id); if (!t) throw new Error("no tab"); return t; },
-    onCreated: ev("tabs.onCreated"), onActivated: ev("tabs.onActivated"), onAttached: ev("tabs.onAttached"), onRemoved: ev("tabs.onRemoved"), onUpdated: ev("tabs.onUpdated"),
+    onCreated: ev("tabs.onCreated"), onActivated: ev("tabs.onActivated"), onAttached: ev("tabs.onAttached"), onDetached: ev("tabs.onDetached"), onRemoved: ev("tabs.onRemoved"), onUpdated: ev("tabs.onUpdated"),
   },
   tabGroups: { query: async () => world.groups, get: async (id) => world.groups.find((g) => g.id === id), update: none,
     onCreated: ev("tabGroups.onCreated"), onUpdated: ev("tabGroups.onUpdated"), onRemoved: ev("tabGroups.onRemoved") },
@@ -91,8 +91,10 @@ async function fresh(extra = {}) {
   wire.length = 0;
 }
 async function grants() {
-  assert.equal((await panel({ type: "unlock-host", tabId: 100 })).ok, true);
-  assert.equal((await panel({ type: "noask-start", tabId: 101 })).ok, true);
+  const since = Date.now();
+  const grant = { since, until: since + UNLOCK_MS, pairedAt: 5 };
+  session().unlocks = [{ ...grant, host: "cp.onamae.ne.jp", tabId: 100, tier: 1, category: "mail/account console" }];
+  session().noAsks = [{ ...grant, tabId: 101 }];
   await relay({ type: "chat-reply", agent: "kkj", text: "できました" });
 }
 // The agent's command, up to his yes and the relay's go.
@@ -183,7 +185,7 @@ test("CARRY: what he ends between his yes and the reload is not carried", async 
   await approve();
   await relay({ type: "reload-go", staged: HASH });
   assert.equal(local().reloadCarry.noAsks.length, 1);
-  await panel({ type: "noask-stop", tabId: 101 });
+  await chrome.storage.session.set({ noAsks: [] });
   await sleep(900);
   assert.deepEqual([world.reloads, world.atReload.noAsks, world.atReload.unlocks.length], [1, [], 1]);
 

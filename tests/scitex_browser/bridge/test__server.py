@@ -1,6 +1,9 @@
 """The relay, tested against a real instance on a loopback port. No doubles."""
 
 import asyncio
+import base64
+import hashlib
+import io
 import json
 import socket
 import stat
@@ -44,7 +47,7 @@ async def _agent(port, req, token=AGENT, origin=None):
     ws = await connect("ws://127.0.0.1:%d/" % port, origin=origin, proxy=None)
     await ws.send(json.dumps({"role": "agent", "token": token}))
     try:
-        await ws.send(json.dumps(req))
+        await ws.send(json.dumps({"agent": "test-agent", **req}))
         return json.loads(await asyncio.wait_for(ws.recv(), timeout=5)), None
     except ConnectionClosed as e:
         return None, e.rcvd.code if e.rcvd else None
@@ -58,7 +61,11 @@ def _open_window(d, seconds=60):
 async def live(tmp_path):
     """A running bridge: (state_dir, port)."""
     port = _free_port()
-    async with serve(bridge.make_handler(tmp_path, AGENT), "127.0.0.1", port):
+    async with serve(
+        bridge.make_handler(tmp_path, AGENT, downloads_dir=tmp_path / "Downloads"),
+        "127.0.0.1",
+        port,
+    ):
         yield tmp_path, port
 
 
@@ -68,7 +75,7 @@ async def paired(live):
     d, port = live
     _open_window(d)
     ext, first, _ = await _hello(port, {**EXT_HELLO, "pair": True}, EXT_ORIGIN)
-    assert first == {"type": "welcome"}
+    assert first == {"type": "welcome", "savePdf": True}
     yield d, port, ext
     await ext.close()
 
@@ -175,7 +182,7 @@ async def test_make_handler_reconnects_paired_secret_and_refuses_another(paired)
     ws, first, _ = await _hello(port, EXT_HELLO, EXT_ORIGIN)
     await ws.close()
     # Assert
-    assert (wrong, first) == (bridge.CLOSE_DENIED, {"type": "welcome"})
+    assert (wrong, first) == (bridge.CLOSE_DENIED, {"type": "welcome", "savePdf": True})
 
 
 async def test_make_handler_refuses_unknown_role(live):
@@ -455,7 +462,7 @@ async def test_make_handler_reports_unlocks_told_by_the_extension_in_status(pair
     await asyncio.sleep(0.2)
     res, _ = await _agent(port, {"cmd": "bridge-status"})
     # Assert
-    assert res["unlocked"] == [{"host": "cp.onamae.ne.jp", "until": UNTIL}]
+    assert res["unlocked"] == [{"host": "cp.onamae.ne.jp", "until": UNTIL, "tabId": 5}]
 
 
 async def test_make_handler_status_reports_no_unlock_by_default(paired):
@@ -629,7 +636,10 @@ async def test_note_says_in_the_log_why_an_extension_was_refused(live, capsys):
     await asyncio.sleep(0.1)
     logged = capsys.readouterr().err
     # Assert: the reason, and nothing of the secret it sent
-    assert "extension refused: not paired with this bridge" in logged and SECRET not in logged
+    assert (
+        "extension refused: not paired with this bridge" in logged
+        and SECRET not in logged
+    )
 
 
 async def test_note_says_in_the_log_when_an_extension_connects(live, capsys):
@@ -654,7 +664,9 @@ async def test_inbox_put_lists_the_saved_file_of_an_attached_image(paired):
     d, port, ext = paired
     await ext.send(json.dumps({"type": "chat-image", "id": "a", "data": PNG_B64}))
     # Act
-    await ext.send(json.dumps({"type": "chat", "text": "[kkj] これです", "images": ["a"]}))
+    await ext.send(
+        json.dumps({"type": "chat", "text": "[kkj] これです", "images": ["a"]})
+    )
     await asyncio.sleep(0.3)
     res, _ = await _agent(port, {"cmd": "inbox", "agent": "kkj"})
     # Assert
@@ -666,13 +678,20 @@ async def test_inbox_put_lists_the_saved_file_of_an_attached_image(paired):
 async def test_inbox_put_leaves_out_an_attachment_that_is_not_an_image(paired):
     # Arrange
     d, port, ext = paired
-    await ext.send(json.dumps({"type": "chat-image", "id": "a", "data": "IyEvYmluL3NoCmVjaG8gb3duZWQK"}))
+    await ext.send(
+        json.dumps(
+            {"type": "chat-image", "id": "a", "data": "IyEvYmluL3NoCmVjaG8gb3duZWQK"}
+        )
+    )
     # Act
     await ext.send(json.dumps({"type": "chat", "text": "[kkj] x", "images": ["a"]}))
     await asyncio.sleep(0.3)
     res, _ = await _agent(port, {"cmd": "inbox", "agent": "kkj"})
     # Assert
-    assert ("files" in res["messages"][0], (d / "inbox-files").exists()) == (False, False)
+    assert ("files" in res["messages"][0], (d / "inbox-files").exists()) == (
+        False,
+        False,
+    )
 
 
 @pytest.mark.parametrize(
@@ -691,3 +710,100 @@ async def test_make_handler_gives_agents_no_way_to_save_a_file(live, req):
     await _agent(port, req)
     # Assert
     assert not (d / "inbox-files").exists()
+
+
+async def test_relay_forwards_sac_name_and_registered_task(paired):
+    # Arrange
+    state, port, ext = paired
+    proof = {"id": "receipt-job", "token": "s" * 40}
+    record = {
+        "sha256": hashlib.sha256(proof["token"].encode()).hexdigest(),
+        "agent": "receipt-worker",
+        "task": "Save receipts",
+        "until": int(time.time() * 1000) + 60000,
+    }
+    (state / "job-credentials.json").write_text(json.dumps({proof["id"]: record}))
+    command = {
+        "cmd": "ask-browser",
+        "agent": "receipt-worker",
+        "task": "Other task",
+        "jobProof": proof,
+    }
+
+    # Act
+    request = asyncio.create_task(_agent(port, command))
+    incoming = json.loads(await asyncio.wait_for(ext.recv(), timeout=5))
+    await ext.send(json.dumps({"id": incoming["id"], "ok": True}))
+    reply, _ = await request
+
+    # Assert
+    assert (
+        incoming["agent"],
+        incoming["task"],
+        "jobProof" in incoming,
+        reply["agent"],
+    ) == ("receipt-worker", "Save receipts", False, "receipt-worker")
+
+
+@pytest.mark.parametrize(
+    "command, field, allowed, filename",
+    [
+        ("save-pdf", "pdf", True, "receipt.pdf"),
+        ("download", "download", True, "receipt.pdf"),
+        ("capture-page", "capture", True, "page-capture.png"),
+        ("capture-page", "capture", False, None),
+    ],
+)
+async def test_download_uses_only_the_reported_live_delegation(
+    paired, command, field, allowed, filename
+):
+    # Arrange
+    from PIL import Image
+
+    directory, port, ext = paired
+    downloads = directory / "Downloads"
+    downloads.mkdir()
+    output = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(output, "PNG")
+    pdf = b"%PDF-1.4\n" + b"a" * 80
+    contents = output.getvalue() if field == "capture" else pdf
+    until = int((time.time() + 60) * 1000)
+    lease = {"host": "receipts.example", "tabId": 7, "until": until}
+
+    # Act
+    await ext.send(
+        json.dumps(
+            {
+                "type": "no-asks",
+                "noAsks": [lease],
+                "delegated": [lease] if allowed else [],
+            }
+        )
+    )
+    agent = asyncio.create_task(_agent(port, {"cmd": command, "allowWrite": True}))
+    request = json.loads(await asyncio.wait_for(ext.recv(), timeout=2))
+    await ext.send(
+        json.dumps(
+            {
+                "id": request["id"],
+                "ok": True,
+                field: {
+                    **lease,
+                    "unlockUntil": until,
+                    "delegated": True,
+                    "name": "receipt.pdf",
+                    "data": base64.b64encode(contents).decode(),
+                },
+            }
+        )
+    )
+    result, _ = await agent
+
+    # Assert
+    assert (
+        result.get("file"),
+        [path.read_bytes() for path in downloads.iterdir()],
+    ) == (
+        filename,
+        [contents] if allowed else [],
+    )

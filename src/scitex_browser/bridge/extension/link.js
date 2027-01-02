@@ -7,10 +7,11 @@ import { tell } from "./attention.js";
 import { LINK, cleanChatText, reloadGo } from "./guard.js";
 import { auditKeep, auditTake } from "./unlockstore.js";
 import { cleanFiles } from "./files.js";
+import { currentDelegation } from "./delegationstore.js";
 import { BRIDGE_PORT } from "./config.js";
 import { chatAppend, chatDelivered, chatReadBy, scanGroup } from "./chat.js";
 import { VERSION, isPaused, run } from "./background.js";
-import { unlocksNow, relock, handOver, restoreCarry, discardCarry } from "./owner.js";
+import { unlocksNow, reportNoAsks, relock, handOver, restoreCarry, discardCarry } from "./owner.js";
 import { writeCarry, dropOldCarry } from "./carry.js";
 import { paint } from "./queue.js";
 
@@ -75,7 +76,11 @@ function linkOpen() {
 
 // The relay shows the current unlocks in `status`. It decides nothing with them.
 function pushUnlocks(unlocks) {
-  if (linkOpen()) ws.send(JSON.stringify({ type: "unlocks", unlocks: unlocks.map((r) => ({ host: r.host, until: r.until })) }));
+  if (linkOpen()) ws.send(JSON.stringify({ type: "unlocks", unlocks: unlocks.map((r) => ({ host: r.host, until: r.until, tabId: r.tabId })) }));
+}
+
+function pushNoAsks(noAsks) {
+  if (linkOpen()) ws.send(JSON.stringify({ type: "no-asks", noAsks, delegated: noAsks }));
 }
 
 async function ownerAudit(rec) {
@@ -85,6 +90,8 @@ async function ownerAudit(rec) {
 
 // --------------------------------------------------------------- connection
 // secret: a new pairing secret to try (startPairing); otherwise the stored one is used.
+let pdfRelay = false;
+
 async function connect(pairing, secret) {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const cfg = secret ? { token: secret, port: BRIDGE_PORT } : await loadConfig();
@@ -113,12 +120,15 @@ async function connect(pairing, secret) {
     }
     if (msg.type === "welcome") {
       if (secret) await chrome.storage.local.set({ pairSecret: secret, pairedAt: Date.now() });
+      await currentDelegation("relay reconnected");
+      pdfRelay = msg.savePdf === true;
       connected = true;
       lastLink = "paired and connected";
       paint().catch(() => {});
       // Unlock and relock lines written while the bridge was away, then the current state.
       for (const rec of await auditTake()) sock.send(JSON.stringify({ type: "audit", audit: rec }));
       pushUnlocks(await unlocksNow());
+      await reportNoAsks();
       return;
     }
     // The relay hashed the staged folder again after his yes and it is unchanged.
@@ -171,6 +181,8 @@ async function connect(pairing, secret) {
     if (ws === sock) {
       ws = null;
       connected = false;
+      currentDelegation("relay disconnected").catch(() => {});
+      pdfRelay = false;
       clearInterval(keepalive);
       paint().catch(() => {});
     }
@@ -208,4 +220,4 @@ function armReload(value) {
   reloadArmed = value;
 }
 
-export { ws, connected, lastLink, loadConfig, startPairing, chatSend, linkOpen, pushUnlocks, ownerAudit, connect, armReload };
+export { pdfRelay, ws, connected, lastLink, loadConfig, startPairing, chatSend, linkOpen, pushUnlocks, pushNoAsks, ownerAudit, connect, armReload };

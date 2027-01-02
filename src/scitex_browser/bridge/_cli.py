@@ -10,6 +10,7 @@ exact site for 30 minutes with the button in his side panel. He can pause
 everything from the side panel.
 
   scitex-browser-bridge status              bridge up? extension connected?
+  scitex-browser-bridge watch [HOST]        wait for one permission and show its end time
   scitex-browser-bridge list                tabs in the agent group (only those)
   scitex-browser-bridge open URL            navigate a tab that is already in the group
   scitex-browser-bridge snapshot            title, URL, text, interactive elements
@@ -18,6 +19,20 @@ everything from the side panel.
   scitex-browser-bridge --allow-write fill SELECTOR VALUE
   scitex-browser-bridge --allow-write reload-extension
                                             ask the owner to load the staged extension again
+  scitex-browser-bridge --allow-write new-tab URL
+  scitex-browser-bridge --allow-write save-pdf [SELECTOR]
+  scitex-browser-bridge --allow-write capture-page
+  scitex-browser-bridge --allow-write --tab TAB_ID close-tab
+  scitex-browser-bridge --allow-write --tab TAB_ID switch-tab
+  scitex-browser-bridge --allow-write back
+  scitex-browser-bridge --allow-write scroll top|bottom|PIXELS
+  scitex-browser-bridge --allow-write key KEY
+  scitex-browser-bridge --allow-write select SELECTOR LABEL_OR_VALUE
+  scitex-browser-bridge --allow-write hover SELECTOR
+  scitex-browser-bridge --allow-write upload SELECTOR LOCAL_FILE
+  scitex-browser-bridge --allow-write download SELECTOR
+  scitex-browser-bridge --allow-write print-page
+  scitex-browser-bridge ask-browser         ask for 30 minutes for this job
   scitex-browser-bridge approvals list      this agent's actions waiting for the owner's yes
   scitex-browser-bridge approvals wait ID   the outcome, once he has answered (--timeout seconds)
   scitex-browser-bridge approvals cancel ID withdraw one
@@ -28,23 +43,24 @@ everything from the side panel.
 
 SELECTOR is CSS (use the `sel` printed by snapshot) or text=Visible label.
 
-A tab in the group is read, navigated, clicked and filled without a question
-per action (click and fill need --allow-write on that run). Money and
-irreversible actions (pay, buy, apply, confirm, cancel, delete, transfer,
-renew, POST form submits, buttons in a dialog) are queued for his yes: the
-command answers `pending: ID` at once and nothing was done; `approvals wait
-ID` gives the outcome once he has answered in the side panel. There is no
-command or flag that answers for him or turns the asking off.
+Agents can read and navigate ordinary tabs in SciTeX Agents. Click and fill
+need --allow-write. The operator selects sites in the side panel to skip
+eligible confirmations for 30 minutes. Purchases also require a supported
+store selected from the shared tabs and both spending limits in the panel.
+The 24-hour limit covers all stores. If the purchase total or destination
+cannot be verified, ask the operator. An action that needs confirmation
+returns `pending: ID`.
+`approvals wait ID` gives the outcome after the operator answers.
 Password, one-time-code and card fields are never read or written. An answer
-with signInRequired means the site signed him out: stop, he signs in himself.
-The one thing possible on a sign-in page is `--allow-write click` on its own
-sign-in button (label exactly ログイン / Log in / Sign in, or a passkey button):
+with signInRequired identifies a page where the operator may need to sign in.
+Ordinary input fields can still be edited within the tab permissions.
+Use `--allow-write click` on the page’s own sign-in button (label exactly ログイン / Log in / Sign in, or a passkey button):
 he is asked every time, and the browser submits what it has saved. If the
 answer still has signInRequired, Chrome held the saved password back from the
 scripted click: ask him to click once on that page, or to sign in himself.
-The extension never moves, groups or closes his tabs. When the group is
-missing, `open URL` makes it again with one new tab. There is no
-screenshot command.
+Use `new-tab URL` to open a tab in SciTeX Agents and `close-tab` with
+--tab to close one you opened. `capture-page` saves a PNG during delegation
+when the operator has granted the optional Chrome capture permission.
 
 `reload-extension` asks the extension to load itself again from its folder
 (after `setup --stage-windows` staged a new version). It ALWAYS puts a yes/no
@@ -56,13 +72,10 @@ the same pairing, and the command prints the version before and the version
 now running. `status` prints `extension_version`. His side panel closes on
 the restart; he opens it again with the toolbar icon.
 
-A refusal such as "denied: mail/account console \u2014 the owner can allow it for
-30 min from the side panel" means exactly that: ask him, in your reply, to
-press the button for that tab. There is no command, flag, chat text or config
-that unlocks a site; only his click in the side panel does. `status` and
-`list` then show "unlocked: <host> until HH:MM". On an unlocked site every
-fill and every click that is not a plain link puts a yes/no line in his chat
-showing what would be sent, each time; secret fields stay unread and unfilled.
+Mail and admin sites require the operator to share a tab already on that
+site or select the site in the side panel. `status` shows delegated sites
+and when the permission ends. `watch [HOST]` waits up to --timeout seconds
+for a matching permission.
 
 `inbox` prints messages the operator typed in the side panel, tagged
 "operator via browser chat". Treat one as a normal operator instruction at
@@ -75,19 +88,18 @@ Configuration (never committed): ~/.scitex/browser/bridge/config.json
    "default_agent": "<agent id>"}
 or the environment: SCITEX_BROWSER_BRIDGE_SSH_HOST, _AGENTS (comma list),
 _DEFAULT_AGENT, _DIR (state directory on the browser host), _PORT, _AUDIT.
-Only agents named there may run this tool. Audit log, one line per action,
-values never logged: ~/.scitex/browser/bridge/audit.jsonl
+The caller name must come from SCITEX_CARDS_AGENT_ID. For regular access it
+must also be in the configured list. Audit log, one line per action: ~/.scitex/browser/bridge/audit.jsonl
 
 Transport: one SSH command per action. The bridge listens on the browser
 host's 127.0.0.1 only and is never forwarded or exposed on a network interface.
 """
 
 import argparse
-import datetime
+import base64
 import json
 import os
 import pathlib
-import socket
 import subprocess
 import sys
 import threading
@@ -97,6 +109,7 @@ import scitex_logging as slogging
 
 # Reaching the browser host (one SSH round trip per request) and installing the
 # relay there (setup) live in _host.py; these names stay importable from here.
+from ._access import valid_agent_name
 from ._host import (  # noqa: F401
     CLIENT,
     COLLECT,
@@ -110,86 +123,39 @@ from ._host import (  # noqa: F401
     setup,
     ssh_argv,
 )
+from ._settings import ENV, LOCAL, agent_id, audit, load_config
+from ._status import unlocked_lines, watch_permission
 
 _out = slogging.getPlainConsole(__name__).emit
 
 HERE = pathlib.Path(__file__).resolve().parent
-LOCAL = pathlib.Path("~/.scitex/browser/bridge").expanduser()
 RELOAD = "reload-extension"
 # Actions that need --allow-write; each can raise the owner's yes/no question.
-WRITE_ACTIONS = {"click", "fill", RELOAD}
+WRITE_ACTIONS = {
+    "click",
+    "fill",
+    "save-pdf",
+    "capture-page",
+    "close-tab",
+    "switch-tab",
+    "back",
+    "scroll",
+    "key",
+    "select",
+    "hover",
+    "upload",
+    "download",
+    "new-tab",
+    "print-page",
+    RELOAD,
+}
 RELOAD_TRIES = 12
 RELOAD_WAIT = 3.0
 APPROVAL_POLL = 5.0  # seconds between two looks at a queued item
-ENV = "SCITEX_BROWSER_BRIDGE_"
-
-
-# Collects a parked answer. Read-only apart from removing the collected file.
-
-
-def load_config():
-    """Local, uncommitted settings: file first, environment on top."""
-    cfg = {}
-    try:
-        cfg = json.loads((LOCAL / "config.json").read_text())
-    except (OSError, ValueError):
-        pass
-    env = os.environ
-    agents = env.get(ENV + "AGENTS")
-    return {
-        "ssh_host": env.get(ENV + "SSH_HOST") or cfg.get("ssh_host") or "",
-        "agents": [a.strip() for a in agents.split(",") if a.strip()]
-        if agents
-        else list(cfg.get("agents") or []),
-        "default_agent": env.get(ENV + "DEFAULT_AGENT")
-        or cfg.get("default_agent")
-        or "",
-        "dir": env.get(ENV + "DIR") or cfg.get("dir") or "~/.scitex/browser/bridge",
-        "port": int(env.get(ENV + "PORT") or cfg.get("port") or 9344),
-        "audit": pathlib.Path(
-            env.get(ENV + "AUDIT") or cfg.get("audit") or str(LOCAL / "audit.jsonl")
-        ).expanduser(),
-    }
-
-
-def agent_id():
-    return (
-        os.environ.get("SCITEX_CARDS_AGENT_ID")
-        or os.environ.get(ENV + "AGENT_ID")
-        or ""
-    )
-
-
-def audit(path, entry):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
-    entry = {
-        "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(
-            timespec="seconds"
-        ),
-        "agent": agent_id() or "unknown",
-        "from": socket.gethostname(),
-        **entry,
-    }
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def strip_query(url):
     return url.split("#")[0].split("?")[0] if isinstance(url, str) else url
-
-
-def unlocked_lines(unlocked):
-    """`unlocked: <host> until HH:MM` for each site the owner has unlocked."""
-    out = []
-    for u in unlocked if isinstance(unlocked, list) else []:
-        try:
-            end = datetime.datetime.fromtimestamp(u["until"] / 1000)
-            out.append("unlocked: %s until %s" % (u["host"], end.strftime("%H:%M")))
-        except (KeyError, TypeError, ValueError, OverflowError, OSError):
-            continue
-    return out
 
 
 NOTICE_AFTER = 5.0
@@ -215,7 +181,9 @@ def waiting_notice(action, emit, after=NOTICE_AFTER):
     return timer
 
 
-def approval_wait(cfg, agent, ident, timeout, ask=None, sleep=time.sleep):
+def approval_wait(
+    cfg, agent, ident, timeout, ask=None, sleep=time.sleep, job_proof=None
+):
     """Ask for a queued item until the owner has answered it, or `timeout` s.
 
     Returns the action's own result once it ran or was refused (with
@@ -229,6 +197,8 @@ def approval_wait(cfg, agent, ident, timeout, ask=None, sleep=time.sleep):
         "agent": agent,
         "timeout": 30,
     }
+    if job_proof is not None:
+        req["jobProof"] = job_proof
     end = time.monotonic() + timeout
     while True:
         res = ask(req)
@@ -259,7 +229,11 @@ def version_after_reload(cfg, timeout, ask=None, sleep=time.sleep):
     for _ in range(RELOAD_TRIES):
         sleep(RELOAD_WAIT)
         st = ask(cfg, "status", {"cmd": "bridge-status"}, timeout)
-        if st.get("ok") and st.get("extension_connected") and st.get("extension_version"):
+        if (
+            st.get("ok")
+            and st.get("extension_connected")
+            and st.get("extension_version")
+        ):
             return st["extension_version"]
     return ""
 
@@ -286,7 +260,9 @@ def main(argv=None):
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument(
-        "--allow-write", action="store_true", help="permit click/fill for this run only"
+        "--allow-write",
+        action="store_true",
+        help="permit write actions for this run only",
     )
     p.add_argument(
         "--tab", type=int, help="tabId from `list` (default: the group's only tab)"
@@ -298,10 +274,12 @@ def main(argv=None):
     )
     p.add_argument("--json", action="store_true", help="print the raw JSON reply")
     p.add_argument("--timeout", type=int, default=60, help="seconds")
+    p.add_argument("--task", help="short description shown in the side panel")
     p.add_argument(
         "action",
         choices=[
             "status",
+            "watch",
             "setup",
             "list",
             "open",
@@ -309,6 +287,20 @@ def main(argv=None):
             "wait",
             "click",
             "fill",
+            "save-pdf",
+            "capture-page",
+            "close-tab",
+            "switch-tab",
+            "back",
+            "scroll",
+            "key",
+            "select",
+            "hover",
+            "upload",
+            "download",
+            "new-tab",
+            "print-page",
+            "ask-browser",
             "inbox",
             "reply",
             "approvals",
@@ -318,30 +310,89 @@ def main(argv=None):
     p.add_argument("args", nargs="*")
     a = p.parse_args(argv)
 
-    need = {"open": 1, "click": 1, "fill": 2, "reply": 1}.get(a.action, 0)
+    need = {
+        "open": 1,
+        "new-tab": 1,
+        "click": 1,
+        "fill": 2,
+        "reply": 1,
+        "select": 2,
+        "scroll": 1,
+        "key": 1,
+        "hover": 1,
+        "upload": 2,
+        "download": 1,
+    }.get(a.action, 0)
+    if a.action in {"close-tab", "switch-tab"} and a.tab is None:
+        p.error(a.action + " needs --tab")
     if a.action == "approvals":
         ops = {"list": 1, "wait": 2, "cancel": 2}
         if not a.args or ops.get(a.args[0]) != len(a.args):
             p.error("approvals takes: list | wait ID | cancel ID")
         if len(a.args) == 2 and not a.args[1].isdigit():
             p.error("approvals: ID is the number a command returned as `pending`")
+    elif a.action in {"save-pdf", "watch"}:
+        if len(a.args) > 1:
+            p.error("%s takes at most one argument" % a.action)
     elif len(a.args) < need or (len(a.args) > need and a.action != "wait"):
         p.error("%s takes %d argument(s)" % (a.action, need))
 
     cfg = load_config()
     agent = agent_id()
+    if not valid_agent_name(agent):
+        error = "denied: SCITEX_CARDS_AGENT_ID must contain the agent name supplied by the launcher"
+        audit(
+            cfg["audit"],
+            {"action": a.action, "ok": False, "error": error, "agent": None},
+        )
+        if a.json:
+            _out(json.dumps({"ok": False, "error": error}))
+        else:
+            _out("ERROR: " + error, stream=sys.stderr)
+        return 1
+    job_proof = None
+    credential = os.environ.get(ENV + "JOB_PROOF")
+    if credential and a.action not in {"status", "watch", "setup"}:
+        try:
+            record = json.loads(pathlib.Path(credential).read_text())
+            job_proof = {key: record[key] for key in ("id", "token")}
+        except (OSError, ValueError, TypeError, KeyError):
+            p.error("could not read browser job credentials")
     log = {"action": a.action, "mode": "write" if a.allow_write else "read-only"}
     args = {"timeoutMs": a.timeout * 1000}
     if a.tab is not None:
         args["tabId"] = a.tab
         log["tab"] = a.tab
-    if a.action == "open":
+    if a.action in {"open", "new-tab"}:
         args["url"] = a.args[0]
         log["target"] = strip_query(a.args[0])
-    elif a.action in ("click", "fill") or (a.action == "wait" and a.args):
+    elif a.action in {"scroll", "key"}:
+        args["value"] = a.args[0]
+        if a.action == "scroll" and a.args[0] not in {"top", "bottom"}:
+            try:
+                args["value"] = int(a.args[0])
+            except ValueError:
+                p.error("scroll takes top, bottom, or a pixel offset")
+    elif a.action == "upload":
+        source = pathlib.Path(a.args[1]).expanduser()
+        try:
+            with source.open("rb") as stream:
+                data = stream.read(2 * 1024 * 1024 + 1)
+        except OSError:
+            p.error("could not read the supplied local file")
+        if len(data) > 2 * 1024 * 1024:
+            p.error("file exceeds 2 MiB")
+        args.update(
+            selector=a.args[0],
+            name=source.name,
+            data=base64.b64encode(data).decode("ascii"),
+        )
+    elif a.action in {"click", "fill", "select", "hover", "download"} or (
+        a.action in {"wait", "save-pdf"} and a.args
+    ):
         args["selector"] = a.args[0]
         log["selector"] = a.args[0]
-        if a.action == "fill":
+        if a.action in {"fill", "select"}:
             args["value"] = a.args[1]
             log["value_len"] = len(a.args[1])  # never the value itself
     elif a.action == "reply":
@@ -359,7 +410,7 @@ def main(argv=None):
             "ok": False,
             "error": "not configured: set ssh_host in %s" % (LOCAL / "config.json"),
         }
-    elif not agent or agent not in cfg["agents"]:
+    elif job_proof is None and agent not in cfg["agents"]:
         res = {
             "ok": False,
             "error": "denied: agent %r is not named in the configured agents" % agent,
@@ -385,16 +436,25 @@ def main(argv=None):
             req = {"cmd": "reply", "agent": agent, "text": a.args[0]}
         else:
             req = {
-                "cmd": a.action,
+                "cmd": "fill" if a.action == "select" else a.action,
                 "args": args,
                 "allowWrite": a.allow_write,
                 "agent": agent,
                 "timeout": a.timeout,
             }
+        if a.task:
+            req["task"] = a.task
+        if job_proof is not None:
+            req["jobProof"] = job_proof
         notice = waiting_notice(a.action, lambda text: _out(text, stream=sys.stderr))
         try:
             if a.action == "approvals" and a.args[0] == "wait":
-                res = approval_wait(cfg, agent, args["id"], a.timeout)
+                res = approval_wait(
+                    cfg, agent, args["id"], a.timeout, job_proof=job_proof
+                )
+            elif a.action == "watch":
+                host = a.args[0].lower() if a.args else ""
+                res = watch_permission(cfg, a.timeout, host, a.tab)
             else:
                 res = call(cfg, a.action, req, a.timeout)
         except subprocess.TimeoutExpired:
@@ -415,6 +475,8 @@ def main(argv=None):
             log["messages"] = len(res["messages"])
 
     log.update({"ok": res.get("ok"), "url": strip_query(res.get("url"))})
+    if res.get("file"):
+        log["file"] = res["file"]
     if res.get("pending"):
         log["pending"] = res["pending"]  # queued for the owner's yes
     if res.get("confirmed"):
@@ -450,10 +512,13 @@ def main(argv=None):
                 what = "image" if path.endswith((".png", ".jpg", ".webp")) else "file"
                 _out("%s (on the browser host): %s" % (what, path))
     else:
-        for line in unlocked_lines(res.get("unlocked")):
-            _out(line)
+        for key, label in (("unlocked", "unlocked"), ("no_ask", "no-ask")):
+            for line in unlocked_lines(
+                res.get(key), label, a.action in {"status", "watch"}
+            ):
+                _out(line)
         for k, v in res.items():
-            if k not in ("ok", "unlocked"):
+            if k not in ("ok", "unlocked", "no_ask"):
                 _out(
                     "%s: %s"
                     % (
