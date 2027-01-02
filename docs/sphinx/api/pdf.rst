@@ -89,7 +89,16 @@ hashes and compares their selectable text using the optional PyMuPDF backend.
        "local-evidence/comparison",
    )
 
-Open comparison.html to read removed and added lines side by side. Use
+The same comparison is available on the command line. Keep each capture.json
+beside its original PDF.
+
+.. code-block:: bash
+
+   scitex-browser-compare-saved before/source.pdf after/source.pdf --output changes
+
+The command takes capture directories, source.pdf files, or capture.json files.
+Open comparison.html offline to see changed PDF pages side by side. Red boxes
+mark removed text and green boxes mark added text. The table lists both. Use
 comparison.json for the same changes, final URL, UTC capture times, and PDF
 SHA-256 values. Line wrapping can affect the result. Images, layout, and
 scanned text without a text layer are outside the comparison.

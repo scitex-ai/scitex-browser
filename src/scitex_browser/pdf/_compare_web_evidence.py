@@ -8,19 +8,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ._capture_record import read_capture
+from ._comparison_preview import marked_pages, printed_lines
 
 
-def _printed_lines(pdf, pymupdf):
-    with pymupdf.open(stream=pdf, filetype="pdf") as document:
-        lines = [
-            line
-            for page in document
-            for raw_line in page.get_text(sort=True).splitlines()
-            if (line := " ".join(raw_line.split()))
-        ]
-    if not lines:
-        raise ValueError("A source PDF has no selectable text to compare.")
-    return lines
+def _bundle(path):
+    path = Path(path).expanduser()
+    if path.is_dir():
+        return path
+    if path.name in {"capture.json", "source.pdf"} and path.is_file():
+        return path.parent
+    raise ValueError(f"Supply a capture folder, source.pdf, or capture.json: {path}")
 
 
 def _details(record):
@@ -37,10 +34,27 @@ def _details(record):
     }
 
 
-def _html_report(report):
+def _page_images(heading, previews):
+    pages = "".join(
+        f"<figure><figcaption>PDF page {number}</figcaption>"
+        f'<img alt="PDF page {number}" src="data:image/png;base64,{png}"></figure>'
+        for number, png in previews
+    )
+    return f"<section><h2>{heading}</h2>{pages}</section>"
+
+
+def _html_report(report, older_previews, newer_previews):
     address = escape(report["url"])
     before = escape(report["before"]["captured_at"])
     after = escape(report["after"]["captured_at"])
+    previews = ""
+    if older_previews or newer_previews:
+        previews = (
+            '<div class="previews">'
+            + _page_images(f"Before · {before}", older_previews)
+            + _page_images(f"After · {after}", newer_previews)
+            + "</div>"
+        )
     newline = "\n"
     rows = "".join(
         f"<tr><td>{escape(newline.join(change['removed']))}</td>"
@@ -53,6 +67,7 @@ def _html_report(report):
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <title>Saved page comparison</title>
 <style>
 body {{ font: 1rem/1.5 system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem;
@@ -64,9 +79,14 @@ td {{ white-space: pre-wrap; }}
 td:first-child:not([colspan]) {{ background: #fff0f0; }}
 td:nth-child(2) {{ background: #eaf8ef; }}
 p {{ overflow-wrap: anywhere; }}
+.previews {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }}
+.previews h2 {{ font-size: 1rem; overflow-wrap: anywhere; }}
+figure {{ margin: 0 0 1rem; }}
+img {{ display: block; width: 100%; height: auto; border: 1px solid #bac3ce; }}
 </style>
 <h1>Saved page comparison</h1>
 <p>{address}</p>
+{previews}
 <table>
   <thead><tr><th scope="col">Removed from {before}</th>
   <th scope="col">Added in {after}</th></tr></thead>
@@ -88,8 +108,8 @@ def compare_web_evidence(
     comparison uses selectable printed text and ignores spacing changes within
     a line. Install the optional PyMuPDF backend to extract that text.
     """
-    before, older_pdf = read_capture(before_dir)
-    after, newer_pdf = read_capture(after_dir)
+    before, older_pdf = read_capture(_bundle(before_dir))
+    after, newer_pdf = read_capture(_bundle(after_dir))
     if before["url"] != after["url"]:
         raise ValueError("Web evidence bundles must have the same final URL.")
     try:
@@ -97,17 +117,38 @@ def compare_web_evidence(
     except ImportError as error:
         raise RuntimeError("Install PyMuPDF separately to compare captures.") from error
 
-    older_lines = _printed_lines(older_pdf, pymupdf)
-    newer_lines = _printed_lines(newer_pdf, pymupdf)
-    matcher = SequenceMatcher(None, older_lines, newer_lines, autojunk=False)
+    before_details, after_details = _details(before), _details(after)
+    with (
+        pymupdf.open(stream=older_pdf, filetype="pdf") as older,
+        pymupdf.open(stream=newer_pdf, filetype="pdf") as newer,
+    ):
+        older_lines, older_locations = printed_lines(older, pymupdf)
+        newer_lines, newer_locations = printed_lines(newer, pymupdf)
+        matcher = SequenceMatcher(None, older_lines, newer_lines, autojunk=False)
+        changes = [
+            (a, b, c, d)
+            for operation, a, b, c, d in matcher.get_opcodes()
+            if operation != "equal"
+        ]
+        older_previews = marked_pages(
+            older,
+            older_locations,
+            ((a, b) for a, b, _, _ in changes),
+            (0.72, 0.08, 0.08),
+        )
+        newer_previews = marked_pages(
+            newer,
+            newer_locations,
+            ((c, d) for _, _, c, d in changes),
+            (0.04, 0.43, 0.23),
+        )
     report = {
         "url": before["url"],
-        "before": _details(before),
-        "after": _details(after),
+        "before": before_details,
+        "after": after_details,
         "changes": [
-            {"removed": older_lines[i:j], "added": newer_lines[k:l]}
-            for operation, i, j, k, l in matcher.get_opcodes()
-            if operation != "equal"
+            {"removed": older_lines[a:b], "added": newer_lines[c:d]}
+            for a, b, c, d in changes
         ],
     }
 
@@ -118,7 +159,9 @@ def compare_web_evidence(
     with TemporaryDirectory(dir=output.parent, prefix=".web-comparison-") as tmp:
         staged = Path(tmp) / "report"
         staged.mkdir(mode=0o700)
-        (staged / "comparison.html").write_text(_html_report(report), encoding="utf-8")
+        (staged / "comparison.html").write_text(
+            _html_report(report, older_previews, newer_previews), encoding="utf-8"
+        )
         (staged / "comparison.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
