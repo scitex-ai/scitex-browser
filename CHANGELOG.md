@@ -5,10 +5,15 @@ All notable changes to `scitex-browser` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.3.0] - 2027-01-01
+## [0.3.0] - 2027-01-02
 
 ### Added
 
+- Save a web page as a PDF with its final address, UTC capture time and SHA-256.
+  Put a box around a quotation on a separate copy. Capture stops when the quote
+  is missing or appears more than once. Quotation boxes require optional PyMuPDF.
+- Record the original PDF and its capture details in Clew. Compare two saved
+  versions of the same page to see lines added or removed in HTML and JSON.
 - Bridge can open tabs in **SciTeX Agents** and save supported PDFs to Downloads.
   The agent gets the saved filename. The print command opens print preview.
 - `status` lists shared sites with a temporary permission and its expiry.
