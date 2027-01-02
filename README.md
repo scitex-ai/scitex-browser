@@ -46,7 +46,7 @@
 ## Installation
 
 ```bash
-pip install scitex-browser
+pip install scitex-browser==0.3.0
 ```
 
 ## Capture rendered content
@@ -62,6 +62,15 @@ save_as_html("https://example.com", "example.html")
 
 The async equivalents are `get_text_async` and `save_as_html_async`. For pages
 that require an existing login, pass `cdp_url` for a browser session you own.
+
+## Save and compare web evidence
+
+Save a page as a PDF with its address, UTC time and SHA-256. You can box a
+quotation on a separate copy, record the capture in Clew, and see lines
+added or removed between two captures of the same address. Install PyMuPDF
+separately for quotation boxes and text comparison.
+
+[Web evidence examples](https://scitex-browser.readthedocs.io/en/latest/api/pdf.html)
 
 ## Architecture
 
